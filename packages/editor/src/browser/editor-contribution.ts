@@ -20,13 +20,13 @@ import { injectable, inject, optional, named } from '@theia/core/shared/inversif
 import { StatusBarAlignment, StatusBar } from '@theia/core/lib/browser/status-bar/status-bar';
 import {
     FrontendApplicationContribution, DiffUris, DockLayout,
-    QuickInputService, KeybindingRegistry, KeybindingContribution, SHELL_TABBAR_CONTEXT_SPLIT, ApplicationShell,
+    QuickInputService, KeybindingRegistry, KeybindingContribution, ResolvedKeybinding, SHELL_TABBAR_CONTEXT_SPLIT, ApplicationShell,
     WidgetStatusBarContribution,
     Widget,
     OpenWithService
 } from '@theia/core/lib/browser';
 import { ContextKeyService } from '@theia/core/lib/browser/context-key-service';
-import { CommandHandler, DisposableCollection, MenuContribution, MenuModelRegistry, ContributionProvider, Prioritizeable } from '@theia/core';
+import { Command, CommandHandler, DisposableCollection, MenuContribution, MenuModelRegistry, ContributionProvider, Prioritizeable } from '@theia/core';
 import { EditorCommands } from './editor-command.js';
 import { CommandRegistry, CommandContribution } from '@theia/core/lib/common';
 import { SUPPORTED_ENCODINGS } from '@theia/core/lib/common/supported-encodings';
@@ -51,6 +51,9 @@ export class EditorContribution implements FrontendApplicationContribution,
 
     @inject(QuickInputService) @optional()
     protected readonly quickInputService: QuickInputService;
+
+    @inject(KeybindingRegistry)
+    protected readonly keybindingRegistry: KeybindingRegistry;
 
     @inject(ContributionProvider) @named(SplitEditorContribution)
     protected readonly splitEditorContributions: ContributionProvider<SplitEditorContribution>;
@@ -151,6 +154,14 @@ export class EditorContribution implements FrontendApplicationContribution,
         commands.registerCommand(EditorCommands.SHOW_ALL_OPENED_EDITORS, {
             execute: () => this.quickInputService?.open(QuickEditorService.PREFIX)
         });
+        commands.registerCommand(EditorCommands.QUICK_OPEN_PREVIOUS_RECENTLY_USED_EDITOR_IN_GROUP, {
+            execute: () => this.openRecentlyUsedEditors(EditorCommands.QUICK_OPEN_PREVIOUS_RECENTLY_USED_EDITOR_IN_GROUP, 'second', true),
+            isEnabled: () => this.hasEditorsInCurrentGroup()
+        });
+        commands.registerCommand(EditorCommands.QUICK_OPEN_LEAST_RECENTLY_USED_EDITOR_IN_GROUP, {
+            execute: () => this.openRecentlyUsedEditors(EditorCommands.QUICK_OPEN_LEAST_RECENTLY_USED_EDITOR_IN_GROUP, 'last', false),
+            isEnabled: () => this.hasEditorsInCurrentGroup()
+        });
         const splitHandlerFactory = (splitMode: DockLayout.InsertMode): CommandHandler => new CurrentWidgetCommandAdapter(this.shell, {
             isEnabled: title => {
                 if (!title?.owner) {
@@ -174,6 +185,20 @@ export class EditorContribution implements FrontendApplicationContribution,
         commands.registerCommand(EditorCommands.SPLIT_EDITOR_DOWN, splitHandlerFactory('split-bottom'));
         commands.registerCommand(EditorCommands.SPLIT_EDITOR_UP, splitHandlerFactory('split-top'));
         commands.registerCommand(EditorCommands.SPLIT_EDITOR_LEFT, splitHandlerFactory('split-left'));
+    }
+
+    protected openRecentlyUsedEditors(command: Command, itemActivation: 'second' | 'last', navigateNext: boolean): void {
+        const keybindings = this.keybindingRegistry.getKeybindingsForCommand(command.id)
+            .map(binding => this.keybindingRegistry.resolveKeybinding(binding as ResolvedKeybinding));
+        this.quickInputService?.open(QuickEditorService.ACTIVE_GROUP_MRU_PREFIX, {
+            quickNavigate: { keybindings },
+            itemActivation,
+            navigateNext
+        });
+    }
+
+    protected hasEditorsInCurrentGroup(): boolean {
+        return !!this.quickInputService && this.editorManager.getRecentlyUsedEditors(this.shell.currentTabBar).length > 0;
     }
 
     protected findSplitContribution(widget: Widget): SplitEditorContribution | undefined {

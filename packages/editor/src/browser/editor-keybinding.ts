@@ -46,6 +46,19 @@ export class EditorKeybindingContribution implements KeybindingContribution {
                 keybinding: this.isElectron() ? 'ctrlcmd+shift+t' : 'alt+shift+t'
             }
         );
+        if (this.isElectron()) {
+            // Browsers reserve Ctrl+Tab for their own tab navigation.
+            registry.registerKeybindings(
+                {
+                    command: EditorCommands.QUICK_OPEN_PREVIOUS_RECENTLY_USED_EDITOR_IN_GROUP.id,
+                    keybinding: 'ctrl+tab'
+                },
+                {
+                    command: EditorCommands.QUICK_OPEN_LEAST_RECENTLY_USED_EDITOR_IN_GROUP.id,
+                    keybinding: 'ctrl+shift+tab'
+                }
+            );
+        }
     }
 
     private isElectron(): boolean {

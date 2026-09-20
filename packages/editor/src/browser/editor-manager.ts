@@ -18,7 +18,8 @@ import { injectable, postConstruct, inject, named } from '@theia/core/shared/inv
 import URI from '@theia/core/lib/common/uri';
 import { RecursivePartial, Emitter, Event, CommandService, nls, ContributionProvider, Prioritizeable, Disposable } from '@theia/core/lib/common';
 import {
-    WidgetOpenerOptions, NavigatableWidgetOpenHandler, NavigatableWidgetOptions, CommonCommands, getDefaultHandler, defaultHandlerPriority, DiffUris
+    WidgetOpenerOptions, NavigatableWidgetOpenHandler, NavigatableWidgetOptions, CommonCommands, getDefaultHandler, defaultHandlerPriority, DiffUris,
+    TabBar, Widget
 } from '@theia/core/lib/browser';
 import { EditorWidget } from './editor-widget.js';
 import { Range, Position, Location, TextEditor } from './editor.js';
@@ -100,7 +101,7 @@ export class EditorManager extends NavigatableWidgetOpenHandler<EditorWidget> {
             });
 
             widget.disposed.connect(() => {
-                this.removeRecentlyVisible(widget);
+                this.removeRecentlyVisible(widget, true);
                 this.updateCurrentEditor();
             });
         });
@@ -147,6 +148,13 @@ export class EditorManager extends NavigatableWidgetOpenHandler<EditorWidget> {
 
     protected readonly recentlyVisibleEditors: EditorWidget[] = [];
 
+    /**
+     * Returns the editors in most-recently-visible order, most recent first.
+     */
+    getRecentlyVisibleEditors(): readonly EditorWidget[] {
+        return this.recentlyVisibleEditors.slice();
+    }
+
     /** @deprecated since 1.72.0. Use {@link recentlyVisibleEditors} instead. */
     protected get recentlyVisibleIds(): string[] {
         return this.recentlyVisibleEditors.map(w => w.id);
@@ -158,11 +166,115 @@ export class EditorManager extends NavigatableWidgetOpenHandler<EditorWidget> {
         this.removeRecentlyVisible(widget);
         this.recentlyVisibleEditors.unshift(widget);
     }
-    protected removeRecentlyVisible(widget: EditorWidget): void {
+    protected removeRecentlyVisible(widget: EditorWidget, disposed = false): void {
         const index = this.recentlyVisibleEditors.indexOf(widget);
         if (index !== -1) {
             this.recentlyVisibleEditors.splice(index, 1);
         }
+        if (disposed && this.recentEditorNavigation?.editors.includes(widget)) {
+            this.recentEditorNavigation = undefined;
+        }
+    }
+
+    protected recentEditorNavigation: {
+        tabBar: TabBar<Widget>;
+        editors: EditorWidget[];
+        index: number;
+    } | undefined;
+
+    openNextRecentlyUsedEditorInGroup(): Promise<boolean> {
+        return this.openRecentlyUsedEditorInGroup(1);
+    }
+
+    openPreviousRecentlyUsedEditorInGroup(): Promise<boolean> {
+        return this.openRecentlyUsedEditorInGroup(-1);
+    }
+
+    canOpenRecentlyUsedEditorInGroup(): boolean {
+        const tabBar = this.shell.currentTabBar;
+        return !!tabBar && !!this.getCurrentEditor(tabBar) && this.getRecentlyUsedEditors(tabBar).length > 1;
+    }
+
+    /**
+     * Activate an editor in the current group by its position in the MRU history.
+     * The snapshot is reused only while its last target is still current, so ordinary
+     * editor activation starts a new navigation path without tracking modifier keys.
+     */
+    protected async openRecentlyUsedEditorInGroup(direction: 1 | -1): Promise<boolean> {
+        const tabBar = this.shell.currentTabBar;
+        if (!tabBar) {
+            this.recentEditorNavigation = undefined;
+            return false;
+        }
+        const currentEditor = this.getCurrentEditor(tabBar);
+        if (!currentEditor) {
+            this.recentEditorNavigation = undefined;
+            return false;
+        }
+
+        let navigation = this.recentEditorNavigation;
+        if (!navigation || navigation.tabBar !== tabBar || navigation.editors[navigation.index] !== currentEditor) {
+            const editors = this.getRecentlyUsedEditors(tabBar);
+            const index = editors.indexOf(currentEditor);
+            if (index < 0 || editors.length < 2) {
+                this.recentEditorNavigation = undefined;
+                return false;
+            }
+            navigation = { tabBar, editors, index };
+        }
+
+        const nextIndex = (navigation.index + direction + navigation.editors.length) % navigation.editors.length;
+        const nextEditor = navigation.editors[nextIndex];
+        if (!nextEditor || nextEditor.isDisposed || nextEditor === currentEditor) {
+            this.recentEditorNavigation = undefined;
+            return false;
+        }
+        navigation.index = nextIndex;
+        this.recentEditorNavigation = navigation;
+        try {
+            const activated = await this.shell.activateWidget(nextEditor.id);
+            if (!activated) {
+                this.recentEditorNavigation = undefined;
+                return false;
+            }
+            return true;
+        } catch (error) {
+            this.recentEditorNavigation = undefined;
+            throw error;
+        }
+    }
+
+    protected getCurrentEditor(tabBar: TabBar<Widget>): EditorWidget | undefined {
+        const currentOwner = tabBar.currentTitle?.owner ?? this.shell.currentWidget;
+        const editor = this.all.find(widget => widget === currentOwner || currentOwner?.contains(widget));
+        return editor && !editor.isDisposed && this.shell.getTabBarFor(editor) === tabBar ? editor : undefined;
+    }
+
+    /**
+     * Returns the editors in a tab bar, ordered by most recently used first.
+     * Editors without visibility history are placed at the end.
+     */
+    getRecentlyUsedEditors(tabBar: TabBar<Widget> | undefined): EditorWidget[] {
+        if (!tabBar) {
+            return [];
+        }
+        const recentlyVisible = this.getRecentlyVisibleEditors();
+        return this.all
+            .filter(widget => !widget.isDisposed && this.shell.getTabBarFor(widget) === tabBar)
+            .sort((left, right) => {
+                const leftIndex = recentlyVisible.indexOf(left);
+                const rightIndex = recentlyVisible.indexOf(right);
+                if (leftIndex === -1 && rightIndex === -1) {
+                    return 0;
+                }
+                if (leftIndex === -1) {
+                    return 1;
+                }
+                if (rightIndex === -1) {
+                    return -1;
+                }
+                return leftIndex - rightIndex;
+            });
     }
 
     protected _activeEditor: EditorWidget | undefined;

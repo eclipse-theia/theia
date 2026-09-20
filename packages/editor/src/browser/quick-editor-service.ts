@@ -17,6 +17,7 @@
 import { injectable, inject } from '@theia/core/shared/inversify';
 import { CancellationToken, nls, QuickPickItemOrSeparator } from '@theia/core/lib/common';
 import { LabelProvider } from '@theia/core/lib/browser/label-provider';
+import { EditorManager } from './editor-manager.js';
 import { QuickAccessProvider, QuickAccessRegistry, QuickAccessContribution } from '@theia/core/lib/browser/quick-input/quick-access';
 import { filterItems, QuickPickItem, QuickPickSeparator } from '@theia/core/lib/browser/quick-input/quick-input-service';
 import { ApplicationShell, NavigatableWidget, TabBar, Widget } from '@theia/core/lib/browser';
@@ -24,10 +25,12 @@ import { ApplicationShell, NavigatableWidget, TabBar, Widget } from '@theia/core
 @injectable()
 export class QuickEditorService implements QuickAccessContribution, QuickAccessProvider {
     static PREFIX = 'edt ';
+    static ACTIVE_GROUP_MRU_PREFIX = 'edt active ';
 
     @inject(LabelProvider) protected readonly labelProvider: LabelProvider;
     @inject(QuickAccessRegistry) protected readonly quickAccessRegistry: QuickAccessRegistry;
     @inject(ApplicationShell) protected readonly shell: ApplicationShell;
+    @inject(EditorManager) protected readonly editorManager: EditorManager;
 
     protected groupLocalizations: string[] = [];
 
@@ -37,6 +40,14 @@ export class QuickEditorService implements QuickAccessContribution, QuickAccessP
             prefix: QuickEditorService.PREFIX,
             placeholder: '',
             helpEntries: [{ description: 'Show All Opened Editors', needsEditor: false }]
+        });
+        this.quickAccessRegistry.registerQuickAccessProvider({
+            getInstance: () => ({
+                getPicks: (filter: string) => this.getRecentlyUsedPicks(filter)
+            }),
+            prefix: QuickEditorService.ACTIVE_GROUP_MRU_PREFIX,
+            placeholder: '',
+            helpEntries: [{ description: nls.localize('theia/editor/showRecentlyUsedEditorsInActiveGroup', 'Show Recently Used Editors in Active Group'), needsEditor: false }]
         });
     }
 
@@ -71,6 +82,11 @@ export class QuickEditorService implements QuickAccessContribution, QuickAccessP
         }
 
         return filterItems(editorItems.slice(), filter);
+    }
+
+    protected getRecentlyUsedPicks(filter: string): QuickPickItemOrSeparator[] {
+        const editors = this.editorManager.getRecentlyUsedEditors(this.shell.currentTabBar);
+        return filterItems(editors.map(editor => this.toItem(editor)), filter);
     }
 
     protected getGroupLocalization(index: number): string {

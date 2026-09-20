@@ -17,20 +17,20 @@
 import {
     ApplicationShell,
     InputBox, InputOptions, KeybindingRegistry, PickOptions,
-    QuickInputButton, QuickInputHideReason, QuickInputService, QuickPick, QuickPickItem,
-    QuickPickItemButtonEvent, QuickPickItemHighlights, QuickPickOptions, QuickPickSeparator
+    QuickInputButton, QuickInputHideReason, QuickInputOpenOptions, QuickInputService, QuickNavigateConfiguration,
+    QuickPick, QuickPickItem, QuickPickItemButtonEvent, QuickPickItemHighlights, QuickPickOptions, QuickPickSeparator
 } from '@theia/core/lib/browser';
 import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
 import {
     IInputBox, IInputOptions, IKeyMods, IPickOptions, IQuickInput, IQuickInputButton,
     IQuickInputService, IQuickNavigateConfiguration, IQuickPick, IQuickPickItem, IQuickPickItemButtonEvent,
-    IQuickPickSeparator, IQuickTree, IQuickTreeItem, IQuickWidget, QuickInputAlignment, QuickPickInput
+    IQuickPickSeparator, IQuickTree, IQuickTreeItem, IQuickWidget, ItemActivation, QuickInputAlignment, QuickPickInput
 } from '@theia/monaco-editor-core/esm/vs/platform/quickinput/common/quickInput.js';
 import { IObservable } from '@theia/monaco-editor-core/esm/vs/base/common/observable.js';
-import { IQuickInputOptions, IQuickInputStyles } from '@theia/monaco-editor-core/esm/vs/platform/quickinput/browser/quickInput.js';
+import { IQuickInputOptions, IQuickInputStyles, QuickPick as MonacoQuickPickController } from '@theia/monaco-editor-core/esm/vs/platform/quickinput/browser/quickInput.js';
 import { QuickInputController } from '@theia/monaco-editor-core/esm/vs/platform/quickinput/browser/quickInputController.js';
 import { MonacoResolvedKeybinding } from './monaco-resolved-keybinding.js';
-import { IQuickAccessController } from '@theia/monaco-editor-core/esm/vs/platform/quickinput/common/quickAccess.js';
+import { IQuickAccessController, IQuickAccessOptions } from '@theia/monaco-editor-core/esm/vs/platform/quickinput/common/quickAccess.js';
 import { QuickAccessController } from '@theia/monaco-editor-core/esm/vs/platform/quickinput/browser/quickAccess.js';
 import { IContextKey, IContextKeyService, IScopedContextKeyService } from '@theia/monaco-editor-core/esm/vs/platform/contextkey/common/contextkey.js';
 import * as monaco from '@theia/monaco-editor-core';
@@ -308,8 +308,14 @@ export class MonacoQuickInputImplementation implements IQuickInputService {
         return this.controller.createQuickTree();
     }
 
-    open(filter: string): void {
-        this.quickAccess.show(filter);
+    open(filter: string, options?: IQuickAccessOptions & { navigateNext?: boolean }): void {
+        const currentQuickInput = this.controller.currentQuickInput;
+        if (filter.length > 0 && options?.quickNavigateConfiguration && this.controller.isVisible()
+            && currentQuickInput instanceof MonacoQuickPickController && currentQuickInput.value.startsWith(filter)) {
+            this.controller.navigate(options.navigateNext ?? true, options.quickNavigateConfiguration);
+            return;
+        }
+        this.quickAccess.show(filter, options);
     }
 
     input(options?: IInputOptions, token?: monaco.CancellationToken): Promise<string | undefined> {
@@ -534,8 +540,38 @@ export class MonacoQuickInputService implements QuickInputService {
     get onHide(): Event<void> { return this.monacoService.onHide; }
     get previousFocusElement(): HTMLElement | undefined { return this.monacoService.previousFocusElement; }
 
-    open(filter: string): void {
-        this.monacoService.open(filter);
+    open(filter: string, options?: QuickInputOpenOptions): void {
+        this.monacoService.open(filter, this.toMonacoOpenOptions(options));
+    }
+
+    protected toMonacoOpenOptions(options: QuickInputOpenOptions | undefined): (IQuickAccessOptions & { navigateNext?: boolean }) | undefined {
+        if (!options) {
+            return undefined;
+        }
+        return {
+            quickNavigateConfiguration: options.quickNavigate ? this.toMonacoQuickNavigate(options.quickNavigate) : undefined,
+            itemActivation: this.toItemActivation(options.itemActivation),
+            navigateNext: options.navigateNext
+        };
+    }
+
+    protected toMonacoQuickNavigate(configuration: QuickNavigateConfiguration): IQuickNavigateConfiguration {
+        return {
+            keybindings: configuration.keybindings.map(keySequence => new MonacoResolvedKeybinding(keySequence, this.keybindingRegistry))
+        };
+    }
+
+    protected toItemActivation(activation: QuickInputOpenOptions['itemActivation']): ItemActivation | undefined {
+        switch (activation) {
+            case 'first':
+                return ItemActivation.FIRST;
+            case 'second':
+                return ItemActivation.SECOND;
+            case 'last':
+                return ItemActivation.LAST;
+            default:
+                return undefined;
+        }
     }
 
     createInputBox(): InputBox {

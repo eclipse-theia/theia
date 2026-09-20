@@ -933,17 +933,20 @@ export class CommonFrontendContribution implements FrontendApplicationContributi
                 keybinding: 'ctrlcmd+alt+f'
             },
             // Tabs
-            {
-                command: CommonCommands.NEXT_TAB.id,
-                keybinding: 'ctrl+tab'
-            },
+            // Electron uses the dedicated recently-used editor quick-open commands for these keys.
+            ...(!this.isElectron() ? [
+                {
+                    command: CommonCommands.NEXT_TAB.id,
+                    keybinding: 'ctrl+tab'
+                },
+                {
+                    command: CommonCommands.PREVIOUS_TAB.id,
+                    keybinding: 'ctrl+shift+tab'
+                }
+            ] : []),
             {
                 command: CommonCommands.NEXT_TAB.id,
                 keybinding: 'ctrlcmd+alt+d'
-            },
-            {
-                command: CommonCommands.PREVIOUS_TAB.id,
-                keybinding: 'ctrl+shift+tab'
             },
             {
                 command: CommonCommands.PREVIOUS_TAB.id,

@@ -276,6 +276,19 @@ export interface QuickPickOptions<T extends QuickPickItemOrSeparator> {
     onDidTriggerItemButton?: (ItemButtonEvent: QuickPickItemButtonContext<T>) => void
 }
 
+export interface QuickNavigateConfiguration {
+    readonly keybindings: readonly KeySequence[];
+}
+
+export type QuickInputItemActivation = 'first' | 'second' | 'last';
+
+export interface QuickInputOpenOptions {
+    readonly quickNavigate?: QuickNavigateConfiguration;
+    readonly itemActivation?: QuickInputItemActivation;
+    /** Direction to move when the same quick access provider is already visible. */
+    readonly navigateNext?: boolean;
+}
+
 export const quickInputServicePath = '/services/quickInput';
 export const QuickInputService = Symbol('QuickInputService');
 export interface QuickInputService {
@@ -287,7 +300,7 @@ export interface QuickInputService {
      * Items whose state depends on context keys should be evaluated against this element rather than the quick input itself.
      */
     readonly previousFocusElement?: HTMLElement;
-    open(filter: string): void;
+    open(filter: string, options?: QuickInputOpenOptions): void;
     createInputBox(): InputBox;
     input(options?: InputOptions, token?: CancellationToken): Promise<string | undefined>;
     pick<T extends QuickPickItem>(picks: Promise<QuickPickInput<T>[]> | QuickPickInput<T>[],
