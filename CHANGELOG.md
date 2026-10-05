@@ -4,6 +4,12 @@
 
 - [Previous Changelogs](https://github.com/eclipse-theia/theia/tree/master/doc/changelogs/)
 
+## 1.79.0 - tbd
+
+<a name="breaking_changes_1.79.0">[Breaking Changes:](#breaking_changes_1.79.0)</a>
+
+- [core] removed the `effectiveMenuPath` parameter from `MenuNode.isVisible`, `CompoundMenuNode.isEmpty` and `Action.isEnabled`, `isToggled` and `run`, and the `MenuNode.effectiveMenuPath` property. Menu nodes that need to know where they are shown must carry that information themselves. The menu path parameters were also removed from `BrowserMainMenuFactory.createContextMenu` and `createMenuWidget`, `DynamicMenuWidget`, `ElectronMainMenuFactory.createElectronContextMenu`, `ContextMenuRenderer.doRender` and the tab-bar toolbar menu wrappers, and `RenderContextMenuOptions.menuPath` is optional when `menu` is given
+
 ## 1.78.0 - 12/11/2026
 
 - [ai-chat] added a configurable guard that refreshed stale file state and stopped agent tool calls from failing repeatedly across model providers [#18084](https://github.com/eclipse-theia/theia/pull/18084)
