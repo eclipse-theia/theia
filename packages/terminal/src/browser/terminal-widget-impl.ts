@@ -36,7 +36,8 @@ import {
     TerminalBuffer,
     TerminalBlock,
     TerminalBlockBoundary,
-    TerminalCommandHistoryState
+    TerminalCommandHistoryState,
+    TerminalCollection
 } from './base/terminal-widget.js';
 import { Deferred, timeout } from '@theia/core/lib/common/promise-util';
 import { TerminalPreferences } from '../common/terminal-preferences.js';
@@ -442,6 +443,10 @@ export class TerminalWidgetImpl extends TerminalWidget implements StatefulWidget
 
     get kind(): 'user' | string {
         return this.terminalKind;
+    }
+
+    override get collection(): TerminalCollection | undefined {
+        return this.options.collection;
     }
 
     updateConfig(): void {
