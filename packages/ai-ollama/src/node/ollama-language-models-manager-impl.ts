@@ -27,6 +27,7 @@ export class OllamaLanguageModelsManagerImpl implements OllamaLanguageModelsMana
     protected _host: string | undefined;
     protected _proxyUrl: string | undefined;
     protected _requestTimeout: number | undefined;
+    protected _noProxy: string[] | undefined;
 
     @inject(LanguageModelRegistry)
     protected readonly languageModelRegistry: LanguageModelRegistry;
@@ -54,7 +55,7 @@ export class OllamaLanguageModelsManagerImpl implements OllamaLanguageModelsMana
 
             const host = hostProvider();
             const normalizedHost = host && !host.includes('://') ? `http://${host}` : host;
-            const proxyUrl = getProxyUrl(normalizedHost ?? 'http://localhost:11434', this._proxyUrl);
+            const proxyUrl = getProxyUrl(normalizedHost ?? 'http://localhost:11434', this._proxyUrl, this._noProxy);
 
             if (existingModel) {
                 if (!(existingModel instanceof OllamaModel)) {
@@ -89,12 +90,13 @@ export class OllamaLanguageModelsManagerImpl implements OllamaLanguageModelsMana
         this.languageModelRegistry.removeLanguageModels(modelIds.map(id => `ollama/${id}`));
     }
 
-    setProxyUrl(proxyUrl: string | undefined): void {
+    setProxyUrl(proxyUrl: string | undefined, noProxy?: string[]): void {
         if (proxyUrl) {
             this._proxyUrl = proxyUrl;
         } else {
             this._proxyUrl = undefined;
         }
+        this._noProxy = noProxy;
     }
 
     setRequestTimeout(requestTimeout: number | undefined): void {
