@@ -917,7 +917,12 @@ export class TerminalWidgetImpl extends TerminalWidget implements StatefulWidget
      */
     async start(id?: number): Promise<number> {
         this.deferredStart = undefined;
-        this._terminalId = typeof id !== 'number' ? await this.createTerminal() : await this.attachTerminal(id);
+        try {
+            this._terminalId = typeof id !== 'number' ? await this.createTerminal() : await this.attachTerminal(id);
+        } catch (error) {
+            this.onDidOpenFailureEmitter.fire(undefined);
+            throw error;
+        }
         if (this.isDisposed && !IBaseTerminalServer.validateId(this._terminalId)) {
             // the widget was closed before its process was created
             return this._terminalId;
