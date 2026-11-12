@@ -16,8 +16,12 @@
 
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 import { Deferred } from '@theia/core/lib/common/promise-util';
+import { Widget } from '@theia/core/lib/browser/widgets/widget';
+import { TerminalCollection, TerminalWidget } from '@theia/terminal/lib/browser/base/terminal-widget';
 import { expect } from 'chai';
+import * as sinon from 'sinon';
 import type { TerminalManagerWidget } from './terminal-manager-widget.js';
+import { TerminalManagerTreeTypes } from './terminal-manager-types.js';
 
 describe('TerminalManagerWidget', () => {
 
@@ -29,7 +33,14 @@ describe('TerminalManagerWidget', () => {
         disableJSDOM = enableJSDOM();
         const { FrontendApplicationConfigProvider } = await import('@theia/core/lib/browser/frontend-application-config-provider');
         FrontendApplicationConfigProvider.set({});
-        ({ TerminalManagerWidget: TerminalManagerWidgetClass } = await import('./terminal-manager-widget.js'));
+        // The widget imports xterm, which probes the canvas API during module loading.
+        // These tests do not render a terminal, and JSDOM has no canvas backend.
+        const canvasContext = sinon.stub(HTMLCanvasElement.prototype, 'getContext');
+        try {
+            ({ TerminalManagerWidget: TerminalManagerWidgetClass } = await import('./terminal-manager-widget.js'));
+        } finally {
+            canvasContext.restore();
+        }
     });
 
     after(() => {
@@ -83,5 +94,39 @@ describe('TerminalManagerWidget', () => {
         Object.assign(widget, { stateIsSet: true });
         await widget.populateLayout();
         expect(created).to.be.empty;
+    });
+
+    describe('placeTerminal', () => {
+        const tasksPageId = TerminalManagerTreeTypes.toCollectionPageId('tasks');
+        let placements: { pageId?: string, collection?: TerminalCollection }[];
+        let widget: TerminalManagerWidget;
+
+        beforeEach(() => {
+            placements = [];
+            widget = Object.create(TerminalManagerWidgetClass.prototype);
+            widget.addTerminalPage = (_widget: Widget, pageId?: string, collection?: TerminalCollection) => {
+                placements.push({ pageId, collection });
+            };
+        });
+
+        const taskTerminal = (collection?: TerminalCollection): TerminalWidget => ({ kind: 'task', collection } as TerminalWidget);
+
+        it('places a terminal on the page of its collection', () => {
+            const collection = { id: 'tasks', label: 'Tasks' };
+            widget.placeTerminal(taskTerminal(collection));
+            expect(placements).to.deep.equal([{ pageId: tasksPageId, collection }]);
+        });
+
+        it('places a new terminal without a collection on a new page, whatever its kind', () => {
+            widget.placeTerminal(taskTerminal());
+            expect(placements).to.deep.equal([{ pageId: undefined, collection: undefined }]);
+        });
+
+        it('infers the collection of a terminal without one from its kind when asked to', () => {
+            widget.placeTerminal(taskTerminal(), true);
+            expect(placements).to.have.length(1);
+            expect(placements[0].pageId).to.equal(tasksPageId);
+            expect(placements[0].collection?.id).to.equal('tasks');
+        });
     });
 });
