@@ -242,7 +242,8 @@ export interface PreferenceInspection<T = JSONValue> {
      */
     sessionValue?: T | undefined,
     /**
-     * The value that is active, i.e. the value set in the lowest scope available.
+     * The value that is active, i.e. the value that {@link PreferenceService.get} returns.
+     * Object values are merged across scopes.
      */
     value: T | undefined;
 }
@@ -345,13 +346,21 @@ export class PreferenceServiceImpl implements PreferenceService {
 
     protected reconcilePreferences(changes: PreferenceProviderDataChanges): void {
         const changesToEmit: PreferenceChanges = [];
+        // Precedence is the position in the list of valid scopes, not the value of the scope.
+        const scopes = this.schemaService.validScopes;
 
         for (const change of changes) {
-            for (const scope of [...this.schemaService.validScopes].reverse()) {
+            const changePosition = scopes.indexOf(change.scope);
+            if (changePosition < 0) {
+                // Values in scopes that aren't valid here are never resolved.
+                continue;
+            }
+            for (let position = scopes.length - 1; position >= 0; position--) {
+                const scope = scopes[position];
                 const provider = this.getProvider(scope);
                 if (provider) {
                     const scopeValue: JSONValue | undefined = provider.get(change.preferenceName, undefined, change.overrideIdentifier);
-                    if (scope > change.scope && scopeValue !== undefined) {
+                    if (position > changePosition && scopeValue !== undefined) {
                         const preference = this.schemaService.getSchemaProperty(change.preferenceName);
                         if (!preference?.type || preference.type === 'object' || preference.type === 'array'
                             || Array.isArray(preference.type) && preference.type.some(candidate => candidate === 'object' || candidate === 'array')) {
@@ -361,7 +370,7 @@ export class PreferenceServiceImpl implements PreferenceService {
                         break;
                     }
                     // Handle changes in the same scope
-                    if (scope === change.scope) {
+                    if (position === changePosition) {
                         const hasNewValue = change.newValue !== undefined || scope === PreferenceScope.Default;
                         const isResetToUndefined = change.newValue === undefined && scopeValue === undefined; // is reset to undefined (no default value)
                         if (hasNewValue || isResetToUndefined) {
@@ -370,7 +379,7 @@ export class PreferenceServiceImpl implements PreferenceService {
                         }
                     }
                     // Handle fallback to more general scope when preference is reset
-                    if (scope < change.scope && change.newValue === undefined && scopeValue !== undefined) {
+                    if (position < changePosition && change.newValue === undefined && scopeValue !== undefined) {
                         // preference is changed to `undefined`, use the value from a more general scope
                         changesToEmit.push(new PreferenceChangeImpl({ ...change, scope }, this.getAffectedOverrides(change)));
                         break;
@@ -469,9 +478,11 @@ export class PreferenceServiceImpl implements PreferenceService {
         const workspaceFolderValue = this.inspectInScope<T>(preferenceName, PreferenceScope.Folder, resourceUri, overrideIdentifier);
         const sessionValue = this.inspectInScope<T>(preferenceName, PreferenceScope.Session, resourceUri, overrideIdentifier);
 
-        const valueApplied = sessionValue ?? workspaceFolderValue ?? workspaceValue ?? globalValue ?? defaultValue;
+        // The applied value is what `get` returns: `null` counts as a value, objects merge across scopes,
+        // and a language-specific value in any scope takes precedence over the plain value.
+        const { value } = this.resolve<T>(preferenceName, undefined, resourceUri, overrideIdentifier);
 
-        return { preferenceName, defaultValue, globalValue, workspaceValue, workspaceFolderValue, sessionValue, value: valueApplied };
+        return { preferenceName, defaultValue, globalValue, workspaceValue, workspaceFolderValue, sessionValue, value };
     }
 
     inspectInScope<T extends JSONValue>(preferenceName: string, scope: PreferenceScope, resourceUri?: string, overrideIdentifier?: string): T | undefined {

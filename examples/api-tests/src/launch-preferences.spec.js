@@ -609,8 +609,8 @@ describe('Launch Preferences', function () {
                         Object.assign(expected, { workspaceValue });
                     }
                 }
-                const expectedValue = expected.workspaceFolderValue || expected.workspaceValue || expected.globalValue || expected.defaultValue;
-                assert.deepStrictEqual(JSON.parse(JSON.stringify(inspect)), { ...expected, value: expectedValue });
+                // `inspect().value` is what `get` returns.
+                assert.deepStrictEqual(JSON.parse(JSON.stringify(inspect)), { ...expected, value: expectation });
             });
 
             testIt('inspect in rootUri', () => {
@@ -634,8 +634,8 @@ describe('Launch Preferences', function () {
                         });
                     }
                 }
-                const expectedValue = expected.workspaceFolderValue || expected.workspaceValue || expected.globalValue || expected.defaultValue;
-                assert.deepStrictEqual(JSON.parse(JSON.stringify(inspect)), { ...expected, value: expectedValue });
+                // `inspect().value` is what `get` returns.
+                assert.deepStrictEqual(JSON.parse(JSON.stringify(inspect)), { ...expected, value: expectation });
             });
 
             testIt('update launch', async () => {

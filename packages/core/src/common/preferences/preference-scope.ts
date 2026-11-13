@@ -37,14 +37,14 @@ export namespace PreferenceScope {
     }
 
     /**
-     * @returns preference scopes from broadest to narrowest: Default -> Folder.
+     * @returns preference scopes from lowest to highest precedence: Default -> Session.
      */
     export function getScopes(): PreferenceScope[] {
         return Object.values(PreferenceScope).filter(nameOrIndex => !isNaN(Number(nameOrIndex))) as PreferenceScope[];
     }
 
     /**
-     * @returns preference scopes from narrowest to broadest. Folder -> Default.
+     * @returns preference scopes from highest to lowest precedence: Session -> Default.
      */
     export function getReversedScopes(): PreferenceScope[] {
         return getScopes().reverse();
