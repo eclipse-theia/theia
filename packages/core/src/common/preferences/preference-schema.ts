@@ -60,9 +60,17 @@ export interface IndexedAccess<T> {
     [name: string]: T;
 }
 
+/**
+ * Where a property can be set, in the vocabulary of VS Code's `ConfigurationScope`. Each {@link PreferenceScope} accepts
+ * some of these, see {@link PreferenceSchemaService.isValidInScope}.
+ *
+ * `default` is specific to Theia: the value can only come from the defaults.
+ */
+export type PreferencePropertyScope = 'application' | 'machine' | 'window' | 'resource' | 'language-overridable' | 'machine-overridable' | 'default';
+
 export interface PreferenceSchema {
-    /** The default scope for properties in this schema */
-    scope?: PreferenceScope,
+    /** The default scope for properties in this schema, see {@link PreferenceDataProperty.scope}. */
+    scope?: PreferenceScope | PreferencePropertyScope,
     /** Optional title to be used in UI */
     title?: string,
     /** Whether properties in this schema are overridable by default. Defaults to false. */
@@ -82,8 +90,12 @@ export interface PreferenceDataProperty extends IJSONSchema {
     included?: boolean;
     /** If true, this item will registered as part of the preference schema, but hidden in the preference editor UI. */
     hidden?: boolean;
-    /** The maximum scope where values for this property can be set. */
-    scope?: PreferenceScope;
+    /**
+     * Where values for this property can be set. A {@link PreferenceScope} names the most specific scope in which it can be set:
+     * `User` is treated as `application`, `Workspace` as `window`, `Folder` as `resource` and `Default` as `default`.
+     * A property without a scope can be set in every scope.
+     */
+    scope?: PreferenceScope | PreferencePropertyScope;
     /**
      * If true, the value is read only from trusted sources: the workspace and folder settings of a workspace
      * that isn't trusted don't apply. The default value and the values of the other scopes must be safe to use then.

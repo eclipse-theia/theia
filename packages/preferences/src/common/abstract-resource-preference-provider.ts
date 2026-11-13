@@ -259,10 +259,10 @@ export abstract class AbstractResourcePreferenceProvider extends PreferenceProvi
             const newValue = newPrefs[prefName];
             const schemaProperty = this.schemaProvider.getSchemaProperty(realName);
             if (schemaProperty && schemaProperty.included) {
-                const scope = schemaProperty.scope;
                 // do not emit the change event if the change is made out of the defined preference scope
                 if (!this.schemaProvider.isValidInScope(realName, this.getScope())) {
-                    this.logger.warn(`Preference ${realName} in ${uri} can only be defined in scopes: ${PreferenceScope.getScopeNames(scope).join(', ')}.`);
+                    const validScopes = this.schemaProvider.validScopes.filter(scope => this.schemaProvider.isValidInScope(realName, scope));
+                    this.logger.warn(`Preference ${realName} in ${uri} can only be defined in scopes: ${validScopes.map(PreferenceScope.getName).join(', ')}.`);
                     continue;
                 }
             }

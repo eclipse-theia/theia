@@ -117,17 +117,20 @@ export namespace PreferenceScope {
     export type Folder = typeof Folder;
 }
 
+/** Keep aligned with `PreferencePropertyScope` in `@theia/core`. */
+export type PreferencePropertyScope = 'application' | 'machine' | 'window' | 'resource' | 'language-overridable' | 'machine-overridable' | 'default';
+
 export interface PreferenceDataProperty extends IJSONSchema {
     overridable?: boolean;
     included?: boolean;
     hidden?: boolean;
-    scope?: PreferenceScope;
+    scope?: PreferenceScope | PreferencePropertyScope;
     typeDetails?: unknown;
     tags?: string[];
 }
 
 export interface PreferenceSchema {
-    scope?: PreferenceScope;
+    scope?: PreferenceScope | PreferencePropertyScope;
     title?: string;
     defaultOverridable?: boolean;
     properties: { [name: string]: PreferenceDataProperty };

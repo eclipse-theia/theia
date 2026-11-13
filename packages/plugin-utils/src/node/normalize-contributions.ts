@@ -27,8 +27,8 @@ import {
     type JsonType,
     type JSONValue,
     type PreferenceDataProperty,
+    type PreferencePropertyScope,
     type PreferenceSchema,
-    PreferenceScope,
     type TaskDefinition,
 } from '../common/protocol-shims.js';
 import {
@@ -114,17 +114,18 @@ export function deriveDefaultForType(type: JsonType | JsonType[] | undefined): J
     }
 }
 
-export function getScope(monacoScope: string | undefined): { scope: PreferenceScope | undefined; overridable: boolean } {
+export function getScope(monacoScope: string | undefined): { scope: PreferencePropertyScope | undefined; overridable: boolean } {
     switch (monacoScope) {
-        case 'machine-overridable':
         case 'window':
-        case 'resource':
-            return { scope: PreferenceScope.Folder, overridable: false };
-        case 'language-overridable':
-            return { scope: PreferenceScope.Folder, overridable: true };
+            // VS Code doesn't accept `window` properties in folder settings, but Theia always has.
+            return { scope: 'resource', overridable: false };
         case 'application':
         case 'machine':
-            return { scope: PreferenceScope.User, overridable: false };
+        case 'resource':
+        case 'machine-overridable':
+            return { scope: monacoScope, overridable: false };
+        case 'language-overridable':
+            return { scope: monacoScope, overridable: true };
     }
     return { scope: undefined, overridable: false };
 }
