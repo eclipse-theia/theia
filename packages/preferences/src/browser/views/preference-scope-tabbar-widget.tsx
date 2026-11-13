@@ -26,11 +26,11 @@ import { CommandRegistry, DisposableCollection, Emitter, MenuModelRegistry, Pref
 import { nls } from '@theia/core/lib/common/nls';
 
 const USER_TAB_LABEL = nls.localizeByDefault('User');
-const USER_TAB_INDEX = PreferenceScope['User'];
+const USER_TAB_INDEX = PreferenceScope.User;
 const WORKSPACE_TAB_LABEL = nls.localizeByDefault('Workspace');
-const WORKSPACE_TAB_INDEX = PreferenceScope['Workspace'];
+const WORKSPACE_TAB_INDEX = PreferenceScope.Workspace;
 const FOLDER_TAB_LABEL = nls.localizeByDefault('Folder');
-const FOLDER_TAB_INDEX = PreferenceScope['Folder'];
+const FOLDER_TAB_INDEX = PreferenceScope.Folder;
 
 const PREFERENCE_TAB_CLASSNAME = 'preferences-scope-tab';
 const GENERAL_FOLDER_TAB_CLASSNAME = 'preference-folder';
@@ -108,8 +108,13 @@ export class PreferencesScopeTabBar extends TabBar<Widget> implements StatefulWi
         if (title) {
             const source = 'dataset' in title ? title.dataset : title;
             const { scope, uri, activeScopeIsFolder } = source;
+            // Layouts saved while scopes were numbers store the number.
+            const preferenceScope = PreferenceScope.is(scope) ? scope : PreferenceScope.getScopes()[Number(scope)];
+            if (!preferenceScope) {
+                return undefined;
+            }
             return {
-                scope: Number(scope),
+                scope: preferenceScope,
                 uri: uri || undefined,
                 activeScopeIsFolder: activeScopeIsFolder === 'true' || activeScopeIsFolder === true,
             };

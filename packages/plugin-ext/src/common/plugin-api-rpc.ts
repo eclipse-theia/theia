@@ -134,6 +134,17 @@ import { ArgumentProcessor } from './commands.js';
 import { McpServerDefinitionRegistryMain, McpServerDefinitionRegistryExt } from './lm-protocol.js';
 import { LanguageModelToolsMain, LanguageModelToolsExt } from './lm-tool-protocol.js';
 
+/**
+ * The scopes whose values are sent to the plugin host, as keys of {@link PreferenceData}.
+ * Independent of `PreferenceScope` in `@theia/core`, which the main side maps to these.
+ */
+export enum PreferenceDataScope {
+    Default,
+    User,
+    Workspace,
+    Folder,
+}
+
 export interface PreferenceData {
     [scope: number]: any;
 }

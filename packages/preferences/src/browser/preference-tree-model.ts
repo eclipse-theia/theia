@@ -31,7 +31,7 @@ import { PreferenceTreeGenerator } from './util/preference-tree-generator.js';
 import * as fuzzy from '@theia/core/shared/fuzzy';
 import { PreferencesScopeTabBar } from './views/preference-scope-tabbar-widget.js';
 import { Preference } from './util/preference-types.js';
-import { Event } from '@theia/core/lib/common';
+import { Event, PreferenceScope } from '@theia/core/lib/common';
 import { COMMONLY_USED_SECTION_PREFIX } from './util/preference-layout.js';
 
 /** Node id of the 'Commonly Used' group, see `PreferenceTreeGenerator`. */
@@ -70,7 +70,7 @@ export class PreferenceTreeModel extends TreeModelImpl {
     protected lastSearchedFuzzy: string = '';
     protected lastSearchedLiteral: string = '';
     protected lastSearchedTags: string[] = [];
-    protected _currentScope: number = Number(Preference.DEFAULT_SCOPE.scope);
+    protected _currentScope: PreferenceScope = Preference.DEFAULT_SCOPE.scope;
     protected _isFiltered: boolean = false;
     protected _currentRows: Map<string, PreferenceTreeNodeRow> = new Map();
     protected _totalVisibleLeaves = 0;

@@ -19,28 +19,48 @@
  */
 export const ValidPreferenceScopes = Symbol('ValidPreferenceScopes');
 
-export enum PreferenceScope {
-    Default,
-    User,
-    Workspace,
-    Folder,
+/**
+ * The identifier of a built-in preference scope.
+ *
+ * Each member, e.g. `PreferenceScope.User`, is both a value and the type of that value.
+ * Scopes are identified by string, so their order is not part of their identity: precedence is the
+ * position in {@link ValidPreferenceScopes}.
+ */
+export type PreferenceScope = PreferenceScope.Default | PreferenceScope.User | PreferenceScope.Workspace | PreferenceScope.Folder | PreferenceScope.Session;
+
+export namespace PreferenceScope {
+    export const Default = 'default';
+    export type Default = typeof Default;
+    export const User = 'user';
+    export type User = typeof User;
+    export const Workspace = 'workspace';
+    export type Workspace = typeof Workspace;
+    export const Folder = 'folder';
+    export type Folder = typeof Folder;
     /**
      * Process-lifetime, in-memory scope used by `--session-preference` CLI overrides.
      * Has the highest precedence and is never persisted to disk.
      */
-    Session
-}
+    export const Session = 'session';
+    export type Session = typeof Session;
 
-export namespace PreferenceScope {
+    const names: Record<PreferenceScope, string> = {
+        [Default]: 'Default',
+        [User]: 'User',
+        [Workspace]: 'Workspace',
+        [Folder]: 'Folder',
+        [Session]: 'Session'
+    };
+
     export function is(scope: unknown): scope is PreferenceScope {
-        return typeof scope === 'number' && getScopes().includes(scope);
+        return typeof scope === 'string' && getScopes().includes(scope as PreferenceScope);
     }
 
     /**
      * @returns preference scopes from lowest to highest precedence: Default -> Session.
      */
     export function getScopes(): PreferenceScope[] {
-        return Object.values(PreferenceScope).filter(nameOrIndex => !isNaN(Number(nameOrIndex))) as PreferenceScope[];
+        return [Default, User, Workspace, Folder, Session];
     }
 
     /**
@@ -50,16 +70,21 @@ export namespace PreferenceScope {
         return getScopes().reverse();
     }
 
+    /**
+     * @returns the name of the scope as it was spelled in the former enum, e.g. `User`.
+     */
+    export function getName(scope: PreferenceScope): string {
+        return names[scope];
+    }
+
+    /**
+     * @returns the names of the scopes up to and including `scope`, from lowest to highest precedence.
+     */
     export function getScopeNames(scope?: PreferenceScope): string[] {
-        const names: string[] = [];
-        const scopes = getScopes();
-        if (scope) {
-            for (const scopeIndex of scopes) {
-                if (scopeIndex <= scope) {
-                    names.push(PreferenceScope[scopeIndex]);
-                }
-            }
+        if (scope === undefined) {
+            return [];
         }
-        return names;
+        const scopes = getScopes();
+        return scopes.slice(0, scopes.indexOf(scope) + 1).map(getName);
     }
 }

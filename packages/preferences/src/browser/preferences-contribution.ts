@@ -97,7 +97,7 @@ export class PreferencesContribution extends AbstractViewContribution<Preference
             isVisible: Preference.EditorCommandArgs.is,
             execute: ({ id }: Preference.EditorCommandArgs) => {
                 const { scope, uri } = this.currentScope;
-                return this.preferenceService.set(id, undefined, Number(scope), uri);
+                return this.preferenceService.set(id, undefined, scope, uri);
             }
         });
         commands.registerCommand(PreferencesCommands.OPEN_USER_PREFERENCES, {
@@ -183,17 +183,16 @@ export class PreferencesContribution extends AbstractViewContribution<Preference
 
     protected async openPreferencesJSON(opener: string | PreferencesWidget): Promise<void> {
         const { scope, activeScopeIsFolder, uri } = this.currentScope;
-        const scopeID = Number(scope);
         let preferenceId = '';
         if (typeof opener === 'string') {
             preferenceId = opener;
             const currentPreferenceValue = this.preferenceService.inspect(preferenceId, uri);
-            const valueInCurrentScope = Preference.getValueInScope(currentPreferenceValue, scopeID) ?? currentPreferenceValue?.defaultValue;
-            this.preferenceService.set(preferenceId, valueInCurrentScope, scopeID, uri);
+            const valueInCurrentScope = Preference.getValueInScope(currentPreferenceValue, scope) ?? currentPreferenceValue?.defaultValue;
+            this.preferenceService.set(preferenceId, valueInCurrentScope, scope, uri);
         }
 
         let jsonEditorWidget: EditorWidget;
-        const jsonUriToOpen = await this.obtainConfigUri(scopeID, activeScopeIsFolder, uri);
+        const jsonUriToOpen = await this.obtainConfigUri(scope, activeScopeIsFolder, uri);
         if (jsonUriToOpen) {
             jsonEditorWidget = await this.editorManager.open(jsonUriToOpen);
 
@@ -232,8 +231,8 @@ export class PreferencesContribution extends AbstractViewContribution<Preference
         }
     }
 
-    private async obtainConfigUri(serializedScope: number, activeScopeIsFolder: boolean, resource?: string): Promise<URI | undefined> {
-        let scope: PreferenceScope = serializedScope;
+    private async obtainConfigUri(selectedScope: PreferenceScope, activeScopeIsFolder: boolean, resource?: string): Promise<URI | undefined> {
+        let scope = selectedScope;
         if (activeScopeIsFolder) {
             scope = PreferenceScope.Folder;
         }

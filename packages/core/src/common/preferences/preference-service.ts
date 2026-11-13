@@ -296,7 +296,7 @@ export class PreferenceServiceImpl implements PreferenceService {
                     ));
                     await provider.ready;
                 } else {
-                    this.logger.warn(`No preference provider bound for ${PreferenceScope[scope]}`);
+                    this.logger.warn(`No preference provider bound for ${PreferenceScope.getName(scope)}`);
                 }
             }
             this._ready.resolve();
@@ -443,7 +443,7 @@ export class PreferenceServiceImpl implements PreferenceService {
             await this.evictSessionOverride(preferenceName, resolvedScope, overrideIdentifier);
             return;
         }
-        throw new Error(`Unable to write to ${PreferenceScope[resolvedScope]} Settings.`);
+        throw new Error(`Unable to write to ${PreferenceScope.getName(resolvedScope)} Settings.`);
     }
 
     /**

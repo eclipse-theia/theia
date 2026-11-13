@@ -104,12 +104,17 @@ export interface IJSONSchemaSnippet {
     bodyText?: string;
 }
 
-/** Keep numeric values aligned with `PreferenceScope` in `@theia/core`. */
-export enum PreferenceScope {
-    Default = 0,
-    User = 1,
-    Workspace = 2,
-    Folder = 3,
+/** Keep values aligned with `PreferenceScope` in `@theia/core`. */
+export type PreferenceScope = PreferenceScope.Default | PreferenceScope.User | PreferenceScope.Workspace | PreferenceScope.Folder;
+export namespace PreferenceScope {
+    export const Default = 'default';
+    export type Default = typeof Default;
+    export const User = 'user';
+    export type User = typeof User;
+    export const Workspace = 'workspace';
+    export type Workspace = typeof Workspace;
+    export const Folder = 'folder';
+    export type Folder = typeof Folder;
 }
 
 export interface PreferenceDataProperty extends IJSONSchema {

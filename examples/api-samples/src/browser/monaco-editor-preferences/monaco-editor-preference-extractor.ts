@@ -129,7 +129,7 @@ export class MonacoEditorPreferenceSchemaExtractor implements CommandContributio
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 for (const [name, description] of Object.entries(properties) as Array<[string, any]>) {
                     // All editor preferences are overridable by default (see `editorPreferenceSchema`), so only the scope is emitted.
-                    description.scope = `${dequoteMarker}PreferenceScope.${PreferenceScope[this.getScope(description.scope)]}${dequoteMarker}`;
+                    description.scope = `${dequoteMarker}PreferenceScope.${PreferenceScope.getName(this.getScope(description.scope))}${dequoteMarker}`;
                     delete description.defaultDefaultValue;
                     delete description.restricted;
                     // Metadata used only by VS Code's settings editor, experiments and agents window.

@@ -9,6 +9,19 @@ Please see the latest version (`master`) for the most up-to-date information. Pl
 
 ### General
 
+_`PreferenceScope` values are strings_:
+
+`PreferenceScope` (`@theia/core`) is no longer a numeric enum. Its members are string constants (`PreferenceScope.User === 'user'`), and each member is also a type, so `PreferenceScope.User` keeps working both as a value and as a type.
+Code that relied on the numeric values must change:
+
+- Precedence is the position in `ValidPreferenceScopes` (or `PreferenceScope.getScopes()`), not the numeric value. Replace comparisons such as `scope >= PreferenceScope.Workspace` with comparisons of positions.
+- Replace `PreferenceScope[scope]` (the name of a scope) with `PreferenceScope.getName(scope)`.
+- Replace `typeof scope === 'number'` and `Number(scope)` with `PreferenceScope.is(scope)`.
+- Scopes that you stored as numbers, e.g. in widget state, must be converted when they are read back: `PreferenceScope.getScopes()[storedNumber]`.
+
+The data sent to the plugin host is still keyed by numbers, now declared as `PreferenceDataScope` in `@theia/plugin-ext`. The main side maps each `PreferenceScope` to it.
+Browser-only applications must be rebuilt, so that the plugin contributions that are prepared at build time contain the new values.
+
 _Loading indicator no longer delays the `ready` state_:
 
 `FrontendApplication.start()` no longer waits for the loading indicator (the `.theia-preload` element) to fade out and be removed before the application state becomes `ready`.

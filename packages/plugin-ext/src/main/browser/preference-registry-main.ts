@@ -26,6 +26,7 @@ import {
     PreferenceRegistryExt,
     PreferenceRegistryMain,
     PreferenceData,
+    PreferenceDataScope,
 } from '../../common/plugin-api-rpc.js';
 import { RPCProtocol } from '../../common/rpc-protocol.js';
 import { ConfigurationTarget } from '../../plugin/types-impl.js';
@@ -33,32 +34,36 @@ import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { FileStat } from '@theia/filesystem/lib/common/files';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 
+/**
+ * The scopes whose values plugins see. Session-scoped values are process-lifetime CLI overrides
+ * (see `PreferenceScope.Session`). Sending them to the plugin host would leak potentially
+ * security-sensitive overrides (e.g. AI tool auto-approval) without any consumer on the other
+ * side, so they are left out until plugins can opt in to session values.
+ */
+const PLUGIN_PREFERENCE_SCOPES: ReadonlyArray<[PreferenceScope, PreferenceDataScope]> = [
+    [PreferenceScope.Default, PreferenceDataScope.Default],
+    [PreferenceScope.User, PreferenceDataScope.User],
+    [PreferenceScope.Workspace, PreferenceDataScope.Workspace],
+    [PreferenceScope.Folder, PreferenceDataScope.Folder],
+];
+
 export function getPreferences(preferenceProviderProvider: PreferenceProviderProvider, rootFolders: FileStat[]): PreferenceData {
     const folders = rootFolders.map(root => root.resource.toString());
-    // Session-scoped values are process-lifetime CLI overrides (see PreferenceScope.Session).
-    // The plugin-side `parse()` in `preference-registry.ts` only reads up to Folder, so
-    // shipping session data across would leak potentially security-sensitive overrides
-    // (e.g. AI tool auto-approval) into the plugin host without any consumer on the other
-    // side. Exclude the scope explicitly until plugins can opt in to session values.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return PreferenceScope.getScopes().reduce((result: { [key: number]: any }, scope: PreferenceScope) => {
-        if (scope === PreferenceScope.Session) {
-            return result;
-        }
-        result[scope] = {};
+    const result: PreferenceData = {};
+    for (const [scope, dataScope] of PLUGIN_PREFERENCE_SCOPES) {
+        result[dataScope] = {};
         const provider = preferenceProviderProvider(scope);
         if (provider) {
             if (scope === PreferenceScope.Folder) {
                 for (const f of folders) {
-                    const folderPrefs = provider.getPreferences(f);
-                    result[scope][f] = folderPrefs;
+                    result[dataScope][f] = provider.getPreferences(f);
                 }
             } else {
-                result[scope] = provider.getPreferences();
+                result[dataScope] = provider.getPreferences();
             }
         }
-        return result;
-    }, {} as PreferenceData);
+    }
+    return result;
 }
 
 export class PreferenceRegistryMainImpl implements PreferenceRegistryMain, Disposable {

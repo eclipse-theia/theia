@@ -46,7 +46,8 @@ export class PreferenceSchemaServiceImpl implements PreferenceSchemaService {
     protected readonly defaultOverrides = new Map<string, Map<string | object, [number, JSONValue][]>>();
     protected readonly _overrideIdentifiers = new Set<string>();
 
-    protected readonly jsonSchemas: IJSONSchema[] = [];
+    // Filled in for each valid scope in `init`.
+    protected readonly jsonSchemas = {} as Record<PreferenceScope, IJSONSchema>;
 
     protected readonly _ready = new Deferred();
 
@@ -197,7 +198,7 @@ export class PreferenceSchemaServiceImpl implements PreferenceSchemaService {
         // 1. It is included (undefined or true)
         // 2. Its scope is not defined (valid in all scopes) or its scope includes the given scope
         return (property.included !== false) &&
-            (property.scope === undefined || property.scope >= scope);
+            (property.scope === undefined || PreferenceScope.getScopes().indexOf(property.scope) >= PreferenceScope.getScopes().indexOf(scope));
     }
 
     getSchemaProperty(key: string): PreferenceDataProperty | undefined {
