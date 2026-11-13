@@ -26,12 +26,17 @@ describe('PreferenceProviderImpl', () => {
         const result = PreferenceUtils.merge({ 'configurations': [] }, { 'configurations': [], 'compounds': [] });
         expect(result).deep.equals({ 'configurations': [], 'compounds': [] });
     });
-    it('should merge array values', () => {
+    it('should replace array values', () => {
         const result = PreferenceUtils.merge(
             { 'configurations': [{ 'name': 'test1', 'request': 'launch' }], 'compounds': [] },
             { 'configurations': [{ 'name': 'test2' }] }
         );
-        expect(result).deep.equals({ 'configurations': [{ 'name': 'test1', 'request': 'launch' }, { 'name': 'test2' }], 'compounds': [] });
+        expect(result).deep.equals({ 'configurations': [{ 'name': 'test2' }], 'compounds': [] });
+    });
+    it('should give the same result when the same value is merged twice', () => {
+        const value = { 'configurations': [{ 'name': 'test' }], 'nested': { 'list': [1, 2] } };
+        const result = PreferenceUtils.merge(PreferenceUtils.merge(undefined, value), value);
+        expect(result).deep.equals(value);
     });
     it('should ignore reserved keys when merging', () => {
         const payload = JSON.parse('{"__proto__":{"injected":"yes"}}');
