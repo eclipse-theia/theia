@@ -16,7 +16,7 @@
 
 import { interfaces } from 'inversify';
 import {
-    bindRootContributionProvider, DefaultResourceProvider, MaybePromise, MessageClient,
+    bindRootContributionProvider, ConfigurableInMemoryResources, DefaultResourceProvider, MaybePromise, MessageClient,
     MessageService, ResourceProvider, ResourceResolver
 } from '../common/index.js';
 import { PreferenceProvider } from '../common/preferences/preference-provider.js';
@@ -56,4 +56,6 @@ export function bindResourceProvider(bind: interfaces.Bind): void {
     bind(DefaultResourceProvider).toSelf().inSingletonScope();
     bind(ResourceProvider).toProvider(context => uri => context.container.get(DefaultResourceProvider).get(uri));
     bindRootContributionProvider(bind, ResourceResolver);
+    bind(ConfigurableInMemoryResources).toSelf().inSingletonScope();
+    bind(ResourceResolver).toService(ConfigurableInMemoryResources);
 }
