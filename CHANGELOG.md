@@ -4,6 +4,12 @@
 
 - [Previous Changelogs](https://github.com/eclipse-theia/theia/tree/master/doc/changelogs/)
 
+## 1.79.0 - tbd
+
+<a name="breaking_changes_1.79.0">[Breaking Changes:](#breaking_changes_1.79.0)</a>
+
+- [core, preferences] the preferences UI lists the preferences of an extension by the `extensionInfo` of their `PreferenceSchema`. `IJSONSchema.owner` and `IJSONSchema.group` are removed, `PreferenceSchemaService` has the new members `getSchemaForProperty` and `getSchemas`, and `PreferenceTreeGenerator.createPluginLeafNode` takes the schema of the property and whether the extension has several categories [#18396](https://github.com/eclipse-theia/theia/pull/18396)
+
 ## 1.78.0 - 12/11/2026
 
 - [ai-chat] added a configurable guard that refreshed stale file state and stopped agent tool calls from failing repeatedly across model providers [#18084](https://github.com/eclipse-theia/theia/pull/18084)
