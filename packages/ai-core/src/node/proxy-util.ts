@@ -39,7 +39,7 @@ export interface ProxyFetchOptions {
  * @param options - The hosts that bypass the proxy and the request timeout. A number is the request timeout.
  * @returns A custom fetch function, or `undefined` when neither a proxy nor a timeout is configured.
  */
-export function createProxyFetch(proxyUrl: string | undefined, options?: number | ProxyFetchOptions): typeof fetch | undefined {
+export function createProxyFetch(proxyUrl?: string, options?: number | ProxyFetchOptions): typeof fetch | undefined {
     const { noProxy, requestTimeout }: ProxyFetchOptions = typeof options === 'number' ? { requestTimeout: options } : options ?? {};
     const dispatcher = createProxyDispatcher(process.env, { proxyUrl, noProxy, requestTimeout });
     if (!dispatcher) {
