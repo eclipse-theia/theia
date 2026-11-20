@@ -28,10 +28,21 @@ import { AccessibilityInformation } from '@theia/core/lib/common/accessibility';
 
 export interface TimelineItem {
     source: string;
-    uri: string;
+    /**
+     * The URI of the file or folder whose timeline contains this item, `undefined` for items of the workspace timeline.
+     */
+    uri?: string;
     handle: string;
     timestamp: number;
     label: string;
+    /**
+     * The URI of the resource's content as of this item, e.g. a `git:` URI for a commit.
+     */
+    resourceUri?: string;
+    /**
+     * If set, the icon is derived from the file icon theme for the {@link resourceUri} as a file or folder.
+     */
+    resourceIconKind?: 'file' | 'folder';
     id?: string;
     icon?: string | { light: string; dark: string } | ThemeIcon
     description?: string;
@@ -44,7 +55,11 @@ export interface TimelineItem {
 export interface TimelineChangeEvent {
     id: string;
     uri: URI | undefined;
-    reset: boolean
+    reset: boolean;
+    /**
+     * `true` if the workspace timeline of the provider changed.
+     */
+    workspace?: boolean;
 }
 
 export interface TimelineProvidersChangeEvent {
@@ -52,9 +67,24 @@ export interface TimelineProvidersChangeEvent {
     readonly removed?: string[];
 }
 
+/**
+ * The reason a timeline is requested.
+ */
+export enum TimelineTriggerKind {
+    /**
+     * The user explicitly refreshed the timeline.
+     */
+    Invoke = 1,
+    /**
+     * The timeline was requested automatically.
+     */
+    Automatic = 2
+}
+
 export interface TimelineOptions {
     cursor?: string;
     limit?: number | { timestamp: number; id?: string };
+    triggerKind?: TimelineTriggerKind;
 }
 
 export interface InternalTimelineOptions {
@@ -81,6 +111,16 @@ export interface TimelineProviderDescriptor {
 export interface TimelineProvider extends TimelineProviderDescriptor, Disposable {
     onDidChange?: Event<TimelineChangeEvent>;
     provideTimeline(uri: URI, options: TimelineOptions, internalOptions?: InternalTimelineOptions): Promise<Timeline | undefined>;
+}
+
+export interface WorkspaceTimelineProviderDescriptor {
+    id: string;
+    label: string;
+}
+
+export interface WorkspaceTimelineProvider extends WorkspaceTimelineProviderDescriptor, Disposable {
+    onDidChange?: Event<TimelineChangeEvent>;
+    provideWorkspaceTimeline(options: TimelineOptions, internalOptions?: InternalTimelineOptions): Promise<Timeline | undefined>;
 }
 
 export interface TimelineSource {

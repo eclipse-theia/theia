@@ -23,12 +23,14 @@ import {
     TimelineChangeEvent, TimelineItem, TimelineOptions,
     TimelineProvider,
     TimelineProvidersChangeEvent,
-    TimelineSource
+    TimelineSource,
+    WorkspaceTimelineProvider
 } from '../common/timeline-model.js';
 
 @injectable()
 export class TimelineService {
     private readonly providers = new Map<string, TimelineProvider>();
+    private readonly workspaceProviders = new Map<string, WorkspaceTimelineProvider>();
 
     private readonly onDidChangeProvidersEmitter = new Emitter<TimelineProvidersChangeEvent>();
     readonly onDidChangeProviders: Event<TimelineProvidersChangeEvent> = this.onDidChangeProvidersEmitter.event;
@@ -57,8 +59,41 @@ export class TimelineService {
         }
     }
 
+    registerWorkspaceTimelineProvider(provider: WorkspaceTimelineProvider): Disposable {
+        const id = provider.id;
+
+        this.workspaceProviders.set(id, provider);
+        if (provider.onDidChange) {
+            provider.onDidChange(e => this.onDidChangeTimelineEmitter.fire({ ...e, workspace: true }));
+        }
+        this.onDidChangeProvidersEmitter.fire({ added: [id] });
+
+        return Disposable.create(() => this.unregisterWorkspaceTimelineProvider(id));
+    }
+
+    unregisterWorkspaceTimelineProvider(id: string): void {
+        const provider = this.workspaceProviders.get(id);
+        if (provider) {
+            provider.dispose();
+            this.workspaceProviders.delete(id);
+            this.onDidChangeProvidersEmitter.fire({ removed: [id] });
+        }
+    }
+
     getSources(): TimelineSource[] {
         return [...this.providers.values()].map(p => ({ id: p.id, label: p.label }));
+    }
+
+    getWorkspaceSources(): TimelineSource[] {
+        return [...this.workspaceProviders.values()].map(p => ({ id: p.id, label: p.label }));
+    }
+
+    hasProviders(): boolean {
+        return this.providers.size > 0 || this.workspaceProviders.size > 0;
+    }
+
+    hasWorkspaceProviders(): boolean {
+        return this.workspaceProviders.size > 0;
     }
 
     getSchemas(): string[] {
@@ -80,10 +115,9 @@ export class TimelineService {
             return Promise.resolve(undefined);
         }
 
-        if (typeof provider.scheme === 'string') {
-            if (provider.scheme !== '*' && provider.scheme !== uri.scheme) {
-                return Promise.resolve(undefined);
-            }
+        const schemes = typeof provider.scheme === 'string' ? [provider.scheme] : provider.scheme;
+        if (!schemes.includes('*') && !schemes.includes(uri.scheme)) {
+            return Promise.resolve(undefined);
         }
 
         return provider.provideTimeline(uri, options, internalOptions)
@@ -92,6 +126,21 @@ export class TimelineService {
                     return undefined;
                 }
                 result.items = result.items.map(item => ({ ...item, source: provider.id }));
+                return result;
+            });
+    }
+
+    getWorkspaceTimeline(id: string, options: TimelineOptions, internalOptions?: InternalTimelineOptions): Promise<Timeline | undefined> {
+        const provider = this.workspaceProviders.get(id);
+        if (!provider) {
+            return Promise.resolve(undefined);
+        }
+        return provider.provideWorkspaceTimeline(options, internalOptions)
+            .then(result => {
+                if (!result) {
+                    return undefined;
+                }
+                result.items = result.items.map(item => ({ ...item, source: provider.id, uri: undefined }));
                 return result;
             });
     }

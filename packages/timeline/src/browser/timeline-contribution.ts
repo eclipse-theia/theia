@@ -20,16 +20,28 @@ import {
     WidgetManager,
     Widget,
     ApplicationShell,
-    Navigatable,
     codicon
 } from '@theia/core/lib/browser';
 import { EXPLORER_VIEW_CONTAINER_ID } from '@theia/navigator/lib/browser';
 import { TimelineWidget } from './timeline-widget.js';
 import { TimelineService } from './timeline-service.js';
-import { CommandContribution, CommandRegistry, nls } from '@theia/core/lib/common';
+import { Command, CommandContribution, CommandRegistry, nls } from '@theia/core/lib/common';
 import { TabBarToolbarContribution, TabBarToolbarRegistry } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
-import { toArray } from '@theia/core/shared/@lumino/algorithm';
 import { LOAD_MORE_COMMAND } from './timeline-tree-model.js';
+import { TimelineTriggerKind } from '../common/timeline-model.js';
+
+export namespace TimelineCommands {
+    export const SHOW_WORKSPACE_TIMELINE = Command.toDefaultLocalizedCommand({
+        id: 'timeline.showWorkspaceTimeline',
+        label: 'Pin Workspace Timeline',
+        category: 'Timeline'
+    });
+    export const FOLLOW_ACTIVE_EDITOR = Command.toDefaultLocalizedCommand({
+        id: 'timeline.followActiveEditor',
+        label: 'Unpin Current Timeline',
+        category: 'Timeline'
+    });
+}
 
 @injectable()
 export class TimelineContribution implements CommandContribution, TabBarToolbarContribution {
@@ -55,6 +67,20 @@ export class TimelineContribution implements CommandContribution, TabBarToolbarC
     };
     registerToolbarItems(registry: TabBarToolbarRegistry): void {
         registry.registerItem(this.toolbarItem);
+        registry.registerItem({
+            id: 'timeline-follow-active-editor-toolbar-item',
+            command: TimelineCommands.FOLLOW_ACTIVE_EDITOR.id,
+            tooltip: TimelineCommands.FOLLOW_ACTIVE_EDITOR.label,
+            icon: codicon('pinned'),
+            when: 'timelineForWorkspace'
+        });
+        registry.registerItem({
+            id: 'timeline-show-workspace-timeline-toolbar-item',
+            command: TimelineCommands.SHOW_WORKSPACE_TIMELINE.id,
+            text: TimelineCommands.SHOW_WORKSPACE_TIMELINE.label,
+            group: '1_workspace',
+            when: 'timelineHasWorkspaceProvider && !timelineForWorkspace'
+        });
     }
     registerCommands(commands: CommandRegistry): void {
         const attachTimeline = async (explorer: Widget) => {
@@ -64,7 +90,7 @@ export class TimelineContribution implements CommandContribution, TabBarToolbarC
             }
         };
         this.widgetManager.onWillCreateWidget(async event => {
-            if (event.widget.id === EXPLORER_VIEW_CONTAINER_ID && this.timelineService.getSources().length > 0) {
+            if (event.widget.id === EXPLORER_VIEW_CONTAINER_ID && this.timelineService.hasProviders()) {
                 event.waitUntil(attachTimeline(event.widget));
             }
         });
@@ -72,7 +98,7 @@ export class TimelineContribution implements CommandContribution, TabBarToolbarC
             const explorer = await this.widgetManager.getWidget(EXPLORER_VIEW_CONTAINER_ID);
             if (explorer && event.added && event.added.length > 0) {
                 attachTimeline(explorer);
-            } else if (event.removed && this.timelineService.getSources().length === 0) {
+            } else if (event.removed && !this.timelineService.hasProviders()) {
                 const timeline = await this.widgetManager.getWidget(TimelineWidget.ID);
                 if (timeline) {
                     timeline.close();
@@ -80,22 +106,20 @@ export class TimelineContribution implements CommandContribution, TabBarToolbarC
             }
         });
         commands.registerCommand(LOAD_MORE_COMMAND, {
-            execute: async () => {
-                const widget = toArray(this.shell.mainPanel.widgets()).find(w => Navigatable.is(w) && w.isVisible && !w.isHidden);
-                if (Navigatable.is(widget)) {
-                    const uri = widget.getResourceUri();
-                    const timeline = await this.widgetManager.getWidget<TimelineWidget>(TimelineWidget.ID);
-                    if (uri && timeline) {
-                        timeline.loadTimeline(uri, false);
-                    }
-                }
-            }
+            execute: async () => (await this.widgetManager.getWidget<TimelineWidget>(TimelineWidget.ID))?.loadMore()
+        });
+        commands.registerCommand(TimelineCommands.SHOW_WORKSPACE_TIMELINE, {
+            execute: async () => (await this.widgetManager.getWidget<TimelineWidget>(TimelineWidget.ID))?.showWorkspaceTimeline(),
+            isEnabled: () => this.timelineService.hasWorkspaceProviders()
+        });
+        commands.registerCommand(TimelineCommands.FOLLOW_ACTIVE_EDITOR, {
+            execute: async () => (await this.widgetManager.getWidget<TimelineWidget>(TimelineWidget.ID))?.followActiveEditor()
         });
         commands.registerCommand({ id: this.toolbarItem.command }, {
             execute: widget => this.checkWidget(widget, async () => {
-                const timeline = await this.widgetManager.getWidget(TimelineWidget.ID);
+                const timeline = await this.widgetManager.getWidget<TimelineWidget>(TimelineWidget.ID);
                 if (timeline) {
-                    timeline.update();
+                    timeline.refresh(undefined, TimelineTriggerKind.Invoke);
                 }
             }),
             isEnabled: widget => this.checkWidget(widget, () => true),
