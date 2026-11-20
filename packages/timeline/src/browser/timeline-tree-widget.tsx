@@ -17,7 +17,8 @@
 import { injectable, inject } from '@theia/core/shared/inversify';
 import { CommandRegistry, MenuModelRegistry, MenuPath } from '@theia/core/lib/common';
 import { TreeWidget, TreeProps, NodeProps, TREE_NODE_SEGMENT_GROW_CLASS, TREE_NODE_INFO_CLASS } from '@theia/core/lib/browser/tree';
-import { codicon, ContextMenuRenderer, HoverService } from '@theia/core/lib/browser';
+import { codicon, ContextMenuRenderer, HoverService, LabelProvider, URIIconReference } from '@theia/core/lib/browser';
+import URI from '@theia/core/lib/common/uri';
 import { TimelineNode, TimelineTreeModel } from './timeline-tree-model.js';
 import { TimelineService } from './timeline-service.js';
 import { TimelineContextKeyService } from './timeline-context-key-service.js';
@@ -57,7 +58,8 @@ export class TimelineTreeWidget extends TreeWidget {
             commandRegistry={this.commandRegistry}
             contextKeys={this.contextKeys}
             contextMenuRenderer={this.contextMenuRenderer}
-            hoverService={this.hoverService} />;
+            hoverService={this.hoverService}
+            labelProvider={this.labelProvider} />;
         return React.createElement('div', attributes, content);
     }
 
@@ -81,15 +83,18 @@ export namespace TimelineItemNode {
         contextKeys: TimelineContextKeyService;
         contextMenuRenderer: ContextMenuRenderer;
         hoverService: HoverService;
+        labelProvider?: LabelProvider;
     }
 }
 
 export class TimelineItemNode extends React.Component<TimelineItemNode.Props> {
     override render(): React.JSX.Element | undefined {
-        const { label, description, tooltip, accessibilityInformation, icon } = this.props.timelineItem;
+        const { label, description, tooltip, accessibilityInformation, icon, resourceUri, resourceIconKind } = this.props.timelineItem;
 
         let iconString: string = '';
-        if (icon) {
+        if (resourceIconKind && resourceUri && this.props.labelProvider) {
+            iconString = this.props.labelProvider.getIcon(URIIconReference.create(resourceIconKind, new URI(resourceUri)));
+        } else if (icon) {
             if (typeof icon === 'string') {
                 iconString = codicon(icon);
             } else if (isThemeIcon(icon)) {
