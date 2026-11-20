@@ -4,6 +4,12 @@
 
 - [Previous Changelogs](https://github.com/eclipse-theia/theia/tree/master/doc/changelogs/)
 
+## 1.79.0 - tbd
+
+<a name="breaking_changes_1.79.0">[Breaking Changes:](#breaking_changes_1.79.0)</a>
+
+- [core] the Electron frontend is loaded from `theia-app://theia` instead of a `file:` URL, so its origin changes. Its `localStorage` is copied to the new origin on the first start, but not its IndexedDB or `sessionStorage`. Applications that register privileged schemes or listen to `onHeadersReceived` on the default session must go through `ElectronAppSchemeService`. See the [migration guide](https://github.com/eclipse-theia/theia/blob/master/doc/Migration.md#electron-the-frontend-is-loaded-from-a-privileged-scheme-18271) [#18271](https://github.com/eclipse-theia/theia/pull/18271)
+
 ## 1.78.0 - 12/11/2026
 
 - [ai-chat] added a configurable guard that refreshed stale file state and stopped agent tool calls from failing repeatedly across model providers [#18084](https://github.com/eclipse-theia/theia/pull/18084)

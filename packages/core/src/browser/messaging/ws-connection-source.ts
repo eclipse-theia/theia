@@ -227,10 +227,7 @@ export class WebSocketConnectionSource implements ConnectionSource {
     protected createWebSocket(url: string): Socket {
         return io(url, {
             path: this.createSocketIoPath(url),
-            // Try the WebSocket first instead of socket.io's default of HTTP long-polling followed by an
-            // upgrade, which costs several round trips before the first message can be sent. Fall back to
-            // long-polling if the WebSocket cannot be established, e.g. because a proxy blocks it.
-            transports: ['websocket', 'polling'],
+            transports: this.createSocketIoTransports(),
             tryAllTransports: true,
             reconnection: true,
             reconnectionDelay: 1000,
@@ -243,7 +240,8 @@ export class WebSocketConnectionSource implements ConnectionSource {
      * Path for Socket.io to make its requests to.
      */
     protected createSocketIoPath(url: string): string | undefined {
-        if (location.protocol === Endpoint.PROTO_FILE) {
+        if (!Endpoint.isServedByBackend(location)) {
+            // The page is not served by the backend (a file or application scheme origin): the backend is at its root.
             return '/socket.io';
         }
         let { pathname } = location;
@@ -251,5 +249,20 @@ export class WebSocketConnectionSource implements ConnectionSource {
             pathname += '/';
         }
         return pathname + 'socket.io';
+    }
+
+    /**
+     * Transports for Socket.io to connect with, in the order in which to try them.
+     */
+    protected createSocketIoTransports(): string[] {
+        if (!Endpoint.isServedByBackend(location)) {
+            // The page's origin differs from the backend's: HTTP long-polling would be a cross-origin request
+            // without the security token cookie, whereas the WebSocket handshake is not subject to CORS.
+            return ['websocket'];
+        }
+        // Try the WebSocket first instead of socket.io's default of HTTP long-polling followed by an
+        // upgrade, which costs several round trips before the first message can be sent. Fall back to
+        // long-polling if the WebSocket cannot be established, e.g. because a proxy blocks it.
+        return ['websocket', 'polling'];
     }
 }
