@@ -24,7 +24,8 @@ import {
     Timeline,
     TimelineOptions,
     TimelineProviderDescriptor,
-    TimelineChangeEvent
+    TimelineChangeEvent,
+    WorkspaceTimelineProviderDescriptor
 } from '@theia/timeline/lib/common/timeline-model';
 
 /*---------------------------------------------------------------------------------------------
@@ -37,6 +38,7 @@ export class TimelineMainImpl implements TimelineMain {
     private readonly proxy: TimelineExt;
     private readonly timelineService: TimelineService;
     private readonly providerEmitters = new Map<string, Emitter<TimelineChangeEvent>>();
+    private readonly workspaceProviderEmitters = new Map<string, Emitter<TimelineChangeEvent>>();
     constructor(rpc: RPCProtocol, container: interfaces.Container) {
         this.proxy = rpc.getProxy(MAIN_RPC_CONTEXT.TIMELINE_EXT);
         this.timelineService = container.get<TimelineService>(TimelineService);
@@ -67,12 +69,41 @@ export class TimelineMainImpl implements TimelineMain {
         });
     }
 
+    async $registerWorkspaceTimelineProvider(provider: WorkspaceTimelineProviderDescriptor): Promise<void> {
+        const proxy = this.proxy;
+
+        const emitters = this.workspaceProviderEmitters;
+        let onDidChange = emitters.get(provider.id);
+        if (onDidChange === undefined) {
+            onDidChange = new Emitter<TimelineChangeEvent>();
+            emitters.set(provider.id, onDidChange);
+        }
+
+        this.timelineService.registerWorkspaceTimelineProvider({
+            ...provider,
+            onDidChange: onDidChange.event,
+            provideWorkspaceTimeline(options: TimelineOptions, internalOptions?: InternalTimelineOptions): Promise<Timeline | undefined> {
+                return proxy.$getWorkspaceTimeline(provider.id, options, internalOptions);
+            },
+            dispose(): void {
+                emitters.delete(provider.id);
+                if (onDidChange) {
+                    onDidChange.dispose();
+                }
+            }
+        });
+    }
+
     async $unregisterTimelineProvider(id: string): Promise<void> {
         this.timelineService.unregisterTimelineProvider(id);
     }
 
+    async $unregisterWorkspaceTimelineProvider(id: string): Promise<void> {
+        this.timelineService.unregisterWorkspaceTimelineProvider(id);
+    }
+
     async $fireTimelineChanged(e: TimelineChangeEvent): Promise<void> {
-        const emitter = this.providerEmitters.get(e.id);
+        const emitter = (e.workspace ? this.workspaceProviderEmitters : this.providerEmitters).get(e.id);
         if (emitter) {
             emitter.fire(e);
         }
