@@ -221,7 +221,7 @@ export class PluginMenuCommandAdapter {
         const timelineArgs: any[] = [];
         const arg = args[0];
         timelineArgs.push(this.toTimelineArg(arg));
-        timelineArgs.push(CodeUri.parse(arg.uri));
+        timelineArgs.push(arg.uri ? CodeUri.parse(arg.uri) : undefined);
         timelineArgs.push(arg.source ?? '');
         return timelineArgs;
     }

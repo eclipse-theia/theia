@@ -15,18 +15,18 @@
 // *****************************************************************************
 import { Plugin, PLUGIN_RPC_CONTEXT, TimelineCommandArg, TimelineExt, TimelineMain } from '../common/index.js';
 import { RPCProtocol } from '../common/rpc-protocol.js';
-import { Disposable, ThemeIcon, URI } from './types-impl.js';
+import { Disposable, ThemeIcon, TimelineTriggerKind, URI } from './types-impl.js';
 import { DisposableCollection } from '@theia/core/lib/common/disposable';
 import { CommandRegistryImpl } from './command-registry.js';
 import type {
     InternalTimelineOptions,
     Timeline,
     TimelineItem,
-    TimelineOptions,
-    TimelineProvider
+    TimelineOptions
 } from '@theia/timeline/lib/common/timeline-model';
 import * as theia from '@theia/plugin';
 import { CancellationToken } from '@theia/core/lib/common/cancellation';
+import { Utils } from '@theia/core/shared/vscode-uri';
 import { UriComponents } from '../common/uri-components.js';
 import { convertIconPath } from './type-converters.js';
 import { PluginIconPath } from './plugin-icon-path.js';
@@ -35,15 +35,35 @@ import { PluginIconPath } from './plugin-icon-path.js';
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-// copied and modified from https://github.com/microsoft/theia/blob/afacd2bdfe7060f09df9b9139521718915949757/src/vs/workbench/api/common/extHostTimeline.ts
+
+/**
+ * Shape of a timeline provider of the former proposed API, which defined its `id` and `label` and signaled changes with `onDidChange`.
+ */
+interface LegacyTimelineProvider {
+    readonly onDidChange?: theia.Event<{ uri?: theia.Uri; reset?: boolean } | undefined>;
+}
+
+/**
+ * Shape of a timeline result of the former proposed API, which returned the cursor in `paging`.
+ */
+interface LegacyTimeline {
+    readonly paging?: { readonly cursor: string | undefined };
+}
+
+interface RegisteredTimelineProvider {
+    readonly id: string;
+    provideTimeline(uri: URI | undefined, options: TimelineOptions, internalOptions?: InternalTimelineOptions): Promise<Timeline | undefined>;
+}
 
 export class TimelineExtImpl implements TimelineExt {
     declare readonly _serviceBrand: undefined;
 
     private readonly proxy: TimelineMain;
-    private providers = new Map<string, TimelineProvider>();
+    private readonly providers = new Map<string, RegisteredTimelineProvider>();
+    private readonly workspaceProviders = new Map<string, RegisteredTimelineProvider>();
 
-    private itemsBySourceAndUriMap = new Map<string, Map<string | undefined, Map<string, theia.TimelineItem>>>();
+    /** Items by provider id, by URI of the timeline (`undefined` for the workspace timeline), by handle. */
+    private readonly itemsBySourceAndUriMap = new Map<string, Map<string | undefined, Map<string, theia.TimelineItem>>>();
 
     constructor(readonly rpc: RPCProtocol, private readonly commands: CommandRegistryImpl) {
         this.proxy = rpc.getProxy(PLUGIN_RPC_CONTEXT.TIMELINE_MAIN);
@@ -53,138 +73,171 @@ export class TimelineExtImpl implements TimelineExt {
                 if (!TimelineCommandArg.is(arg)) {
                     return arg;
                 } else {
-                    return this.itemsBySourceAndUriMap.get(arg.source)?.get(arg.uri?.toString())?.get(arg.timelineHandle);
+                    return this.itemsBySourceAndUriMap.get(arg.source)?.get(arg.uri || undefined)?.get(arg.timelineHandle);
                 }
             }
         });
     }
 
-    async $getTimeline(id: string, uri: UriComponents, options: theia.TimelineOptions, internalOptions?: InternalTimelineOptions): Promise<Timeline | undefined> {
-        const provider = this.providers.get(id);
-        return provider?.provideTimeline(URI.revive(uri), options, internalOptions);
+    async $getTimeline(id: string, uri: UriComponents, options: TimelineOptions, internalOptions?: InternalTimelineOptions): Promise<Timeline | undefined> {
+        return this.providers.get(id)?.provideTimeline(URI.revive(uri), options, internalOptions);
     }
 
-    registerTimelineProvider(plugin: Plugin, scheme: string | string[], provider: theia.TimelineProvider): Disposable {
-        const timelineDisposables = new DisposableCollection();
+    async $getWorkspaceTimeline(id: string, options: TimelineOptions, internalOptions?: InternalTimelineOptions): Promise<Timeline | undefined> {
+        return this.workspaceProviders.get(id)?.provideTimeline(undefined, options, internalOptions);
+    }
 
-        const convertTimelineItem = this.convertTimelineItem(plugin, provider.id, timelineDisposables).bind(this);
-
-        let disposable: Disposable | undefined;
-        if (provider.onDidChange) {
-            disposable = Disposable.from(provider.onDidChange(e => this.proxy.$fireTimelineChanged({ uri: undefined, reset: true, ...e, id: provider.id }), this));
+    registerTimelineProvider(plugin: Plugin, id: string, label: string, scheme: string | readonly string[], provider: theia.TimelineProvider): Disposable {
+        if (this.providers.has(id)) {
+            throw new Error(`Timeline Provider ${id} already exists.`);
+        }
+        const toDispose = new DisposableCollection();
+        const fireChanged = (uri: theia.Uri | undefined, reset = true) => this.proxy.$fireTimelineChanged({ id, uri, reset });
+        if (provider.onDidChangeTimeline) {
+            toDispose.push(provider.onDidChangeTimeline(e => {
+                if (Array.isArray(e)) {
+                    e.forEach(uri => fireChanged(uri));
+                } else {
+                    fireChanged(e as theia.Uri | undefined);
+                }
+            }));
+        } else {
+            const legacyOnDidChange = (provider as LegacyTimelineProvider).onDidChange;
+            if (legacyOnDidChange) {
+                toDispose.push(legacyOnDidChange(e => fireChanged(e?.uri, e?.reset ?? true)));
+            }
         }
 
-        const itemsBySourceAndUriMap = this.itemsBySourceAndUriMap;
-        return this.registerTimelineProviderCore({
-            ...provider,
-            scheme: scheme,
-            onDidChange: undefined,
-            async provideTimeline(uri: URI, options: TimelineOptions, internalOptions?: InternalTimelineOptions): Promise<Timeline | undefined> {
-                if (internalOptions?.resetCache) {
-                    timelineDisposables.dispose();
+        this.providers.set(id, this.createRegisteredProvider(plugin, id, toDispose,
+            (uri, options, token) => provider.provideTimeline(uri!, options, token)));
+        this.proxy.$registerTimelineProvider({ id, label, scheme: typeof scheme === 'string' ? scheme : [...scheme] });
 
-                    const items = itemsBySourceAndUriMap.get(provider.id);
-                    if (items) {
-                        items.clear();
-                    }
+        return Disposable.create(() => {
+            this.clearItems(id, uri => uri !== undefined);
+            this.providers.delete(id);
+            this.proxy.$unregisterTimelineProvider(id);
+            toDispose.dispose();
+        });
+    }
+
+    registerWorkspaceTimelineProvider(plugin: Plugin, id: string, label: string, provider: theia.WorkspaceTimelineProvider): Disposable {
+        if (this.workspaceProviders.has(id)) {
+            throw new Error(`Workspace Timeline Provider ${id} already exists.`);
+        }
+        const toDispose = new DisposableCollection();
+        if (provider.onDidChangeWorkspaceTimeline) {
+            toDispose.push(provider.onDidChangeWorkspaceTimeline(() =>
+                this.proxy.$fireTimelineChanged({ id, uri: undefined, reset: true, workspace: true })));
+        }
+
+        this.workspaceProviders.set(id, this.createRegisteredProvider(plugin, id, toDispose,
+            (_uri, options, token) => provider.provideWorkspaceTimeline(options, token)));
+        this.proxy.$registerWorkspaceTimelineProvider({ id, label });
+
+        return Disposable.create(() => {
+            this.clearItems(id, uri => uri === undefined);
+            this.workspaceProviders.delete(id);
+            this.proxy.$unregisterWorkspaceTimelineProvider(id);
+            toDispose.dispose();
+        });
+    }
+
+    private createRegisteredProvider(
+        plugin: Plugin,
+        id: string,
+        toDispose: DisposableCollection,
+        provide: (uri: URI | undefined, options: theia.TimelineOptions, token: CancellationToken) => theia.ProviderResult<theia.Timeline>
+    ): RegisteredTimelineProvider {
+        let commandDisposables = new DisposableCollection();
+        toDispose.push(Disposable.create(() => commandDisposables.dispose()));
+        return {
+            id,
+            provideTimeline: async (uri, options, internalOptions) => {
+                if (internalOptions?.resetCache) {
+                    commandDisposables.dispose();
+                    commandDisposables = new DisposableCollection();
+                    this.clearItems(id, key => key === uri?.toString());
                 }
 
-                const result = await provider.provideTimeline(uri, options, CancellationToken.None);
+                const result = await provide(uri, this.toTimelineOptions(options), CancellationToken.None);
                 if (!result) {
                     return undefined;
                 }
 
-                const convertItem = convertTimelineItem(uri, internalOptions);
+                const convertItem = this.convertTimelineItem(plugin, id, uri, commandDisposables, internalOptions);
                 return {
-                    ...result,
-                    source: provider.id,
-                    items: result.items.map(convertItem)
+                    source: id,
+                    items: result.items.map(convertItem),
+                    paging: { cursor: result.cursor ?? (result as LegacyTimeline).paging?.cursor }
                 };
-            },
-            dispose(): void {
-                for (const sourceMap of itemsBySourceAndUriMap.values()) {
-                    const source = sourceMap.get(provider.id);
-                    if (source) {
-                        source.clear();
-                    }
-                }
-
-                if (disposable) {
-                    disposable.dispose();
-                }
-                timelineDisposables.dispose();
             }
-        });
-    }
-
-    private convertTimelineItem(plugin: Plugin, source: string, disposables: DisposableCollection):
-        (uri: URI, options?: InternalTimelineOptions) => (item: theia.TimelineItem) => TimelineItem {
-        return (uri: URI, options?: InternalTimelineOptions) => {
-            let items: Map<string, theia.TimelineItem> | undefined;
-            if (options?.cacheResults) {
-                let itemsByUri = this.itemsBySourceAndUriMap.get(source);
-                if (itemsByUri === undefined) {
-                    itemsByUri = new Map();
-                    this.itemsBySourceAndUriMap.set(source, itemsByUri);
-                }
-
-                const uriKey = getUriKey(uri);
-                items = itemsByUri.get(uriKey);
-                if (items === undefined) {
-                    items = new Map();
-                    itemsByUri.set(uriKey, items);
-                }
-            }
-
-            return (item: theia.TimelineItem): TimelineItem => {
-                const { iconPath, ...props } = item;
-
-                const handle = `${source}|${item.id ?? item.timestamp}`;
-                if (items) {
-                    items.set(handle, item);
-                }
-
-                return {
-                    ...props,
-                    uri: uri.toString(),
-                    id: props.id ?? undefined,
-                    handle: handle,
-                    source: source,
-                    command: item.command ? this.commands.converter.toSafeCommand(item.command, disposables) : undefined,
-                    icon: ThemeIcon.get(iconPath) ?? PluginIconPath.toUrl(convertIconPath(iconPath), plugin)
-                };
-            };
         };
     }
 
-    private registerTimelineProviderCore(provider: TimelineProvider): Disposable {
-        const existing = this.providers.get(provider.id);
-        if (existing) {
-            throw new Error(`Timeline Provider ${provider.id} already exists.`);
-        }
+    private toTimelineOptions(options: TimelineOptions): theia.TimelineOptions {
+        return {
+            cursor: options.cursor,
+            limit: typeof options.limit === 'number' ? options.limit : undefined,
+            triggerKind: options.triggerKind ?? TimelineTriggerKind.Automatic
+        };
+    }
 
-        this.proxy.$registerTimelineProvider({
-            id: provider.id,
-            label: provider.label,
-            scheme: provider.scheme
-        });
-        this.providers.set(provider.id, provider);
-
-        return Disposable.create(() => {
-            for (const sourceMap of this.itemsBySourceAndUriMap.values()) {
-                const items = sourceMap.get(provider.id);
-                if (items) {
-                    items.clear();
+    private clearItems(source: string, uriFilter: (uri: string | undefined) => boolean): void {
+        const itemsByUri = this.itemsBySourceAndUriMap.get(source);
+        if (itemsByUri) {
+            for (const uri of [...itemsByUri.keys()]) {
+                if (uriFilter(uri)) {
+                    itemsByUri.delete(uri);
                 }
             }
-
-            this.providers.delete(provider.id);
-            this.proxy.$unregisterTimelineProvider(provider.id);
-            provider.dispose();
-        });
+        }
     }
-}
 
-function getUriKey(uri: URI | undefined): string | undefined {
-    return uri?.toString();
+    private convertTimelineItem(
+        plugin: Plugin, source: string, uri: URI | undefined, disposables: DisposableCollection, options?: InternalTimelineOptions
+    ): (item: theia.TimelineItem) => TimelineItem {
+        let items: Map<string, theia.TimelineItem> | undefined;
+        if (options?.cacheResults) {
+            let itemsByUri = this.itemsBySourceAndUriMap.get(source);
+            if (itemsByUri === undefined) {
+                itemsByUri = new Map();
+                this.itemsBySourceAndUriMap.set(source, itemsByUri);
+            }
+
+            const uriKey = uri?.toString();
+            items = itemsByUri.get(uriKey);
+            if (items === undefined) {
+                items = new Map();
+                itemsByUri.set(uriKey, items);
+            }
+        }
+
+        return (item: theia.TimelineItem): TimelineItem => {
+            const { iconPath, resourceUri, label, command, ...props } = item;
+
+            const handle = `${source}|${item.id ?? item.timestamp}`;
+            if (items) {
+                items.set(handle, item);
+            }
+
+            const themeIcon = ThemeIcon.get(iconPath);
+            // Without a label, the item represents its resource: label and icon are derived from it
+            const representsResource = !label && !!resourceUri;
+            const resourceIconKind = representsResource && (!iconPath || themeIcon?.id === ThemeIcon.File.id || themeIcon?.id === ThemeIcon.Folder.id)
+                ? themeIcon?.id === ThemeIcon.Folder.id ? 'folder' : 'file'
+                : undefined;
+            return {
+                ...props,
+                label: label || (resourceUri ? Utils.basename(resourceUri) : ''),
+                uri: uri?.toString(),
+                resourceUri: resourceUri?.toString(),
+                resourceIconKind,
+                id: props.id ?? undefined,
+                handle,
+                source,
+                command: command ? this.commands.converter.toSafeCommand(command, disposables) : undefined,
+                icon: resourceIconKind ? undefined : themeIcon ?? PluginIconPath.toUrl(convertIconPath(iconPath), plugin)
+            };
+        };
+    }
 }

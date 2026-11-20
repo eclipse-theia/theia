@@ -32,6 +32,8 @@ import { toArray } from '@theia/core/shared/@lumino/algorithm';
 import URI from '@theia/core/lib/common/uri';
 import { URI as CodeURI } from '@theia/core/shared/vscode-uri';
 import { nls } from '@theia/core/lib/common/nls';
+import { TimelineTriggerKind } from '../common/timeline-model.js';
+import { TimelineContextKeyService } from './timeline-context-key-service.js';
 
 @injectable()
 export class TimelineWidget extends BaseWidget {
@@ -47,6 +49,12 @@ export class TimelineWidget extends BaseWidget {
     @inject(ApplicationShell) protected readonly applicationShell: ApplicationShell;
     @inject(TimelineEmptyWidget) protected readonly timelineEmptyWidget: TimelineEmptyWidget;
     @inject(SelectionService) protected readonly selectionService: SelectionService;
+    @inject(TimelineContextKeyService) protected readonly contextKeys: TimelineContextKeyService;
+
+    /**
+     * `true` if the workspace timeline is pinned, i.e. shown instead of the timeline of the current editor.
+     */
+    protected workspaceTimelinePinned = false;
 
     constructor() {
         super();
@@ -68,38 +76,84 @@ export class TimelineWidget extends BaseWidget {
 
         this.refresh();
         this.toDispose.push(this.timelineService.onDidChangeTimeline(event => {
-            const currentWidgetUri = this.getCurrentWidgetUri();
-            if (currentWidgetUri) {
-                this.loadTimeline(currentWidgetUri, event.reset);
+            if (this.workspaceTimelinePinned) {
+                if (event.workspace) {
+                    this.loadWorkspaceTimeline(event.reset);
+                }
+            } else if (!event.workspace) {
+                const currentWidgetUri = this.getCurrentWidgetUri();
+                if (currentWidgetUri) {
+                    this.loadTimeline(currentWidgetUri, event.reset);
+                }
             }
         })
         );
         this.toDispose.push(this.selectionService.onSelectionChanged(selection => {
-            if (Array.isArray(selection) && !!selection[0] && 'uri' in selection[0]) {
+            if (!this.workspaceTimelinePinned && Array.isArray(selection) && !!selection[0] && 'uri' in selection[0]) {
                 this.refresh(selection[0].uri);
             }
         }));
         this.toDispose.push(this.applicationShell.onDidChangeCurrentWidget(async e => {
-            if ((e.newValue && Navigatable.is(e.newValue)) || !this.suitableWidgetsOpened()) {
+            if (!this.workspaceTimelinePinned && ((e.newValue && Navigatable.is(e.newValue)) || !this.suitableWidgetsOpened())) {
                 this.refresh();
             }
         }));
         this.toDispose.push(this.applicationShell.onDidRemoveWidget(widget => {
-            if (NavigatableWidget.is(widget)) {
+            if (!this.workspaceTimelinePinned && NavigatableWidget.is(widget)) {
                 this.refresh();
             }
         }));
-        this.toDispose.push(this.timelineService.onDidChangeProviders(() => this.refresh()));
+        this.toDispose.push(this.timelineService.onDidChangeProviders(() => {
+            this.contextKeys.timelineHasWorkspaceProvider.set(this.timelineService.hasWorkspaceProviders());
+            if (this.workspaceTimelinePinned && !this.timelineService.hasWorkspaceProviders()) {
+                this.followActiveEditor();
+            } else {
+                this.refresh();
+            }
+        }));
+        this.contextKeys.timelineHasWorkspaceProvider.set(this.timelineService.hasWorkspaceProviders());
     }
 
-    protected async loadTimelineForSource(source: string, uri: CodeURI, reset: boolean): Promise<void> {
+    /**
+     * Pins the workspace timeline: it is shown instead of the timeline of the current editor.
+     */
+    showWorkspaceTimeline(): void {
+        this.workspaceTimelinePinned = true;
+        this.contextKeys.timelineForWorkspace.set(true);
+        this.refresh();
+    }
+
+    /**
+     * Shows the timeline of the current editor again, after the workspace timeline was pinned.
+     */
+    followActiveEditor(): void {
+        this.workspaceTimelinePinned = false;
+        this.contextKeys.timelineForWorkspace.set(false);
+        this.refresh();
+    }
+
+    get isWorkspaceTimelinePinned(): boolean {
+        return this.workspaceTimelinePinned;
+    }
+
+    protected async loadTimelineForSource(
+        source: string, uri: CodeURI | undefined, reset: boolean, triggerKind: TimelineTriggerKind = TimelineTriggerKind.Automatic
+    ): Promise<void> {
+        const key = uri ? source : `workspace:${source}`;
         if (reset) {
-            this.timelinesBySource.delete(source);
+            this.timelinesBySource.delete(key);
         }
-        let timeline = this.timelinesBySource.get(source);
+        let timeline = this.timelinesBySource.get(key);
+        if (!reset && timeline && !timeline.cursor) {
+            // all items of this source are loaded already
+            return;
+        }
         const cursor = timeline?.cursor;
-        const options = { cursor: reset ? undefined : cursor, limit: TimelineTreeWidget.PAGE_SIZE };
-        const timelineResult = await this.timelineService.getTimeline(source, uri, options, { cacheResults: true, resetCache: reset });
+        const options = { cursor: reset ? undefined : cursor, limit: TimelineTreeWidget.PAGE_SIZE, triggerKind };
+        const internalOptions = { cacheResults: true, resetCache: reset };
+        const timelineResult = uri
+            ? await this.timelineService.getTimeline(source, uri, options, internalOptions)
+            : await this.timelineService.getWorkspaceTimeline(source, options, internalOptions);
         if (timelineResult) {
             const items = timelineResult.items;
             if (items) {
@@ -109,26 +163,66 @@ export class TimelineWidget extends BaseWidget {
                 } else {
                     timeline = new TimelineAggregate(timelineResult);
                 }
-                this.timelinesBySource.set(source, timeline);
-                this.resourceWidget.model.updateTree(timeline.items, !!timeline.cursor);
+                this.timelinesBySource.set(key, timeline);
+                this.updateTree();
             }
         }
     }
 
-    async loadTimeline(uri: URI, reset: boolean): Promise<void> {
+    /**
+     * Shows the items of all sources, ordered from newest to oldest.
+     */
+    protected updateTree(): void {
+        const timelines = [...this.timelinesBySource.values()];
+        const items = timelines.flatMap(timeline => timeline.items).sort((a, b) => b.timestamp - a.timestamp);
+        this.resourceWidget.model.updateTree(items, timelines.some(timeline => !!timeline.cursor));
+    }
+
+    async loadTimeline(uri: URI, reset: boolean, triggerKind?: TimelineTriggerKind): Promise<void> {
+        if (reset) {
+            this.timelinesBySource.clear();
+        }
         for (const source of this.timelineService.getSources().map(s => s.id)) {
-            this.loadTimelineForSource(source, CodeURI.parse(uri.toString()), reset);
+            this.loadTimelineForSource(source, CodeURI.parse(uri.toString()), reset, triggerKind);
         }
     }
 
-    refresh(uri?: URI): void {
+    async loadWorkspaceTimeline(reset: boolean, triggerKind?: TimelineTriggerKind): Promise<void> {
+        if (reset) {
+            this.timelinesBySource.clear();
+        }
+        for (const source of this.timelineService.getWorkspaceSources().map(s => s.id)) {
+            this.loadTimelineForSource(source, undefined, reset, triggerKind);
+        }
+    }
+
+    /**
+     * Loads the next page of the shown timeline.
+     */
+    async loadMore(): Promise<void> {
+        if (this.workspaceTimelinePinned) {
+            return this.loadWorkspaceTimeline(false);
+        }
+        const uri = this.getCurrentWidgetUri();
+        if (uri) {
+            return this.loadTimeline(uri, false);
+        }
+    }
+
+    refresh(uri?: URI, triggerKind?: TimelineTriggerKind): void {
+        if (this.workspaceTimelinePinned) {
+            this.timelineEmptyWidget.hide();
+            this.resourceWidget.show();
+            this.loadWorkspaceTimeline(true, triggerKind);
+            return;
+        }
         if (!uri) {
             uri = this.getCurrentWidgetUri();
         }
         if (uri) {
             this.timelineEmptyWidget.hide();
             this.resourceWidget.show();
-            this.loadTimeline(uri, true);
+            this.loadTimeline(uri, true, triggerKind);
         } else if (!this.suitableWidgetsOpened()) {
             this.timelineEmptyWidget.show();
             this.resourceWidget.hide();
