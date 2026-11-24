@@ -422,3 +422,134 @@ describe('AbstractResourcePreferenceProvider with exclusion policies', () => {
         });
     });
 });
+
+describe('AbstractResourcePreferenceProvider with preference scopes', () => {
+    const USER_SCOPED = 'test.userScoped';
+    const FOLDER_SCOPED = 'test.folderScoped';
+    const WITHOUT_SCOPE = 'test.withoutScope';
+    const WITHOUT_SCHEMA = 'test.withoutSchema';
+    const DEFAULT_SCOPED = 'test.defaultScoped';
+
+    let container: Container;
+    let provider: WorkspaceSettingsProvider;
+    let preferences: PreferenceService;
+    let schemas: PreferenceSchemaService;
+    let workspaceStorage: SettingsStorage;
+    let providerChanges: string[];
+    let serviceChanges: string[];
+
+    const flushChanges = () => new Promise(resolve => setTimeout(resolve, 10));
+
+    beforeEach(async () => {
+        container = new Container();
+        container.bind(ILogger).to(MockLogger).inSingletonScope();
+        bindPreferenceService(container.bind.bind(container));
+        workspaceStorage = new SettingsStorage({
+            [USER_SCOPED]: 'workspace',
+            [FOLDER_SCOPED]: 'workspace',
+            [WITHOUT_SCOPE]: 'workspace',
+            [WITHOUT_SCHEMA]: 'workspace',
+            '[typescript]': { [USER_SCOPED]: 'workspace', [WITHOUT_SCOPE]: 'workspace' },
+            '[dotted.language]': { [USER_SCOPED]: 'workspace' },
+            '[typescript][dotted.language]': { [USER_SCOPED]: 'workspace' }
+        });
+        const userStorage = new SettingsStorage({ [USER_SCOPED]: 'user', [DEFAULT_SCOPED]: 'user' });
+        container.bind(PreferenceStorageFactory).toFactory(() => (uri: URI) => uri.isEqual(USER_SETTINGS) ? userStorage : workspaceStorage);
+        container.bind(WorkspaceSettingsProvider).toSelf().inSingletonScope();
+        container.bind(UserSettingsProvider).toSelf().inSingletonScope();
+        container.bind(PreferenceProvider).toDynamicValue(ctx => ctx.container.get(UserSettingsProvider)).inSingletonScope().whenTargetNamed(PreferenceScope.User);
+        container.bind(PreferenceProvider).toDynamicValue(ctx => ctx.container.get(WorkspaceSettingsProvider)).inSingletonScope().whenTargetNamed(PreferenceScope.Workspace);
+        const folderProvider = new MockPreferenceProvider(PreferenceScope.Folder);
+        folderProvider.markReady();
+        container.bind(PreferenceProvider).toConstantValue(folderProvider).whenTargetNamed(PreferenceScope.Folder);
+
+        schemas = container.get<PreferenceSchemaService>(PreferenceSchemaService);
+        schemas.addSchema({
+            scope: PreferenceScope.User,
+            properties: {
+                [USER_SCOPED]: { type: 'string', default: 'default', overridable: true }
+            }
+        });
+        schemas.addSchema({
+            properties: {
+                [FOLDER_SCOPED]: { type: 'string', default: 'default', scope: PreferenceScope.Folder },
+                [WITHOUT_SCOPE]: { type: 'string', default: 'default', overridable: true },
+                [DEFAULT_SCOPED]: { type: 'string', default: 'default', scope: PreferenceScope.Default }
+            }
+        });
+        schemas.registerOverrideIdentifier('typescript');
+        schemas.registerOverrideIdentifier('dotted.language');
+        preferences = container.get<PreferenceService>(PreferenceService);
+        provider = container.get(WorkspaceSettingsProvider);
+        providerChanges = [];
+        provider.onDidPreferencesChanged(changes => providerChanges.push(...changes.map(change => change.preferenceName)));
+        serviceChanges = [];
+        preferences.onPreferenceChanged(change => serviceChanges.push(`${change.preferenceName}@${PreferenceScope[change.scope]}`));
+        await preferences.ready;
+        await flushChanges();
+    });
+
+    afterEach(() => preferences.dispose());
+
+    it('should not provide a value whose schema scope does not include the scope of the provider', () => {
+        expect(provider.get(USER_SCOPED)).to.be.undefined;
+        expect(Object.keys(provider.getPreferences()).filter(key => key.endsWith(USER_SCOPED))).to.be.empty;
+    });
+
+    it('should not provide an overridden value whose schema scope does not include the scope of the provider', () => {
+        expect(provider.get(USER_SCOPED, undefined, 'typescript')).to.be.undefined;
+        expect(provider.get(USER_SCOPED, undefined, 'dotted.language')).to.be.undefined;
+        expect(provider.get(WITHOUT_SCOPE, undefined, 'typescript')).to.equal('workspace');
+    });
+
+    it('should provide values that are valid in the scope of the provider and values without a schema', () => {
+        expect(provider.get(FOLDER_SCOPED)).to.equal('workspace');
+        expect(provider.get(WITHOUT_SCOPE)).to.equal('workspace');
+        expect(provider.get(WITHOUT_SCHEMA)).to.equal('workspace');
+    });
+
+    it('should resolve a preference from the scopes that its schema allows', () => {
+        expect(preferences.get(USER_SCOPED)).to.equal('user');
+        expect(preferences.inspect(USER_SCOPED)?.workspaceValue).to.be.undefined;
+        expect(preferences.get(FOLDER_SCOPED)).to.equal('workspace');
+    });
+
+    it('should not provide a value of the user settings whose schema scope is the default scope', () => {
+        expect(preferences.get(DEFAULT_SCOPED)).to.equal('default');
+    });
+
+    it('should not fire a change event for a value that is not valid in the scope of the provider', () => {
+        expect(providerChanges).to.include(FOLDER_SCOPED);
+        expect(providerChanges).to.not.include(USER_SCOPED);
+        expect(serviceChanges).to.not.include(`${USER_SCOPED}@Workspace`);
+    });
+
+    it('should not list a value that is not valid in the scope of the provider as excluded', () => {
+        const excluded = container.get<PreferenceExclusionService>(PreferenceExclusionService).getExcludedPreferences();
+        expect(excluded.map(({ preferenceName }) => preferenceName)).to.not.include(USER_SCOPED);
+    });
+
+    it('should apply the scope of a schema that is registered after the file was read', async () => {
+        expect(preferences.get(WITHOUT_SCHEMA)).to.equal('workspace');
+        providerChanges.length = 0;
+
+        schemas.addSchema({
+            scope: PreferenceScope.User,
+            properties: { [WITHOUT_SCHEMA]: { type: 'string', default: 'default' } }
+        });
+        await flushChanges();
+
+        expect(provider.get(WITHOUT_SCHEMA)).to.be.undefined;
+        expect(preferences.get(WITHOUT_SCHEMA)).to.equal('default');
+        expect(providerChanges).to.include(WITHOUT_SCHEMA);
+    });
+
+    it('should apply the schema scopes to the values of a changed file', async () => {
+        await workspaceStorage.change({ [USER_SCOPED]: 'changed', [FOLDER_SCOPED]: 'changed' });
+        await flushChanges();
+
+        expect(provider.get(USER_SCOPED)).to.be.undefined;
+        expect(provider.get(FOLDER_SCOPED)).to.equal('changed');
+        expect(preferences.get(USER_SCOPED)).to.equal('user');
+    });
+});
