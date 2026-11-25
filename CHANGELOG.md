@@ -4,6 +4,12 @@
 
 - [Previous Changelogs](https://github.com/eclipse-theia/theia/tree/master/doc/changelogs/)
 
+## 1.77.1 - 12/2/2026
+
+<a name="breaking_changes_1.77.1">[Breaking Changes:](#breaking_changes_1.77.1)</a>
+
+- [electron] upgraded Electron from 44.9.1 to 45.4.1. Downstream Electron applications must update their `electron` devDependency to `45.4.1`. In Electron 45, a `window.open()` child whose `sandbox` setting differs from its opener's opens in its own process, and `window.open()` returns `null`. Theia's secondary windows now inherit the `sandbox` setting of the main window. Applications that open their own child windows from an unsandboxed window via `setWindowOpenHandler` must set `sandbox: false` in `overrideBrowserWindowOptions.webPreferences`. Chromium no longer sends the security token cookie from the `file://` frontend to the backend, so the Electron main process adds the token to the backend requests of the frontend and to the same-origin requests of webviews and the mini-browser in a `session.defaultSession.webRequest.onBeforeSendHeaders` listener. Electron keeps one such listener per session: applications that register their own on the default session replace Theia's and the frontend cannot connect to the backend; they must override `ElectronSecurityTokenService.addElectronSecurityTokenHeader` and handle both in one listener. Webview and mini-browser host patterns outside `localhost` do not get the token. Sandboxed preload scripts no longer get `Buffer`, `setImmediate` or the `events`, `timers` and `url` shims. See the Electron [45.0 breaking changes](https://www.electronjs.org/docs/latest/breaking-changes#breaking-api-changes-450) [#18436](https://github.com/eclipse-theia/theia/pull/18436)
+
 ## 1.77.0 - 11/5/2026
 
 - [all] switched runtime packages from CommonJS to ES modules [#18216](https://github.com/eclipse-theia/theia/pull/18216)
