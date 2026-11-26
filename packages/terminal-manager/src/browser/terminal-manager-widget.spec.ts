@@ -15,29 +15,40 @@
 // *****************************************************************************
 
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
+// jsdom only provides requestAnimationFrame with pretendToBeVisual, which enableJSDOM does not set
+(globalThis as unknown as Record<string, unknown>)['requestAnimationFrame'] ??= (callback: () => void): number => setTimeout(callback, 0) as unknown as number;
+const disableJSDOM = enableJSDOM();
+
+import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/frontend-application-config-provider';
+try { FrontendApplicationConfigProvider.set({}); } catch { /* already set by a sibling spec */ }
+
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { expect } from 'chai';
-import type { TerminalManagerWidget } from './terminal-manager-widget.js';
+import { MessageLoop, SplitLayout, SplitPanel, Widget } from '@theia/core/lib/browser';
+import { TerminalManagerWidget } from './terminal-manager-widget.js';
+
+disableJSDOM();
 
 describe('TerminalManagerWidget', () => {
 
-    let disableJSDOM: () => void;
-    let TerminalManagerWidgetClass: typeof TerminalManagerWidget;
-
-    before(async () => {
-        // the widget's modules need the DOM when they are loaded
-        disableJSDOM = enableJSDOM();
-        const { FrontendApplicationConfigProvider } = await import('@theia/core/lib/browser/frontend-application-config-provider');
-        FrontendApplicationConfigProvider.set({});
-        ({ TerminalManagerWidget: TerminalManagerWidgetClass } = await import('./terminal-manager-widget.js'));
+    let disable: () => void;
+    before(() => {
+        disable = enableJSDOM();
     });
-
     after(() => {
-        disableJSDOM();
+        disable();
     });
+
+    interface TestWidgetAccess {
+        createPageAndTreeLayout(): Promise<void>;
+        panel: SplitPanel;
+        pageAndTreeLayout: SplitLayout;
+        treeWidget: Widget;
+        terminalPanelWrapper: Widget;
+    }
 
     function createWidget(profilesApplied: Promise<void>, created: unknown[]): TerminalManagerWidget {
-        const widget = Object.create(TerminalManagerWidgetClass.prototype) as TerminalManagerWidget;
+        const widget = Object.create(TerminalManagerWidget.prototype) as TerminalManagerWidget;
         Object.assign(widget, {
             stateIsSet: false,
             terminalWidgets: new Map(),
@@ -53,6 +64,22 @@ describe('TerminalManagerWidget', () => {
                 (widget as unknown as { terminalWidgets: Map<unknown, unknown> }).terminalWidgets.set(terminal, terminal);
             }
         });
+        return widget;
+    }
+
+    function createLayoutWidget(): TerminalManagerWidget {
+        const widget = new TerminalManagerWidget();
+        const access = widget as unknown as TestWidgetAccess & {
+            terminalManagerPreferences: { ready: Promise<void>; get: (name: string) => unknown };
+            terminalFrontendContribution: { whenProfilesApplied: () => Promise<void> };
+        };
+        access.treeWidget = new Widget();
+        access.terminalManagerPreferences = {
+            ready: Promise.resolve(),
+            get: (name: string) => name === 'terminal.grouping.treeViewLocation' ? 'left' : undefined,
+        };
+        // attaching the widget triggers populateLayout; never resolve so that no default terminal is created
+        access.terminalFrontendContribution = { whenProfilesApplied: () => new Promise(() => { }) };
         return widget;
     }
 
@@ -83,5 +110,38 @@ describe('TerminalManagerWidget', () => {
         Object.assign(widget, { stateIsSet: true });
         await widget.populateLayout();
         expect(created).to.be.empty;
+    });
+
+    it('keeps the tree width when the panel is resized, e.g. when a side panel is moved', async () => {
+        const widget = createLayoutWidget();
+        const access = widget as unknown as TestWidgetAccess;
+        await access.createPageAndTreeLayout();
+
+        // the tree side must not stretch, the terminal side absorbs size changes
+        expect(SplitPanel.getStretch(access.treeWidget)).to.equal(0);
+        expect(SplitPanel.getStretch(access.terminalPanelWrapper)).to.equal(1);
+
+        Widget.attach(widget, document.body);
+        let width = 0;
+        Object.defineProperty(access.panel.node, 'offsetWidth', { configurable: true, get: () => width });
+        Object.defineProperty(access.panel.node, 'offsetHeight', { configurable: true, get: () => 400 });
+        const relayout = (newWidth: number): void => {
+            width = newWidth;
+            MessageLoop.sendMessage(access.panel, Widget.Msg.FitRequest);
+            MessageLoop.sendMessage(access.panel, Widget.Msg.UpdateRequest);
+        };
+
+        relayout(1200);
+        access.pageAndTreeLayout.setRelativeSizes([0.2, 0.6]);
+        relayout(1200);
+        const treeWidthBefore = access.pageAndTreeLayout.absoluteSizes()[0];
+        expect(treeWidthBefore).to.be.greaterThan(0);
+
+        // a side panel is widened, so the bottom panel becomes narrower
+        relayout(600);
+        const treeWidthAfter = access.pageAndTreeLayout.absoluteSizes()[0];
+        expect(treeWidthAfter).to.be.closeTo(treeWidthBefore, 1);
+
+        widget.dispose();
     });
 });
