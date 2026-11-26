@@ -15,8 +15,10 @@
 // *****************************************************************************
 
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
+// jsdom only provides requestAnimationFrame with pretendToBeVisual, which enableJSDOM does not set
+(globalThis as unknown as Record<string, unknown>)['requestAnimationFrame'] ??= (callback: () => void): number => setTimeout(callback, 0) as unknown as number;
 import { Deferred } from '@theia/core/lib/common/promise-util';
-import { Widget } from '@theia/core/lib/browser/widgets/widget';
+import { MessageLoop, SplitLayout, SplitPanel, Widget } from '@theia/core/lib/browser/widgets/widget';
 import { TerminalCollection, TerminalWidget } from '@theia/terminal/lib/browser/base/terminal-widget';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
@@ -47,6 +49,14 @@ describe('TerminalManagerWidget', () => {
         disableJSDOM();
     });
 
+    interface TestWidgetAccess {
+        createPageAndTreeLayout(): Promise<void>;
+        panel: SplitPanel;
+        pageAndTreeLayout: SplitLayout;
+        treeWidget: Widget;
+        terminalPanelWrapper: Widget;
+    }
+
     function createWidget(profilesApplied: Promise<void>, created: unknown[]): TerminalManagerWidget {
         const widget = Object.create(TerminalManagerWidgetClass.prototype) as TerminalManagerWidget;
         Object.assign(widget, {
@@ -64,6 +74,22 @@ describe('TerminalManagerWidget', () => {
                 (widget as unknown as { terminalWidgets: Map<unknown, unknown> }).terminalWidgets.set(terminal, terminal);
             }
         });
+        return widget;
+    }
+
+    function createLayoutWidget(): TerminalManagerWidget {
+        const widget = new TerminalManagerWidgetClass();
+        const access = widget as unknown as TestWidgetAccess & {
+            terminalManagerPreferences: { ready: Promise<void>; get: (name: string) => unknown };
+            terminalFrontendContribution: { whenProfilesApplied: () => Promise<void> };
+        };
+        access.treeWidget = new Widget();
+        access.terminalManagerPreferences = {
+            ready: Promise.resolve(),
+            get: (name: string) => name === 'terminal.grouping.treeViewLocation' ? 'left' : undefined,
+        };
+        // attaching the widget triggers populateLayout; never resolve so that no default terminal is created
+        access.terminalFrontendContribution = { whenProfilesApplied: () => new Promise(() => { }) };
         return widget;
     }
 
@@ -128,5 +154,38 @@ describe('TerminalManagerWidget', () => {
             expect(placements[0].pageId).to.equal(tasksPageId);
             expect(placements[0].collection?.id).to.equal('tasks');
         });
+    });
+
+    it('keeps the tree width when the panel is resized, e.g. when a side panel is moved', async () => {
+        const widget = createLayoutWidget();
+        const access = widget as unknown as TestWidgetAccess;
+        await access.createPageAndTreeLayout();
+
+        // the tree side must not stretch, the terminal side absorbs size changes
+        expect(SplitPanel.getStretch(access.treeWidget)).to.equal(0);
+        expect(SplitPanel.getStretch(access.terminalPanelWrapper)).to.equal(1);
+
+        Widget.attach(widget, document.body);
+        let width = 0;
+        Object.defineProperty(access.panel.node, 'offsetWidth', { configurable: true, get: () => width });
+        Object.defineProperty(access.panel.node, 'offsetHeight', { configurable: true, get: () => 400 });
+        const relayout = (newWidth: number): void => {
+            width = newWidth;
+            MessageLoop.sendMessage(access.panel, Widget.Msg.FitRequest);
+            MessageLoop.sendMessage(access.panel, Widget.Msg.UpdateRequest);
+        };
+
+        relayout(1200);
+        access.pageAndTreeLayout.setRelativeSizes([0.2, 0.6]);
+        relayout(1200);
+        const treeWidthBefore = access.pageAndTreeLayout.absoluteSizes()[0];
+        expect(treeWidthBefore).to.be.greaterThan(0);
+
+        // a side panel is widened, so the bottom panel becomes narrower
+        relayout(600);
+        const treeWidthAfter = access.pageAndTreeLayout.absoluteSizes()[0];
+        expect(treeWidthAfter).to.be.closeTo(treeWidthBefore, 1);
+
+        widget.dispose();
     });
 });
