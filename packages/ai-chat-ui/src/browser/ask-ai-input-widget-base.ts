@@ -47,15 +47,15 @@ export abstract class AskAIInputWidgetBase extends AIChatInputWidget {
 
         this.chatModel = new MutableChatModel(this.chatAgentLocation);
         this.setEnabled(true);
-        this.onQuery = this.handleSubmit;
-        this.onCancel = this.handleCancel;
+        this.onQuery = this.handleSubmit.bind(this);
+        this.onCancel = this.handleCancel.bind(this);
     }
 
     protected override getResourceUri(): URI {
         return new URI(`ask-ai:/input-${this.resourceId}.${CHAT_VIEW_LANGUAGE_EXTENSION}`);
     }
 
-    protected readonly handleSubmit = async (query: string, mode?: string): Promise<void> => {
+    protected async handleSubmit(query: string, mode?: string): Promise<void> {
         const userInput = query.trim();
         if (!userInput) {
             return;
@@ -70,11 +70,11 @@ export abstract class AskAIInputWidgetBase extends AIChatInputWidget {
         } catch (error) {
             this.logger.error('Failed to submit Ask AI request.', error);
         }
-    };
+    }
 
-    protected readonly handleCancel = (): void => {
+    protected handleCancel(): void {
         this.args?.onCancel();
-    };
+    }
 
     protected override onEscape(): void {
         this.handleCancel();
