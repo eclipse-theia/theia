@@ -34,7 +34,7 @@ const AI_TERMINAL_COMMAND = Command.toLocalizedCommand({
     id: 'ai-terminal:open',
     label: 'Generate Command via AI',
     iconClass: codicon('sparkle')
-}, 'theia/ai/terminal/askAi');
+}, 'theia/ai/terminal/generateCommand');
 
 const AI_TERMINAL_ASK_AI_COMMAND = Command.toLocalizedCommand({
     id: 'ai-terminal:askAi',
