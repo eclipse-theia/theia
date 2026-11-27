@@ -262,3 +262,61 @@ describe('WorkspaceExtImpl#resolveWorkspaceFolder', () => {
         expect(workspace.resolveWorkspaceFolder(URI.parse('file:///other'))).to.be.undefined;
     });
 });
+
+describe('WorkspaceExtImpl resource trust', () => {
+
+    const resource = URI.parse('file:///project/backend');
+    let workspace: WorkspaceExtImpl;
+    let trustRequests: unknown[];
+
+    beforeEach(() => {
+        trustRequests = [];
+        workspace = new WorkspaceExtImpl();
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (workspace as any).proxy = {
+            $requestWorkspaceTrust: async (options: unknown) => {
+                trustRequests.push(options);
+                return true;
+            }
+        };
+    });
+
+    it('resolves isResourceTrusted to the workspace trust', async () => {
+        workspace.$onWorkspaceTrustChanged(true);
+        expect(await workspace.isResourceTrusted(resource)).to.be.true;
+
+        workspace.$onWorkspaceTrustChanged(false);
+        expect(await workspace.isResourceTrusted(resource)).to.be.false;
+    });
+
+    it('waits for the workspace trust in isResourceTrusted without requesting trust', async () => {
+        const trusted = workspace.isResourceTrusted(resource);
+        workspace.$onWorkspaceTrustChanged(true);
+        expect(await trusted).to.be.true;
+        expect(trustRequests).to.deep.equal([]);
+    });
+
+    it('waits for the workspace trust again while it is resolved again', async () => {
+        workspace.$onWorkspaceTrustChanged(true);
+        workspace.$onWorkspaceTrustChanged(undefined);
+        const trusted = workspace.isResourceTrusted(resource);
+        workspace.$onWorkspaceTrustChanged(false);
+        expect(await trusted).to.be.false;
+    });
+
+    it('requests workspace trust with the message of requestResourceTrust', async () => {
+        expect(await workspace.requestResourceTrust({ uri: resource, message: 'Trust the repository?' })).to.be.true;
+        expect(trustRequests).to.deep.equal([{ message: 'Trust the repository?' }]);
+    });
+
+    it('fires onDidChangeWorkspaceTrustedFolders when the workspace trust changes', () => {
+        let events = 0;
+        workspace.onDidChangeWorkspaceTrustedFolders(() => events++);
+
+        workspace.$onWorkspaceTrustChanged(true);
+        workspace.$onWorkspaceTrustChanged(true);
+        workspace.$onWorkspaceTrustChanged(false);
+        workspace.$onWorkspaceTrustChanged(undefined);
+        expect(events).to.equal(2);
+    });
+});

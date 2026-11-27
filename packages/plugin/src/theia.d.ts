@@ -23,16 +23,19 @@
 
 import './theia-extra.js';
 import './theia.proposed.canonicalUriProvider.js';
+import './theia.proposed.chatOutputRenderer.js';
 import './theia.proposed.customEditorMove.js';
 import './theia.proposed.debugVisualization.js';
 import './theia.proposed.diffCommand.js';
 import './theia.proposed.editSessionIdentityProvider.js';
+import './theia.proposed.envIsConnectionMetered.js';
 import './theia.proposed.editorHoverVerbosityLevel.js';
 import './theia.proposed.extensionsAny.js';
 import './theia.proposed.externalUriOpener.js';
 import './theia.proposed.findTextInFiles.js';
 import './theia.proposed.fsChunks.js';
 import './theia.proposed.interactiveWindow.js';
+import './theia.proposed.linkPresentation.js';
 import './theia.proposed.mappedEditsProvider.js';
 import './theia.proposed.multiDocumentHighlightProvider.js';
 import './theia.proposed.notebookCellExecutionState.js';
@@ -8631,6 +8634,21 @@ export module '@theia/plugin' {
         export const onDidGrantWorkspaceTrust: Event<void>;
 
         /**
+         * Event fired when the list of workspace trusted folders changes.
+         */
+        export const onDidChangeWorkspaceTrustedFolders: Event<void>;
+
+        /**
+         * Check whether the given resource is trusted
+         */
+        export function isResourceTrusted(resource: Uri): Thenable<boolean>;
+
+        /**
+         * Prompt the user to chose whether to trust the specified resource (ex: folder)
+         */
+        export function requestResourceTrust(options: ResourceTrustRequestOptions): Thenable<boolean | undefined>;
+
+        /**
          * Event that fires when the workspace trust state changes.
          */
         export const onDidChangeWorkspaceTrust: Event<boolean>;
@@ -8763,6 +8781,11 @@ export module '@theia/plugin' {
     export interface WorkspaceTrustRequestButton {
         readonly label: string;
         readonly type: 'ContinueWithTrust' | 'ContinueWithoutTrust' | 'Manage' | 'Cancel'
+    }
+
+    export interface ResourceTrustRequestOptions {
+        readonly uri: Uri;
+        readonly message?: string;
     }
 
     export interface WorkspaceTrustRequestOptions {
