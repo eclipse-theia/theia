@@ -242,7 +242,7 @@ export class AgentNotificationService {
                     'Agent "{0}" has completed its task.',
                     agentName,
                 ));
-        const showChatAction = nls.localize('theia/ai-core/showChat', 'Show Chat');
+        const showChatAction = nls.localizeByDefault('Show Chat');
         const action = await this.messageService.info(message, showChatAction);
         if (action === showChatAction && onActivate) {
             onActivate();

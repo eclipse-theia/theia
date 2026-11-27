@@ -227,7 +227,7 @@ export function ChatSessionItem(props: ChatSessionItemComponentProps): React.Rea
     const attentionLabel = ownWaitingForInput
         ? (status === 'awaitingApproval'
             ? nls.localize('theia/ai/ide/requiresApproval', 'Requires your approval')
-            : nls.localize('theia/ai/ide/waitingForInput', 'Waiting for your input'))
+            : nls.localizeByDefault('Waiting for your input'))
         : nls.localize('theia/ai/ide/childInteractionNeeded', 'A delegated session needs your attention');
     const itemClasses = [
         'theia-chat-session-item',
