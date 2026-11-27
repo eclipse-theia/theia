@@ -82,7 +82,7 @@ export namespace TerminalManagerWidgetState {
 @injectable()
 export class TerminalManagerWidget extends BaseWidget implements StatefulWidget, ApplicationShell.TrackableWidgetProvider, ExtractableWidget {
     static ID = 'terminal-manager-widget';
-    static LABEL = nls.localize('theia/terminal-manager/label', 'Terminals');
+    static LABEL = nls.localizeByDefault('Terminals');
 
     isExtractable: boolean = true;
     secondaryWindow: Window | undefined;
