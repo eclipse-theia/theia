@@ -1372,6 +1372,15 @@ export class PluginVscodeCommandsContribution implements CommandContribution {
                 await open(this.openerService, uri, openerOptions);
             },
         });
+
+        // Called by the git built-in after staging, committing or discarding changes. Theia has no chat editing
+        // sessions or AI edit markers in the sense of VS Code, so there is nothing to accept or clear.
+        commands.registerCommand({ id: '_chat.editSessions.accept' }, {
+            execute: () => undefined
+        });
+        commands.registerCommand({ id: '_aiEdits.clearAiContributions' }, {
+            execute: () => undefined
+        });
     }
 
     /**
