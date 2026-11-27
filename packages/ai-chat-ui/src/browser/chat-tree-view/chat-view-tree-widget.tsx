@@ -807,7 +807,7 @@ export class ChatViewTreeWidget extends TreeWidget {
     protected getAgentLabel(node: RequestNode | ResponseNode): string {
         if (isRequestNode(node)) {
             // TODO find user name
-            return nls.localize('theia/ai/chat-ui/chat-view-tree-widget/you', 'You');
+            return nls.localizeByDefault('You');
         }
         return this.getAgent(node)?.name ?? nls.localize('theia/ai/chat-ui/chat-view-tree-widget/ai', 'AI');
     }
