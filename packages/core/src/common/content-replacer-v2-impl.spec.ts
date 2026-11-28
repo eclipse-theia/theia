@@ -312,6 +312,39 @@ describe('ContentReplacerV2Impl', () => {
                 expect(result.errors).to.be.empty;
             });
 
+            it('should indent an exact match replacement whose first line is shallower than oldContent', () => {
+                const originalContent = 'if x:\n    foo()\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '    foo()\n', newContent: 'if y:\n    bar()\nbaz()\n' }
+                ];
+                const expectedContent = 'if x:\n    if y:\n        bar()\n    baz()\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should clear whitespace-only lines that are not in oldContent', () => {
+                const originalContent = 'if x:\n    foo()\n    \n    bar()\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '    foo()\n    \n    bar()\n', newContent: '    foo()\n    \n    bar()\n        \n    baz()\n' }
+                ];
+                const expectedContent = 'if x:\n    foo()\n    \n    bar()\n\n    baz()\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should adjust the indentation of a single line trimmed match', () => {
+                const originalContent = 'if x:\n    foo()\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '\tfoo()', newContent: '\tfoo()\n\tif y:\n\t\tbar()' }
+                ];
+                const expectedContent = 'if x:\n    foo()\n    if y:\n        bar()\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
             it('should shift lines shallower than the first line of a fuzzy match by the indentation difference', () => {
                 const originalContent = 'class A:\n    def m(self):\n        if x:\n            return 1\n        return 2\n';
                 const replacements: Replacement[] = [

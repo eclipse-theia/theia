@@ -368,7 +368,7 @@ export class ContentReplacerV2Impl implements ContentReplacer {
 
     /**
      * Creates the text that replaces a match: `newContent` with the line endings of `content`.
-     * If the match ignored whitespace, the indentation of `newContent` is adjusted to the matched lines as well.
+     * Its indentation is adjusted if the match ignored whitespace, or if `newContent` is indented less than `oldContent`.
      */
     private createReplacement(content: string, match: MatchInfo, strategy: MatchStrategy, oldContent: string, newContent: string): string {
         // Detect the line ending style from entire original content, not just the match
@@ -378,29 +378,34 @@ export class ContentReplacerV2Impl implements ContentReplacer {
         // Convert line endings in newContent to match original
         const newContentWithCorrectLineEndings = this.convertLineEndings(newContent, originalLineEnding);
 
+        const oldBaseIndent = this.getBaseIndentation(oldContent);
         if (strategy === 'exact' || strategy === 'normalized-line-endings') {
-            // `oldContent` matched with its whitespace, so `newContent` is already indented like the file
-            return newContentWithCorrectLineEndings;
+            // `oldContent` matched with its whitespace, so `newContent` is indented like the file,
+            // unless the model left out the indentation of `newContent`
+            const newBaseIndent = this.getBaseIndentation(newContent);
+            if (this.getIndentationWidth(newBaseIndent) < this.getIndentationWidth(oldBaseIndent)) {
+                return this.adjustIndentation(oldBaseIndent, newBaseIndent, oldContent, newContentWithCorrectLineEndings, originalLineEnding);
+            }
+            return this.clearAddedWhitespaceLines(oldContent, newContentWithCorrectLineEndings, originalLineEnding);
         }
-        return this.adjustIndentation(match.matchedContent, oldContent, newContentWithCorrectLineEndings, originalLineEnding);
+        return this.adjustIndentation(this.getBaseIndentation(match.matchedContent), oldBaseIndent, oldContent, newContentWithCorrectLineEndings,
+            originalLineEnding);
     }
 
     /**
-     * Adjusts the indentation of `newContent` for a match that ignored whitespace.
-     * `newContent` is indented relative to `oldContent`, so every line is shifted by the difference between the indentation
-     * of the first non-empty line of the matched content and that of `oldContent`, stopping at column 0.
+     * Adjusts the indentation of `newContent`: every line is shifted by the difference between `targetIndent`,
+     * the indentation of the matched lines in the file, and `referenceIndent`, the indentation `newContent` is written relative to.
+     * Shifting stops at column 0. Whitespace-only lines that are not in `oldContent` become empty.
      */
-    private adjustIndentation(matchedContent: string, oldContent: string, newContent: string, lineEnding: string): string {
-        const matchedBaseIndent = this.getBaseIndentation(matchedContent);
-        const oldBaseIndent = this.getBaseIndentation(oldContent);
-        const shift = this.getIndentationWidth(matchedBaseIndent) - this.getIndentationWidth(oldBaseIndent);
+    private adjustIndentation(targetIndent: string, referenceIndent: string, oldContent: string, newContent: string, lineEnding: string): string {
+        const shift = this.getIndentationWidth(targetIndent) - this.getIndentationWidth(referenceIndent);
         // Follow the file's indentation style. If the match is not indented, there is nothing to follow, so keep the style of each line.
-        const fileUsesTabs = matchedBaseIndent.length > 0 ? matchedBaseIndent.includes('\t') : undefined;
+        const fileUsesTabs = targetIndent.length > 0 ? targetIndent.includes('\t') : undefined;
+        const oldLines = new Set(this.splitLines(oldContent));
 
-        const result = newContent.split(/\r?\n/).map(line => {
-            // Lines with only whitespace become empty
+        const result = this.splitLines(newContent).map(line => {
             if (line.trim().length === 0) {
-                return '';
+                return this.clearAddedWhitespaceLine(line, oldLines);
             }
             const indent = this.getIndentation(line);
             const useTabs = fileUsesTabs ?? indent.includes('\t');
@@ -415,10 +420,35 @@ export class ContentReplacerV2Impl implements ContentReplacer {
     }
 
     /**
+     * Empties the whitespace-only lines of `newContent` that are not in `oldContent`
+     */
+    private clearAddedWhitespaceLines(oldContent: string, newContent: string, lineEnding: string): string {
+        const oldLines = new Set(this.splitLines(oldContent));
+        return this.splitLines(newContent)
+            .map(line => line.trim().length === 0 ? this.clearAddedWhitespaceLine(line, oldLines) : line)
+            .join(lineEnding);
+    }
+
+    /**
+     * Keeps a whitespace-only line of `oldContent`, e.g. in a multi-line string, but empties one the model added,
+     * so that no trailing whitespace is introduced
+     */
+    private clearAddedWhitespaceLine(line: string, oldLines: Set<string>): string {
+        return oldLines.has(line) ? line : '';
+    }
+
+    /**
+     * Splits the given content into lines, accepting any line ending
+     */
+    private splitLines(content: string): string[] {
+        return content.split(/\r\n|\r|\n/);
+    }
+
+    /**
      * Returns the indentation of the first non-empty line of the given content
      */
     private getBaseIndentation(content: string): string {
-        const firstLine = content.split(/\r?\n/).find(line => line.trim().length > 0);
+        const firstLine = this.splitLines(content).find(line => line.trim().length > 0);
         return firstLine ? this.getIndentation(firstLine) : '';
     }
 
