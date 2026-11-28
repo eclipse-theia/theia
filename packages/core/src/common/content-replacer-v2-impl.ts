@@ -26,12 +26,22 @@ interface MatchInfo {
 }
 
 /**
+ * The strategy that found a match
+ */
+type MatchStrategy = 'exact' | 'normalized-line-endings' | 'line-trimmed' | 'fuzzy-multiline' | 'none';
+
+/**
  * Result of finding matches
  */
 interface MatchResult {
     matches: MatchInfo[];
-    strategy: string;
+    strategy: MatchStrategy;
 }
+
+/**
+ * The number of columns a tab is assumed to take when the indentation of a fuzzy match is adjusted
+ */
+const TAB_WIDTH = 4;
 
 export class ContentReplacerV2Impl implements ContentReplacer {
     /**
@@ -68,14 +78,14 @@ export class ContentReplacerV2Impl implements ContentReplacer {
                 errorMessages.push(`Content to replace not found: "${truncatedOld}"`);
             } else if (matchResult.matches.length > 1) {
                 if (multiple) {
-                    updatedContent = this.replaceAllMatches(updatedContent, matchResult.matches, newContent);
+                    updatedContent = this.replaceAllMatches(updatedContent, matchResult, oldContent, newContent);
                 } else {
                     const truncatedOld = this.truncateForError(oldContent);
                     errorMessages.push(`Multiple occurrences found for: "${truncatedOld}". Set 'multiple' to true if multiple occurrences of the oldContent are expected to be\
                          replaced at once.`);
                 }
             } else {
-                updatedContent = this.replaceSingleMatch(updatedContent, matchResult.matches[0], newContent);
+                updatedContent = this.replaceSingleMatch(updatedContent, matchResult.matches[0], matchResult.strategy, oldContent, newContent);
             }
         });
 
@@ -329,12 +339,38 @@ export class ContentReplacerV2Impl implements ContentReplacer {
     }
 
     /**
-     * Replaces a single match while preserving indentation
+     * Replaces a single match, adjusting the indentation of the replacement if the match was not exact
      */
-    private replaceSingleMatch(content: string, match: MatchInfo, newContent: string): string {
+    private replaceSingleMatch(content: string, match: MatchInfo, strategy: MatchStrategy, oldContent: string, newContent: string): string {
         const beforeMatch = content.substring(0, match.startIndex);
         const afterMatch = content.substring(match.endIndex);
+        const replacement = this.createReplacement(content, match, strategy, oldContent, newContent);
+        return beforeMatch + replacement + afterMatch;
+    }
 
+    /**
+     * Replaces all matches, adjusting the indentation of each replacement if the matches were not exact
+     */
+    private replaceAllMatches(content: string, matchResult: MatchResult, oldContent: string, newContent: string): string {
+        // Sort matches by position (descending) to avoid position shifts
+        const sortedMatches = [...matchResult.matches].sort((a, b) => b.startIndex - a.startIndex);
+
+        let result = content;
+        for (const match of sortedMatches) {
+            const beforeMatch = result.substring(0, match.startIndex);
+            const afterMatch = result.substring(match.endIndex);
+            const replacement = this.createReplacement(content, match, matchResult.strategy, oldContent, newContent);
+            result = beforeMatch + replacement + afterMatch;
+        }
+
+        return result;
+    }
+
+    /**
+     * Creates the text that replaces a match: `newContent` with the line endings of `content`.
+     * If the match ignored whitespace, the indentation of `newContent` is adjusted to the matched lines as well.
+     */
+    private createReplacement(content: string, match: MatchInfo, strategy: MatchStrategy, oldContent: string, newContent: string): string {
         // Detect the line ending style from entire original content, not just the match
         const originalLineEnding = content.includes('\r\n') ? '\r\n' :
             content.includes('\r') ? '\r' : '\n';
@@ -342,103 +378,76 @@ export class ContentReplacerV2Impl implements ContentReplacer {
         // Convert line endings in newContent to match original
         const newContentWithCorrectLineEndings = this.convertLineEndings(newContent, originalLineEnding);
 
-        // Preserve indentation from the matched content
-        const preservedReplacement = this.preserveIndentation(match.matchedContent, newContentWithCorrectLineEndings, originalLineEnding);
-
-        return beforeMatch + preservedReplacement + afterMatch;
+        if (strategy === 'exact' || strategy === 'normalized-line-endings') {
+            // `oldContent` matched with its whitespace, so `newContent` is already indented like the file
+            return newContentWithCorrectLineEndings;
+        }
+        return this.adjustIndentation(match.matchedContent, oldContent, newContentWithCorrectLineEndings, originalLineEnding);
     }
 
     /**
-     * Replaces all matches
+     * Adjusts the indentation of `newContent` for a match that ignored whitespace.
+     * `newContent` is indented relative to `oldContent`, so every line is shifted by the difference between the indentation
+     * of the first non-empty line of the matched content and that of `oldContent`, stopping at column 0.
      */
-    private replaceAllMatches(content: string, matches: MatchInfo[], newContent: string): string {
-        // Sort matches by position (descending) to avoid position shifts
-        const sortedMatches = [...matches].sort((a, b) => b.startIndex - a.startIndex);
+    private adjustIndentation(matchedContent: string, oldContent: string, newContent: string, lineEnding: string): string {
+        const matchedBaseIndent = this.getBaseIndentation(matchedContent);
+        const oldBaseIndent = this.getBaseIndentation(oldContent);
+        const shift = this.getIndentationWidth(matchedBaseIndent) - this.getIndentationWidth(oldBaseIndent);
+        // Follow the file's indentation style. If the match is not indented, there is nothing to follow, so keep the style of each line.
+        const fileUsesTabs = matchedBaseIndent.length > 0 ? matchedBaseIndent.includes('\t') : undefined;
 
-        // Detect the line ending style from entire original content
-        const originalLineEnding = content.includes('\r\n') ? '\r\n' :
-            content.includes('\r') ? '\r' : '\n';
-
-        let result = content;
-        for (const match of sortedMatches) {
-            const beforeMatch = result.substring(0, match.startIndex);
-            const afterMatch = result.substring(match.endIndex);
-
-            // Convert line endings in newContent to match original
-            const newContentWithCorrectLineEndings = this.convertLineEndings(newContent, originalLineEnding);
-
-            const preservedReplacement = this.preserveIndentation(match.matchedContent, newContentWithCorrectLineEndings, originalLineEnding);
-            result = beforeMatch + preservedReplacement + afterMatch;
-        }
-
-        return result;
-    }
-
-    /**
-     * Preserves the indentation from the original content when applying the replacement
-     */
-    private preserveIndentation(originalContent: string, newContent: string, lineEnding: string): string {
-        const originalLines = originalContent.split(/\r?\n/);
-        const newLines = newContent.split(/\r?\n/);
-
-        if (originalLines.length === 0 || newLines.length === 0) {
-            return newContent;
-        }
-
-        // Find first non-empty line in original to get base indentation
-        let originalBaseIndent = '';
-        let originalUseTabs = false;
-        for (const line of originalLines) {
-            if (line.trim().length > 0) {
-                originalBaseIndent = line.match(/^\s*/)?.[0] || '';
-                originalUseTabs = originalBaseIndent.includes('\t');
-                break;
-            }
-        }
-
-        // Find first non-empty line in new content to get base indentation
-        let newBaseIndent = '';
-        for (const line of newLines) {
-            if (line.trim().length > 0) {
-                newBaseIndent = line.match(/^\s*/)?.[0] || '';
-                break;
-            }
-        }
-
-        // Apply the indentation to all lines of new content
-        const result = newLines.map(line => {
-            // Empty lines remain empty
+        const result = newContent.split(/\r?\n/).map(line => {
+            // Lines with only whitespace become empty
             if (line.trim().length === 0) {
                 return '';
             }
-
-            // Get current line's indentation
-            const currentIndent = line.match(/^\s*/)?.[0] || '';
-
-            // Calculate relative indentation
-            let relativeIndent = currentIndent;
-            if (newBaseIndent.length > 0) {
-                // If the current line has at least the base indentation, preserve relative indentation
-                if (currentIndent.startsWith(newBaseIndent)) {
-                    relativeIndent = currentIndent.substring(newBaseIndent.length);
-                } else {
-                    // If current line has less indentation than base, use it as-is
-                    relativeIndent = '';
-                }
+            const indent = this.getIndentation(line);
+            const useTabs = fileUsesTabs ?? indent.includes('\t');
+            if (shift === 0 && useTabs === indent.includes('\t')) {
+                return line;
             }
-
-            // Convert spaces to tabs if original uses tabs
-            let convertedIndent = originalBaseIndent + relativeIndent;
-            if (originalUseTabs && !relativeIndent.includes('\t')) {
-                // Convert 4 spaces to 1 tab (common convention)
-                convertedIndent = convertedIndent.replace(/    /g, '\t');
-            }
-
-            // Apply converted indentation + trimmed content
-            return convertedIndent + line.trim();
+            const width = Math.max(0, this.getIndentationWidth(indent) + shift);
+            return this.createIndentation(width, useTabs) + line.substring(indent.length);
         });
 
         return result.join(lineEnding);
+    }
+
+    /**
+     * Returns the indentation of the first non-empty line of the given content
+     */
+    private getBaseIndentation(content: string): string {
+        const firstLine = content.split(/\r?\n/).find(line => line.trim().length > 0);
+        return firstLine ? this.getIndentation(firstLine) : '';
+    }
+
+    /**
+     * Returns the leading whitespace of the given line
+     */
+    private getIndentation(line: string): string {
+        return line.match(/^[ \t]*/)?.[0] ?? '';
+    }
+
+    /**
+     * Returns the number of columns the given indentation takes
+     */
+    private getIndentationWidth(indentation: string): number {
+        let width = 0;
+        for (const character of indentation) {
+            width += character === '\t' ? TAB_WIDTH : 1;
+        }
+        return width;
+    }
+
+    /**
+     * Creates an indentation of the given number of columns, using tabs as far as possible if `useTabs` is set
+     */
+    private createIndentation(width: number, useTabs: boolean): string {
+        if (!useTabs) {
+            return ' '.repeat(width);
+        }
+        return '\t'.repeat(Math.floor(width / TAB_WIDTH)) + ' '.repeat(width % TAB_WIDTH);
     }
 
     /**
