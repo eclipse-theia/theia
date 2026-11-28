@@ -25,7 +25,8 @@ import { PreferenceService } from '@theia/core/lib/common';
 import { BYPASS_MODEL_REQUIREMENT_PREF, DEFAULT_CHAT_AGENT_PREF } from '@theia/ai-chat/lib/common/ai-chat-preferences';
 import { WalkthroughService } from '@theia/getting-started/lib/browser/walkthrough-service';
 import { OPEN_AI_CONFIG_VIEW } from './ai-configuration/ai-configuration-view-contribution.js';
-import { AIActivationService } from '@theia/ai-core/lib/browser';
+import { AIActivationService, ModelDiscoveryStatusService } from '@theia/ai-core/lib/browser';
+import { ModelDiscoveryState } from '@theia/ai-core/lib/common/model-discovery-status';
 import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/frontend-application-config-provider';
 import { WorkspaceCommands } from '@theia/workspace/lib/browser/workspace-commands';
 import { AI_OPEN_GETTING_STARTED_WALKTHROUGH } from './ai-getting-started-commands.js';
@@ -59,6 +60,9 @@ const TheiaIdeAiLogo = ({ width = 120, height = 120, className = '' }) =>
         <circle cx="62" cy="84" r="2.5" fill="var(--theia-disabledForeground)" opacity="0.65" />
     </svg>;
 
+/** The discovery states in which a provider needs the user to act before it offers any model. */
+const PROVIDER_ISSUE_STATES: ModelDiscoveryState[] = ['no-credentials', 'awaiting-consent', 'error'];
+
 /**
  * The welcome message of the chat view.
  *
@@ -89,11 +93,14 @@ export class IdeChatWelcomeMessageProvider implements ChatWelcomeMessageProvider
     @inject(WalkthroughService)
     protected readonly walkthroughService: WalkthroughService;
 
+    @inject(ModelDiscoveryStatusService)
+    protected readonly discoveryStatus: ModelDiscoveryStatusService;
+
     protected readonly toDispose = new DisposableCollection();
     protected _hasReadyModels = false;
     protected _modelRequirementBypassed = false;
     protected _hasDefaultAgent = false;
-    protected modelConfig: { hasModels: boolean; errorMessages: string[] } | undefined;
+    protected modelConfig: { hasModels: boolean; hasProviders?: boolean; errorMessages: string[] } | undefined;
 
     protected readonly onStateChangedEmitter = new Emitter<void>();
 
@@ -106,6 +113,12 @@ export class IdeChatWelcomeMessageProvider implements ChatWelcomeMessageProvider
         this.checkLanguageModelStatus();
         this.toDispose.push(
             this.languageModelRegistry.onChange(() => {
+                this.checkLanguageModelStatus();
+            })
+        );
+        // Providers that discover their models register none until they are signed in or have a key.
+        this.toDispose.push(
+            this.discoveryStatus.onDidChange(() => {
                 this.checkLanguageModelStatus();
             })
         );
@@ -163,15 +176,24 @@ export class IdeChatWelcomeMessageProvider implements ChatWelcomeMessageProvider
         this.notifyStateChanged();
     }
 
-    protected async analyzeModelConfiguration(): Promise<{ hasModels: boolean; errorMessages: string[] }> {
+    /**
+     * Whether a model provider is installed is told by its models or, for a provider that discovers its models
+     * (e.g. GitHub Copilot), by its discovery status: such a provider registers no model before it is signed in
+     * or has an API key, which is a configuration issue rather than a missing package.
+     * Without `hasProviders`, e.g. from an override, `hasModels` tells whether a provider is installed.
+     */
+    protected async analyzeModelConfiguration(): Promise<{ hasModels: boolean; hasProviders?: boolean; errorMessages: string[] }> {
         const models = await this.languageModelRegistry.getLanguageModels();
         const hasModels = models.length > 0;
+        const providers = this.discoveryStatus.getStatuses();
+        const hasProviders = hasModels || providers.length > 0;
         const unavailableModels = models.filter(model => model.status.status === 'unavailable');
-        const errorMessages = unavailableModels
-            .map(model => model.status.message)
-            .filter((msg): msg is string => !!msg);
+        const errorMessages = [
+            ...unavailableModels.map(model => model.status.message),
+            ...providers.filter(provider => PROVIDER_ISSUE_STATES.includes(provider.state)).map(provider => provider.message)
+        ].filter((msg): msg is string => !!msg);
         const uniqueErrorMessages = [...new Set(errorMessages)];
-        return { hasModels, errorMessages: uniqueErrorMessages };
+        return { hasModels, hasProviders, errorMessages: uniqueErrorMessages };
     }
 
     protected notifyStateChanged(): void {
@@ -282,10 +304,10 @@ Use *@agent* to call a specialized agent and *#* (or {1}) to attach context. [Le
     }
 
     protected renderModelConfigurationScreen(): React.ReactNode {
-        const config = this.modelConfig ?? { hasModels: false, errorMessages: [] };
-        const { hasModels, errorMessages } = config;
+        const config = this.modelConfig ?? { hasModels: false, hasProviders: false, errorMessages: [] };
+        const { hasModels, hasProviders, errorMessages } = config;
 
-        if (!hasModels) {
+        if (!(hasProviders ?? hasModels)) {
             return <div className={'theia-WelcomeMessage'} key="setup-state">
                 <div className="theia-WelcomeMessage-ErrorIcon">⚠️</div>
                 <LocalizedMarkdown
