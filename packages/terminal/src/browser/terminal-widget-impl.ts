@@ -37,7 +37,7 @@ import {
     TerminalBlock,
     TerminalCommandHistoryState
 } from './base/terminal-widget.js';
-import { Deferred } from '@theia/core/lib/common/promise-util';
+import { Deferred, timeout } from '@theia/core/lib/common/promise-util';
 import { TerminalPreferences } from '../common/terminal-preferences.js';
 import URI from '@theia/core/lib/common/uri';
 import { TerminalService } from './base/terminal-service.js';
@@ -830,11 +830,25 @@ export class TerminalWidgetImpl extends TerminalWidget implements StatefulWidget
         this.connectTerminalProcess();
         if (IBaseTerminalServer.validateId(this.terminalId)) {
             this.onDidOpenEmitter.fire(undefined);
+            // The backend unregisters an already-exited terminal process when onAttachAttempted is called.
+            // Therefore, onAttachAttempted must only be called after the terminal channel is opened
+            // to avoid losing output of short-running tasks (such as `echo hello`).
+            // See https://github.com/eclipse-theia/theia/issues/18346
+            if (this.waitForConnection) {
+                await Promise.race([
+                    this.waitForConnection.promise,
+                    timeout(this.getConnectionTimeout()),
+                ]);
+            }
             await this.shellTerminalServer.onAttachAttempted(this._terminalId);
             return this.terminalId;
         }
         this.onDidOpenFailureEmitter.fire(undefined);
         throw new Error('Failed to start terminal' + (id ? ` for id: ${id}.` : '.'));
+    }
+
+    protected getConnectionTimeout(): number {
+        return 30000;
     }
 
     protected async attachTerminal(id: number): Promise<number> {

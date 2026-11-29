@@ -50,15 +50,32 @@ export class TerminalBackendContribution implements MessagingService.Contributio
                 output.on('data', chunk => {
                     buffer.push(chunk);
                 });
-                const toDisposeOnProcessClose = termProcess.onClose(() => {
+
+                const termProcessCloseHandler = () => {
+                    // Data may still be waiting to be read from the output stream;
+                    // pull it out before flushing so nothing is lost when the channel closes.
+                    // eslint-disable-next-line no-null/no-null
+                    while (output.read() !== null) { };
                     buffer.flush();
+                    buffer.dispose();
+                    output.dispose();
                     channel.close();
-                });
+                };
+
+                // The close event may have already fired, in which case no listener can catch it anymore.
+                const toDisposeOnProcessClose = termProcess.closed
+                    ? undefined
+                    : termProcess.onClose(termProcessCloseHandler);
                 channel.onClose(() => {
-                    toDisposeOnProcessClose.dispose();
+                    toDisposeOnProcessClose?.dispose();
                     buffer.dispose();
                     output.dispose();
                 });
+                // If the process has already closed, run the close handler right away:
+                // it delivers the buffered output and closes the channel.
+                if (termProcess.closed) {
+                    termProcessCloseHandler();
+                }
             }
         });
     }
