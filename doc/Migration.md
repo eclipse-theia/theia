@@ -169,6 +169,14 @@ Use `BundledResourceProvider.resolveExternalPath(path)` for any other bundled fi
 
 If you worked around the ripgrep problem by overriding the `@vscode/ripgrep` replacement in your own esbuild configuration, that override is no longer needed.
 
+_Root watchers no longer use `WorkspaceService.getExcludes`_:
+
+`FileService` now adds `files.watcherExclude` to every watcher and applies changes of the preference to watchers that already exist.
+For this reason, `WorkspaceService` passes `excludes: []` to its root watchers and no longer re-creates them when the preference changes.
+The protected methods `WorkspaceService.getExcludes` and `WorkspaceService.refreshRootWatchers` are deprecated and are no longer called.
+An override of either method compiles, but has no effect.
+To exclude more paths from the workspace root watchers, override `WorkspaceService.watchRoot`, or contribute a default value for `files.watcherExclude`.
+
 ### v1.77.0
 
 #### TypeScript 6.0 [#18100](https://github.com/eclipse-theia/theia/pull/18100)
