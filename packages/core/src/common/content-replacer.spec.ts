@@ -64,6 +64,8 @@ describe('ContentReplacerV1Impl', () => {
         const result = contentReplacer.applyReplacements(originalContent, replacements);
         expect(result.updatedContent).to.equal(originalContent);
         expect(result.errors.some(candidate => candidate.startsWith('Multiple occurrences found for: "Repeat"'))).to.be.true;
+        expect(result.errors).to.include('Multiple occurrences found for: "Repeat". Set \'multiple\' to true if multiple occurrences of the oldContent ' +
+            'are expected to be replaced at once.');
     });
 
     it('should prepend newContent when oldContent is an empty string', () => {
