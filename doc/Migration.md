@@ -237,6 +237,14 @@ What changes for adopters:
 - Adopters with a custom preload script must expose `getBackendPort()` on `electronTheiaCore`, forwarding to the `CHANNEL_GET_BACKEND_PORT` IPC channel.
 - `TheiaMainApi.onStart` registers the handler of the `CHANNEL_GET_BACKEND_PORT` channel. An override of it that does not call `super.onStart` must register that handler itself, otherwise the frontend never gets the port and the window stays blank.
 
+#### Root watchers no longer use `WorkspaceService.getExcludes` [#18344](https://github.com/eclipse-theia/theia/pull/18344)
+
+`FileService` now adds `files.watcherExclude` to every watcher and applies changes of the preference to watchers that already exist.
+For this reason, `WorkspaceService` passes `excludes: []` to its root watchers and no longer re-creates them when the preference changes.
+The protected methods `WorkspaceService.getExcludes` and `WorkspaceService.refreshRootWatchers` are deprecated and are no longer called.
+An override of either method compiles, but has no effect.
+To exclude more paths from the workspace root watchers, override `WorkspaceService.watchRoot`, or contribute a default value for `files.watcherExclude`.
+
 ### v1.77.0
 
 #### TypeScript 6.0 [#18100](https://github.com/eclipse-theia/theia/pull/18100)

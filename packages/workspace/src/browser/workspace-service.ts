@@ -792,6 +792,10 @@ export class WorkspaceService implements FrontendApplicationContribution, Worksp
         }
     }
 
+    /**
+     * @deprecated since 1.78.0. `FileService` applies `files.watcherExclude` changes to all watchers,
+     * so the workspace service no longer calls this to re-create its root watchers.
+     */
     protected async refreshRootWatchers(): Promise<void> {
         for (const watcher of this.rootWatchers.values()) {
             watcher.dispose();
