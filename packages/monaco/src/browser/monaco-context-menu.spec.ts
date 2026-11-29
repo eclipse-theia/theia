@@ -26,6 +26,7 @@ import { ContextMenuAccess, ContextMenuRenderer, RenderContextMenuOptions } from
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { MenuItemAction } from '@theia/monaco-editor-core/esm/vs/platform/actions/common/actions.js';
 import { IContextMenuDelegate } from '@theia/monaco-editor-core/esm/vs/base/browser/contextmenu.js';
+import { StandardMouseEvent } from '@theia/monaco-editor-core/esm/vs/base/browser/mouseEvent.js';
 import type { MonacoContextMenuService as MonacoContextMenuServiceType } from './monaco-context-menu.js';
 
 disableJSDOM();
@@ -103,5 +104,32 @@ describe('MonacoContextMenuService', () => {
         wheel(document.body);
 
         expect(hidden).to.equal(1);
+    });
+
+    it('closes the context menu on mouse wheel in the secondary window of the editor', () => {
+        const iframe = document.createElement('iframe');
+        document.body.appendChild(iframe);
+        try {
+            const secondaryWindow = iframe.contentWindow as Window & typeof globalThis;
+            const target = secondaryWindow.document.createElement('div');
+            secondaryWindow.document.body.appendChild(target);
+            // Monaco passes the mouse event of the editor as the anchor, so the context is in the secondary window.
+            const anchor = Object.assign(Object.create(StandardMouseEvent.prototype), { posx: 10, posy: 10, target });
+            service.showContextMenu({
+                getAnchor: () => anchor,
+                getActions: () => [Object.create(MenuItemAction.prototype)],
+                onHide: () => hidden++
+            } as unknown as IContextMenuDelegate);
+
+            wheel(document.body);
+            expect(access?.disposed).to.be.false;
+
+            target.dispatchEvent(new secondaryWindow.WheelEvent('wheel', { bubbles: true, deltaY: 100 }));
+            expect(access?.disposed).to.be.true;
+            expect(hidden).to.equal(1);
+        } finally {
+            access?.dispose();
+            iframe.remove();
+        }
     });
 });

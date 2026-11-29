@@ -92,7 +92,7 @@ export class MonacoContextMenuService implements IContextMenuService {
             this.contextMenuRenderer.current = access;
         }
         if (!hidden) {
-            toDisposeOnHide.push(this.closeOnMouseWheel(access));
+            toDisposeOnHide.push(this.closeOnMouseWheel(access, context.ownerDocument.defaultView ?? window));
         }
         this.onDidShowContextMenuEmitter.fire();
     }
@@ -100,16 +100,17 @@ export class MonacoContextMenuService implements IContextMenuService {
     /**
      * Closes the context menu when the user scrolls outside of it, as Monaco does for its own context menu.
      * Otherwise the menu stays at a fixed position while the content it was opened for scrolls away.
+     * The listener is added to the window of the editor, which is a secondary window when the editor was moved there.
      */
-    protected closeOnMouseWheel(access: ContextMenuAccess): Disposable {
+    protected closeOnMouseWheel(access: ContextMenuAccess, hostWindow: Window = window): Disposable {
         const listener = (event: WheelEvent) => {
             if (event.target instanceof Element && event.target.closest('.lm-Menu')) {
                 return; // scrolling inside the menu or one of its submenus
             }
             access.dispose();
         };
-        window.addEventListener('wheel', listener, { capture: true, passive: true });
-        return Disposable.create(() => window.removeEventListener('wheel', listener, { capture: true }));
+        hostWindow.addEventListener('wheel', listener, { capture: true, passive: true });
+        return Disposable.create(() => hostWindow.removeEventListener('wheel', listener, { capture: true }));
     }
 
     protected populateMenu(menu: Menu, actions: readonly IAction[]): void {
