@@ -2112,12 +2112,18 @@ const ChatInput: React.FunctionComponent<ChatInputProperties> = (props: ChatInpu
 
     React.useEffect(() => {
         const uri = props.uri;
+        // The editor is created asynchronously, so the input can unmount before it is ready.
+        let unmounted = false;
         const createInputElement = async () => {
             const paddingTop = 6;
             const lineHeight = 20;
             const maxHeightPx = (props.heightInLines ?? 12) * lineHeight;
 
-            const editor = await props.editorProvider.createSimpleInline(uri, editorContainerRef.current!, {
+            const editorContainer = editorContainerRef.current;
+            if (!editorContainer) {
+                return;
+            }
+            const editor = await props.editorProvider.createSimpleInline(uri, editorContainer, {
                 language: CHAT_VIEW_LANGUAGE_EXTENSION,
                 // Disable code lens and inlay hints to avoid console errors from other contributions
                 codeLens: false,
@@ -2148,6 +2154,11 @@ const ChatInput: React.FunctionComponent<ChatInputProperties> = (props: ChatInpu
                 stickyScroll: { enabled: false },
                 ariaLabel: nls.localize('theia/ai/chat-ui/chatInputAriaLabel', 'Type your message here'),
             });
+            if (unmounted) {
+                // The cleanup below ran before the editor existed, so nothing else disposes it.
+                editor.dispose();
+                return;
+            }
 
             if (editorContainerRef.current) {
                 editorContainerRef.current.style.overflowY = 'auto'; // ensure vertical scrollbar
@@ -2222,9 +2233,11 @@ const ChatInput: React.FunctionComponent<ChatInputProperties> = (props: ChatInpu
         createInputElement();
 
         return () => {
+            unmounted = true;
             props.setEditorRef(undefined);
             if (editorRef.current) {
                 editorRef.current.dispose();
+                editorRef.current = undefined;
             }
         };
     }, []);
