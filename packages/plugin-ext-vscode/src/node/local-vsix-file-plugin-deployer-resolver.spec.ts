@@ -19,7 +19,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as fs from '@theia/core/shared/fs-extra';
 import { FileUri } from '@theia/core/lib/node';
-import { DeployedPlugin, PluginDeployerResolverContext, PluginType } from '@theia/plugin-ext';
+import { DeployedPlugin, DuplicateExtensionError, PluginDeployerResolverContext, PluginType } from '@theia/plugin-ext';
 import { LocalVSIXFilePluginDeployerResolver } from './local-vsix-file-plugin-deployer-resolver.js';
 
 /** Writes a minimal archive with an `extension/package.json`. `decompress` detects the format from the content, so a tar is enough. */
@@ -84,7 +84,7 @@ describe('LocalVSIXFilePluginDeployerResolver', () => {
         added = [];
         resolver = new LocalVSIXFilePluginDeployerResolver();
         Object.assign(resolver, {
-            logger: { warn: () => { }, info: () => { } },
+            logger: { warn: () => { }, info: () => { }, error: () => { } },
             environment: { getDeploymentDirUri: async () => FileUri.create(deploymentDir) },
             pluginDeployerHandler: {
                 getDeployedPluginsById: () => plugins,
@@ -145,21 +145,75 @@ describe('LocalVSIXFilePluginDeployerResolver', () => {
             expect(added).to.deep.equal([['foo.bar@1.0.0', deploymentDirOf('1.0.0')]]);
         });
 
-        it('does not undeploy a built-in extension with the same ID and version', async () => {
+        it('refuses the same version as a built-in extension before it unpacks anything', async () => {
             await writeVsix(vsix, '1.0.0');
             plugins = [deployed('1.0.0', PluginType.System)];
-            await resolve();
+            const error = await resolveError();
+            expect(DuplicateExtensionError.is(error)).to.equal(true);
+            expect((error as Error).message).to.contain('foo.bar').and.to.contain('1.0.0');
             expect(undeployed).to.be.empty;
-            expect(added).to.deep.equal([['foo.bar@1.0.0', deploymentDirOf('1.0.0')]]);
+            expect(added).to.be.empty;
+            expect(await fs.readdir(deploymentDir)).to.be.empty;
         });
 
-        it('does not undeploy a built-in extension when it replaces a user copy with the same ID and version', async () => {
-            await writeVsix(vsix, '1.0.0');
+        it('deploys another version of a built-in extension', async () => {
+            await writeVsix(vsix, '2.0.0');
             plugins = [deployed('1.0.0', PluginType.System)];
-            await fs.ensureDir(deploymentDirOf('1.0.0'));
             await resolve();
+            expect(added).to.deep.equal([['foo.bar@2.0.0', deploymentDirOf('2.0.0')]]);
+        });
+
+        it('unpacks the VSIX file before it undeploys the installed version', async () => {
+            await writeVsix(vsix, '1.0.0');
+            let unpackedBeforeUndeploy = false;
+            Object.assign(resolver, {
+                pluginDeployerHandler: {
+                    getDeployedPluginsById: () => [],
+                    undeployPlugin: async () => {
+                        const tempDirs = (await fs.readdir(deploymentDir)).filter(name => name.startsWith('tmp-'));
+                        unpackedBeforeUndeploy = tempDirs.length > 0;
+                        return true;
+                    }
+                }
+            });
+            await resolve();
+            expect(unpackedBeforeUndeploy).to.equal(true);
+        });
+
+        it('does not undeploy anything if the VSIX file cannot be unpacked', async () => {
+            await fs.writeFile(vsix, 'not an archive');
+            Object.assign(resolver, {
+                archiveExtractor: {
+                    readFiles: async () => [{ data: Buffer.from(JSON.stringify({ publisher: 'foo', name: 'bar', version: '1.0.0' })) }],
+                    extract: async () => { throw new Error('corrupt archive'); }
+                }
+            });
+            await resolveError();
             expect(undeployed).to.be.empty;
-            expect(await deployedVersionOnDisk('1.0.0')).to.equal('1.0.0');
+            expect(added).to.be.empty;
+        });
+
+        it('restores the installed content if the new content cannot be moved in', async () => {
+            await writeVsix(vsix, '1.0.0');
+            const existingFile = path.join(deploymentDirOf('1.0.0'), 'existing.txt');
+            await fs.outputFile(existingFile, 'old');
+            Object.assign(resolver, {
+                pluginDeployerHandler: {
+                    getDeployedPluginsById: () => [],
+                    // Like the handler, the undeploy removes the deployed locations. Then it blocks the deployment dir, so the move fails.
+                    undeployPlugin: async () => {
+                        await fs.remove(deploymentDirOf('1.0.0'));
+                        await fs.outputFile(path.join(deploymentDirOf('1.0.0'), 'blocking.txt'), '');
+                        return true;
+                    }
+                }
+            });
+            const error = await resolveError();
+            expect(error).to.be.instanceOf(Error);
+            expect(await fs.readFile(existingFile, 'utf8')).to.equal('old');
+            expect(await fs.pathExists(path.join(deploymentDirOf('1.0.0'), 'blocking.txt'))).to.equal(false);
+            expect(added).to.be.empty;
+            expect((await fs.readdir(deploymentDir)).filter(name => name.startsWith('tmp-'))).to.be.empty;
         });
 
         it('keeps the installed content if the undeploy fails', async () => {

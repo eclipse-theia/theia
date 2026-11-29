@@ -44,27 +44,28 @@ export class PluginVSCodeDeployerParticipant implements PluginDeployerParticipan
         const userExtensionDirPath = FileUri.fsPath(userExtensionDirUri);
 
         if (await fs.pathExists(userExtensionDirPath)) {
-            const files = await fs.readdir(userExtensionDirPath);
-            for (const file of files) {
-                if (file.endsWith(LocalVSIXFilePluginDeployerResolver.FILE_EXTENSION)) {
-                    const fileUri = userExtensionDirUri.resolve(file);
-                    if (await this.isDeployedDropIn(FileUri.fsPath(fileUri))) {
-                        this.logger.info(`skipping drop-in extension "${fileUri}": it is already deployed`);
-                        continue;
-                    }
-                    const extensionUri = fileUri.withScheme('local-file').toString();
-                    this.logger.info(`found drop-in extension "${extensionUri}"`);
-                    context.userEntries.push(extensionUri);
+            const files = (await fs.readdir(userExtensionDirPath)).filter(file => file.endsWith(LocalVSIXFilePluginDeployerResolver.FILE_EXTENSION));
+            // Read the VSIX files in parallel, and keep the order of the directory listing for the entries.
+            const deployed = await Promise.all(files.map(file => this.isDeployedVsix(FileUri.fsPath(userExtensionDirUri.resolve(file)))));
+            files.forEach((file, index) => {
+                const fileUri = userExtensionDirUri.resolve(file);
+                if (deployed[index]) {
+                    this.logger.info(`skipping drop-in extension "${fileUri}": it is already deployed`);
+                    return;
                 }
-            }
+                const extensionUri = fileUri.withScheme('local-file').toString();
+                this.logger.info(`found drop-in extension "${extensionUri}"`);
+                context.userEntries.push(extensionUri);
+            });
         }
     }
 
     /**
      * The resolver of `local-file` entries replaces an extension that is already deployed.
-     * A drop-in is passed at every start, so a deployed drop-in is left out: the `local-dir` entry of the deployment directory loads it.
+     * A VSIX file that is passed at every start, such as a drop-in or an `--install-extension` file, is left out when it is deployed:
+     * the `local-dir` entry of the deployment directory loads it.
      */
-    protected async isDeployedDropIn(vsixPath: string): Promise<boolean> {
+    async isDeployedVsix(vsixPath: string): Promise<boolean> {
         const components = await extractExtensionIdentityFromVsix(vsixPath, this.archiveExtractor);
         return !!components && existsInDeploymentDir(this.environments, PluginIdentifiers.componentsToVersionedId(components));
     }

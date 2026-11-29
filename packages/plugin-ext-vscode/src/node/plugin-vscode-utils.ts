@@ -115,32 +115,15 @@ export async function unpackToDeploymentDir(
 }
 
 /**
- * Replaces the deployment directory of an extension with the content of `sourcePath`.
- * The source is unpacked first, so a source that cannot be unpacked leaves the existing directory in place.
- *
- * @param beforeRemove called after the source is unpacked and before the existing directory is removed.
+ * Unpacks `sourcePath` to a new temp directory in the deployment directory.
+ * @returns the temp directory. The caller moves it into place or removes it.
  */
-export async function replaceInDeploymentDir(
+export async function unpackToTempDir(
     env: PluginVSCodeEnvironment,
     sourcePath: string,
     extensionId: string,
-    beforeRemove: () => Promise<unknown>,
     archiveExtractor: ArchiveExtractor = defaultArchiveExtractor
 ): Promise<string> {
-    const extensionDeploymentDir = await getExtensionDeploymentDir(env, extensionId);
-    const tempDir = await unpackToTempDir(env, sourcePath, extensionId, archiveExtractor);
-    try {
-        await beforeRemove();
-        await fs.remove(extensionDeploymentDir);
-    } catch (e) {
-        await fs.remove(tempDir);
-        console.error(`[${extensionId}]: error while removing "${extensionDeploymentDir}"`, e);
-        throw e;
-    }
-    return moveToDeploymentDir(tempDir, extensionDeploymentDir, extensionId);
-}
-
-async function unpackToTempDir(env: PluginVSCodeEnvironment, sourcePath: string, extensionId: string, archiveExtractor: ArchiveExtractor): Promise<string> {
     const tempDir = await getTempDir(env, TMP_DIR_PREFIX);
     try {
         console.log(`[${extensionId}]: trying to decompress "${sourcePath}" into "${tempDir}"...`);
@@ -160,7 +143,10 @@ async function unpackToTempDir(env: PluginVSCodeEnvironment, sourcePath: string,
     return tempDir;
 }
 
-async function moveToDeploymentDir(tempDir: string, extensionDeploymentDir: string, extensionId: string): Promise<string> {
+/**
+ * Renames `tempDir` to `extensionDeploymentDir`. Removes `tempDir` if that fails.
+ */
+export async function moveToDeploymentDir(tempDir: string, extensionDeploymentDir: string, extensionId: string): Promise<string> {
     try {
         console.log(`[${extensionId}]: renaming to extension dir "${extensionDeploymentDir}"...`);
         await fs.rename(tempDir, extensionDeploymentDir);

@@ -34,7 +34,7 @@ import { FileDialogService, OpenFileDialogProps } from '@theia/filesystem/lib/br
 import { NAVIGATOR_CONTEXT_MENU } from '@theia/navigator/lib/browser/navigator-contribution';
 import { VSXExtensionRaw } from '@theia/ovsx-client';
 import { VscodeCommands } from '@theia/plugin-ext-vscode/lib/browser/plugin-vscode-commands-contribution';
-import { PluginIdentifiers, PluginServer } from '@theia/plugin-ext/lib/common/plugin-protocol';
+import { DuplicateExtensionError, PluginIdentifiers, PluginType } from '@theia/plugin-ext/lib/common/plugin-protocol';
 import { DateTime } from 'luxon';
 import { VSXRegistryService } from '../common/vsx-registry-service.js';
 import { IGNORE_RECOMMENDATIONS_ID } from '../common/recommended-extensions-preference-contribution.js';
@@ -62,13 +62,14 @@ export interface VsixReplacement {
     installedVersion: string;
     /** The version in the VSIX file. */
     version: string;
+    /** `true` if the installed version is the built-in extension. */
+    builtIn: boolean;
 }
 
 @injectable()
 export class VSXExtensionsContribution extends AbstractViewContribution<VSXExtensionsViewContainer> implements ColorContribution, FrontendApplicationContribution {
 
     @inject(VSXExtensionsModel) protected model: VSXExtensionsModel;
-    @inject(PluginServer) protected pluginServer: PluginServer;
     @inject(WindowService) protected windowService: WindowService;
     @inject(CommandRegistry) protected commandRegistry: CommandRegistry;
     @inject(FileDialogService) protected fileDialogService: FileDialogService;
@@ -300,7 +301,7 @@ export class VSXExtensionsContribution extends AbstractViewContribution<VSXExten
      *
      * A VSIX always replaces an installed extension with the same ID. Thus, if the extension is installed in any version,
      * this asks the user before it installs the file, and offers a reload after the replacement.
-     * A VSIX file with the same version as a built-in extension is not installed, because it would never run.
+     * The install refuses a VSIX file with the same version as a built-in extension, because it would never run.
      *
      * @param fileURI the URI of the file to install.
      */
@@ -308,12 +309,9 @@ export class VSXExtensionsContribution extends AbstractViewContribution<VSXExten
         const extensionName = this.labelProvider.getName(fileURI);
         try {
             const replacement = await this.findVsixReplacement(fileURI);
-            if (replacement && this.isSameVersionAsBuiltIn(replacement)) {
-                this.messageService.info(nls.localize('theia/vsx-registry/builtInVSIX',
-                    'Version {1} of the extension \'{0}\' is built in. A VSIX file with the same version cannot replace it.', replacement.id, replacement.version));
-                return;
-            }
-            if (replacement && !await this.confirmReplaceExtension(replacement)) {
+            // The install refuses the same version as the built-in extension, so do not ask before it shows that error.
+            const sameAsBuiltIn = replacement?.builtIn && replacement.installedVersion === replacement.version;
+            if (replacement && !sameAsBuiltIn && !await this.confirmReplaceExtension(replacement)) {
                 return;
             }
             await this.commandRegistry.executeCommand(VscodeCommands.INSTALL_EXTENSION_FROM_ID_OR_URI.id, fileURI);
@@ -323,7 +321,11 @@ export class VSXExtensionsContribution extends AbstractViewContribution<VSXExten
                 this.messageService.info(nls.localizeByDefault('Completed installing extension.', extensionName));
             }
         } catch (e) {
-            this.messageService.error(nls.localize('theia/vsx-registry/failedInstallingVSIX', 'Failed to install {0} from VSIX.', extensionName));
+            if (DuplicateExtensionError.is(e)) {
+                this.messageService.error(nls.localize('theia/vsx-registry/duplicateVSIX', 'Failed to install {0} from VSIX. {1}', extensionName, e.message));
+            } else {
+                this.messageService.error(nls.localize('theia/vsx-registry/failedInstallingVSIX', 'Failed to install {0} from VSIX.', extensionName));
+            }
             this.logger.warn(e);
         }
     }
@@ -338,26 +340,25 @@ export class VSXExtensionsContribution extends AbstractViewContribution<VSXExten
             return undefined;
         }
         const id = PluginIdentifiers.componentsToUnversionedId(identity);
-        const [installed, uninstalled] = await Promise.all([this.pluginServer.getInstalledPlugins(), this.pluginServer.getUninstalledPlugins()]);
-        const installedVersion = installed
-            .filter(versionedId => !uninstalled.includes(versionedId))
-            .map(versionedId => PluginIdentifiers.idAndVersionFromVersionedId(versionedId))
-            .find(candidate => candidate?.id === id)?.version;
-        return installedVersion ? { id, installedVersion, version: identity.version } : undefined;
+        const extension = this.model.getExtension(id);
+        const installedVersion = extension?.installed && !extension.uninstalled ? extension.installedVersion : undefined;
+        if (!installedVersion) {
+            return undefined;
+        }
+        // `installedVersion` is the version of the running plugin, if there is one.
+        const builtIn = !!extension?.plugin && extension.plugin.type !== PluginType.User;
+        return { id, installedVersion, version: identity.version, builtIn };
     }
 
-    /**
-     * A user extension with the same version as a built-in extension never runs: the deployment skips it, because the built-in extension is deployed.
-     */
-    protected isSameVersionAsBuiltIn({ id, installedVersion, version }: VsixReplacement): boolean {
-        return installedVersion === version && this.model.isBuiltIn(id);
-    }
-
-    protected confirmReplaceExtension({ id, installedVersion, version }: VsixReplacement): Promise<boolean | undefined> {
+    protected confirmReplaceExtension({ id, installedVersion, version, builtIn }: VsixReplacement): Promise<boolean | undefined> {
         return new ConfirmDialog({
             title: nls.localize('theia/vsx-registry/replaceVSIXTitle', 'Extension Already Installed'),
-            msg: nls.localize('theia/vsx-registry/replaceVSIXMessage',
-                'Version {1} of the extension \'{0}\' is already installed. Do you want to replace it with version {2} from this VSIX file?', id, installedVersion, version),
+            msg: builtIn
+                ? nls.localize('theia/vsx-registry/replaceBuiltInVSIXMessage',
+                    'Version {1} of the extension \'{0}\' is built in. Do you want to replace the built-in version {1} with version {2} from this VSIX file?',
+                    id, installedVersion, version)
+                : nls.localize('theia/vsx-registry/replaceVSIXMessage',
+                    'Version {1} of the extension \'{0}\' is already installed. Do you want to replace it with version {2} from this VSIX file?', id, installedVersion, version),
             ok: nls.localizeByDefault('Replace')
         }).open();
     }
