@@ -77,7 +77,7 @@ describe('ChatSessionListService', () => {
 
     describe('session filters', () => {
         let service: TestableService;
-        let sessions: ChatSession[];
+        let sessions: ReturnType<ChatServiceImpl['getSessions']>;
         let models: MutableChatModel[];
 
         before(() => {
