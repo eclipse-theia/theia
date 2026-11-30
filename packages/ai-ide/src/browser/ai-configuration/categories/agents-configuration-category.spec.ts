@@ -162,29 +162,22 @@ describe('AgentsConfigurationCategory', () => {
 
     describe('selectAgentScopeOptions', () => {
         const agentsDir = (scope: string): CustomAgentsLocation =>
-            ({ uri: new URI(`file:///ws/${scope}`).resolve('agents'), exists: false, kind: 'agents-dir' });
+            ({ uri: new URI(`file:///ws/${scope}`).resolve('agents'), exists: false });
         const existingAgentsDir = (scope: string): CustomAgentsLocation =>
-            ({ uri: new URI(`file:///ws/${scope}`).resolve('agents'), exists: true, kind: 'agents-dir' });
-        const legacyYaml = (scope: string): CustomAgentsLocation =>
-            ({ uri: new URI(`file:///ws/${scope}`).resolve('customAgents.yml'), exists: false, kind: 'legacy-yaml' });
+            ({ uri: new URI(`file:///ws/${scope}`).resolve('agents'), exists: true });
 
         const select = (locations: CustomAgentsLocation[]): string[] =>
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             (new AgentsConfigurationCategory() as any).selectAgentScopeOptions(locations).map((o: { scopeDir: URI }) => o.scopeDir.path.toString());
 
         it('keeps only the default .agents scope when no scope has an agents folder', () => {
-            const locations = [agentsDir('.agents'), legacyYaml('.agents'), agentsDir('.prompts'), legacyYaml('.prompts')];
+            const locations = [agentsDir('.agents'), agentsDir('.prompts')];
             expect(select(locations)).to.deep.equal(['/ws/.agents']);
         });
 
         it('keeps a non-default scope that already contains an agents folder', () => {
-            const locations = [agentsDir('.agents'), legacyYaml('.agents'), existingAgentsDir('.prompts'), legacyYaml('.prompts')];
+            const locations = [agentsDir('.agents'), existingAgentsDir('.prompts')];
             expect(select(locations)).to.deep.equal(['/ws/.agents', '/ws/.prompts']);
-        });
-
-        it('ignores legacy customAgents.yml entries', () => {
-            const locations = [agentsDir('.agents'), legacyYaml('.agents')];
-            expect(select(locations)).to.deep.equal(['/ws/.agents']);
         });
     });
 });

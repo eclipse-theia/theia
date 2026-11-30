@@ -40,7 +40,7 @@ export const RERUN_AGENTS_MD_MIGRATION_COMMAND: Command = Command.toLocalizedCom
  * Runs the `AGENTS.md` migration on startup and exposes it as a command.
  *
  * The migration writes into the workspace root, a file the user will see in source control, so
- * unlike the silent `customAgents.yml` migration it always reports what it did. Migration is
+ * it always reports what it did. Migration is
  * re-attempted when the workspace becomes trusted; roots added later are covered by the command.
  */
 @injectable()
