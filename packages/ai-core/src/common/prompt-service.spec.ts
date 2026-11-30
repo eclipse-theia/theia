@@ -23,7 +23,8 @@ import { DefaultAIVariableService, AIVariableService } from './variable-service.
 import { ToolInvocationRegistry } from './tool-invocation-registry.js';
 import { ToolRequest } from './language-model.js';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
-import { ILogger, Logger } from '@theia/core';
+import { Emitter, ILogger, Logger } from '@theia/core';
+import { AISettingsService } from './settings-service.js';
 import * as sinon from 'sinon';
 
 describe('PromptService', () => {
@@ -716,5 +717,29 @@ describe('PromptService variable arguments', () => {
         promptService.addBuiltInPromptFragment({ id: 'no-arg', template: 'Read {{file}}' });
         const prompt = await promptService.getResolvedPromptFragment('no-arg');
         expect(prompt?.text).to.equal('Read arg=undefined');
+    });
+});
+
+describe('PromptService variant selection of a renamed prompt set', () => {
+    it('falls back to the default variant when the selection is stored under a prompt id that no longer exists', async () => {
+        const container = new Container();
+        container.bind<PromptService>(PromptService).to(PromptServiceImpl).inSingletonScope();
+        container.bind<AIVariableService>(AIVariableService).toConstantValue(new DefaultAIVariableService({ getContributions: () => [] }));
+        container.bind<ILogger>(ILogger).toConstantValue(new MockLogger);
+        // A custom agent `foo` named `Foo`, whose variant selection was stored under the old name-derived prompt id.
+        const settingsService: Partial<AISettingsService> = {
+            getSettings: async () => ({ foo: { selectedVariants: { 'Foo_prompt': 'concise' } } }),
+            onDidChange: new Emitter<void>().event
+        };
+        container.bind<AISettingsService>(AISettingsService).toConstantValue(settingsService as AISettingsService);
+        const promptService = container.get<PromptService>(PromptService);
+        promptService.addBuiltInPromptFragment({ id: 'foo_prompt', template: 'Foo prompt' }, 'foo_prompt', true);
+        promptService.addBuiltInPromptFragment({ id: 'concise', template: 'concise prompt' }, 'foo_prompt');
+        // Let the settings be read in the background.
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(promptService.getSelectedVariantId('Foo_prompt')).to.equal('concise');
+        expect(promptService.getEffectiveVariantId('foo_prompt')).to.equal('foo_prompt');
+        expect((await promptService.getResolvedPromptFragment('foo_prompt'))?.text).to.equal('Foo prompt');
     });
 });

@@ -787,16 +787,16 @@ describe('DefaultPromptFragmentCustomizationService - editing custom agent promp
     });
 
     it('opens agent.md when the agent prompt has no override', async () => {
-        await service.createBuiltInPromptFragmentCustomization('Foo_prompt', 'Foo prompt');
+        await service.createBuiltInPromptFragmentCustomization('foo_prompt', 'Foo prompt');
 
         expect(opened).to.deep.equal([agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME).toString()]);
         expect(inMemory).to.be.empty;
     });
 
     it('opens agent.md from every edit entry point', async () => {
-        await service.createPromptFragmentCustomization('Foo_prompt', 'Foo prompt');
-        await service.editBuiltInPromptFragmentCustomization('Foo_prompt', 'Foo prompt');
-        await service.editPromptFragmentCustomization('Foo_prompt', 'unknown-customization');
+        await service.createPromptFragmentCustomization('foo_prompt', 'Foo prompt');
+        await service.editBuiltInPromptFragmentCustomization('foo_prompt', 'Foo prompt');
+        await service.editPromptFragmentCustomization('foo_prompt', 'unknown-customization');
 
         const agentMdUri = agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME).toString();
         expect(opened).to.deep.equal([agentMdUri, agentMdUri, agentMdUri]);
@@ -807,7 +807,7 @@ describe('DefaultPromptFragmentCustomizationService - editing custom agent promp
         const override = agentFolder(agents, 'foo').resolve('prompt.prompttemplate');
         fileService.write(override, 'overridden');
 
-        await service.createBuiltInPromptFragmentCustomization('Foo_prompt', 'Foo prompt');
+        await service.createBuiltInPromptFragmentCustomization('foo_prompt', 'Foo prompt');
 
         expect(opened).to.deep.equal([override.toString()]);
         expect(inMemory).to.be.empty;
@@ -817,7 +817,26 @@ describe('DefaultPromptFragmentCustomizationService - editing custom agent promp
         const override = agentFolder(agents, 'foo').resolve('Foo_prompt.prompttemplate');
         fileService.write(override, 'overridden');
 
-        await service.createBuiltInPromptFragmentCustomization('Foo_prompt', 'Foo prompt');
+        await service.createBuiltInPromptFragmentCustomization('foo_prompt', 'Foo prompt');
+
+        expect(opened).to.deep.equal([override.toString()]);
+    });
+
+    it('keeps opening agent.md under the id-derived prompt id after the agent is renamed', async () => {
+        fileService.write(agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Renamed'));
+
+        await service.createBuiltInPromptFragmentCustomization('foo_prompt', 'Renamed prompt');
+
+        expect(opened).to.deep.equal([agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME).toString()]);
+        expect(inMemory).to.be.empty;
+    });
+
+    it('opens the <name>_prompt.prompttemplate override of the current name after a rename', async () => {
+        fileService.write(agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Renamed'));
+        const override = agentFolder(agents, 'foo').resolve('Renamed_prompt.prompttemplate');
+        fileService.write(override, 'overridden');
+
+        await service.createBuiltInPromptFragmentCustomization('foo_prompt', 'Renamed prompt');
 
         expect(opened).to.deep.equal([override.toString()]);
     });
@@ -825,7 +844,7 @@ describe('DefaultPromptFragmentCustomizationService - editing custom agent promp
     it('opens the agent.md of the agent in effect when a lower-precedence scope has the same id', async () => {
         fileService.write(agentFolder(prompts, 'foo').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Foo'));
 
-        await service.createBuiltInPromptFragmentCustomization('Foo_prompt', 'Foo prompt');
+        await service.createBuiltInPromptFragmentCustomization('foo_prompt', 'Foo prompt');
 
         expect(opened).to.deep.equal([agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME).toString()]);
     });
@@ -929,7 +948,7 @@ describe('DefaultPromptFragmentCustomizationService - custom agent prompt overri
 
                 await service.loadAgentFolderCustomizations(agents);
 
-                expect(service.getActivePromptFragmentCustomization('Foo_prompt')?.template).to.equal('overridden prompt');
+                expect(service.getActivePromptFragmentCustomization('foo_prompt')?.template).to.equal('overridden prompt');
             });
 
             it(`reports pending overrides for ${filename}`, async () => {
@@ -938,6 +957,27 @@ describe('DefaultPromptFragmentCustomizationService - custom agent prompt overri
                 expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.true;
             });
         }
+
+        it('applies <name>_prompt.prompttemplate of the current name to the id-derived prompt id', async () => {
+            fileService.write(fooMd, agentFile('Renamed'));
+            fileService.write(fooFolder.resolve('Renamed_prompt.prompttemplate'), 'overridden prompt');
+
+            await service.loadAgentFolderCustomizations(agents);
+
+            expect(service.getActivePromptFragmentCustomization('foo_prompt')?.template).to.equal('overridden prompt');
+            expect(service.getActivePromptFragmentCustomization('Renamed_prompt')).to.be.undefined;
+            expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.true;
+        });
+
+        it('keeps the prompt variants when the agent is renamed', async () => {
+            fileService.write(fooFolder.resolve('concise.prompttemplate'), 'concise prompt');
+            fileService.write(fooMd, agentFile('Renamed'));
+
+            const [agent] = await service.getCustomAgents();
+
+            expect(agent.id).to.equal('foo');
+            expect(agent.promptVariants?.map(v => v.id)).to.deep.equal(['concise']);
+        });
 
         it('reports no pending overrides without override files', async () => {
             fileService.write(fooFolder.resolve('concise.prompttemplate'), 'concise prompt');
@@ -986,7 +1026,7 @@ describe('DefaultPromptFragmentCustomizationService - custom agent prompt overri
             expect(agent.prompt).to.equal('merged prompt');
             expect(agent.promptVariants).to.be.undefined;
             await service.loadAgentFolderCustomizations(agents);
-            expect(service.getActivePromptFragmentCustomization('Foo_prompt')).to.be.undefined;
+            expect(service.getActivePromptFragmentCustomization('foo_prompt')).to.be.undefined;
         });
 
         it('counts a failure and changes nothing when an agent has both overrides, since both apply', async () => {
