@@ -754,25 +754,94 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
                 if (!fragmentId) {
                     continue;
                 }
-                trackedTemplateURIsCopy.add(file.resource.toString());
-                try {
-                    const fileContent = await this.fileService.read(file.resource);
-                    const parsed = this.parseTemplateWithMetadata(fileContent.value);
-                    this.addTemplate(
-                        activeCustomizationsCopy,
-                        fragmentId,
-                        parsed.template,
-                        file.resource.toString(),
-                        allCustomizationsCopy,
-                        priority,
-                        customizationSource,
-                        parsed.metadata
-                    );
-                } catch (e) {
-                    this.logger.debug(`Failed to load custom-agent customization ${file.resource.toString()}: ${e?.message ?? e}`);
-                }
+                await this.addCustomAgentFolderTemplate(
+                    activeCustomizationsCopy, trackedTemplateURIsCopy, allCustomizationsCopy, file.resource, fragmentId, priority, customizationSource
+                );
             }
         }
+    }
+
+    /**
+     * Reads a `.prompttemplate` file of an agent folder and registers it under the given fragment id.
+     */
+    protected async addCustomAgentFolderTemplate(
+        activeCustomizationsCopy: Map<string, PromptFragmentCustomization>,
+        trackedTemplateURIsCopy: Set<string>,
+        allCustomizationsCopy: Map<string, PromptFragmentCustomization>,
+        fileURI: URI,
+        fragmentId: string,
+        priority: number,
+        customizationSource: CustomizationSource
+    ): Promise<void> {
+        trackedTemplateURIsCopy.add(fileURI.toString());
+        try {
+            const fileContent = await this.fileService.read(fileURI);
+            const parsed = this.parseTemplateWithMetadata(fileContent.value);
+            this.addTemplate(
+                activeCustomizationsCopy,
+                fragmentId,
+                parsed.template,
+                fileURI.toString(),
+                allCustomizationsCopy,
+                priority,
+                customizationSource,
+                parsed.metadata
+            );
+        } catch (e) {
+            this.logger.debug(`Failed to load custom-agent customization ${fileURI.toString()}: ${e?.message ?? e}`);
+        }
+    }
+
+    /**
+     * Re-registers the `.prompttemplate` files of an agent folder whose fragment id depends on the
+     * agent file, e.g. after the agent was renamed: `<old name>_prompt.prompttemplate` stops being the
+     * prompt override and becomes a variant, and `prompt.prompttemplate` only applies while the agent
+     * file is valid.
+     * @returns The ids of the fragments whose customization changed
+     */
+    protected async reloadCustomAgentFolder(
+        agentFolderURI: URI,
+        priority: number,
+        customizationSource: CustomizationSource
+    ): Promise<string[]> {
+        const agentName = (await this.readCustomAgentFrontmatter(agentFolderURI))?.name;
+        const folderStat = await this.fileService.resolve(agentFolderURI).catch(() => undefined);
+        const existingTemplates = new Set<string>();
+        const templateURIs = new Map<string, URI>();
+        for (const file of folderStat?.children ?? []) {
+            if (file.isFile && this.isPromptTemplateExtension(file.resource.path.ext)) {
+                existingTemplates.add(file.resource.toString());
+                templateURIs.set(file.resource.toString(), file.resource);
+            }
+        }
+        // Also visit tracked templates that no longer exist, so that they are unregistered
+        for (const uriString of this.trackedTemplateURIs) {
+            const fileURI = new URI(uriString);
+            if (fileURI.parent.isEqual(agentFolderURI)) {
+                templateURIs.set(uriString, fileURI);
+            }
+        }
+        const changedFragmentIds = new Set<string>();
+        for (const [uriString, fileURI] of templateURIs) {
+            const previousFragmentId = this.allCustomizations.get(uriString)?.id;
+            const fragmentId = existingTemplates.has(uriString)
+                ? this.getCustomAgentFolderFragmentId(agentFolderURI, fileURI, agentName)
+                : undefined;
+            if (fragmentId === previousFragmentId) {
+                continue;
+            }
+            if (previousFragmentId) {
+                this.removeCustomizationFromMaps(uriString, this.allCustomizations, this.activeCustomizations, this.trackedTemplateURIs);
+                changedFragmentIds.add(previousFragmentId);
+            }
+            if (fragmentId) {
+                await this.addCustomAgentFolderTemplate(
+                    this.activeCustomizations, this.trackedTemplateURIs, this.allCustomizations, fileURI, fragmentId, priority, customizationSource
+                );
+                changedFragmentIds.add(fragmentId);
+            }
+        }
+        return Array.from(changedFragmentIds);
     }
 
     /**
@@ -888,92 +957,72 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
         agentsOnly = false
     ): void {
         this.toDispose.push(this.fileService.watch(dirURI, { recursive: true, excludes: [] }));
-        this.toDispose.push(this.fileService.onDidFilesChange(async (event: FileChangesEvent) => {
-            // Filter for changes within the watched directory
-            if (!event.changes.some(change => change.resource.toString().startsWith(dirURI.toString()))) {
-                return;
-            }
+        this.toDispose.push(this.fileService.onDidFilesChange(event =>
+            this.handleTemplateDirectoryChanges(event, dirURI, priority, customizationSource, agentsOnly)
+        ));
+    }
 
-            // Handle directory creation or deletion (when watching a previously non-existent directory)
-            if (event.getAdded().some(addedFile => addedFile.resource.toString() === dirURI.toString()) ||
-                event.getDeleted().some(deletedFile => deletedFile.resource.toString() === dirURI.toString())) {
-                // Directory was created or deleted, restart the update process to handle the change
-                await this.update();
-                return;
-            }
+    /**
+     * Applies the file changes in a watched template directory or custom-agent scope to the customizations.
+     * @param dirURI URI of the watched directory
+     * @param priority Priority level for customizations in this directory
+     * @param customizationSource Source type of the customization
+     * @param agentsOnly When true, only `agents/<id>/` prompt files are registered on add
+     */
+    protected async handleTemplateDirectoryChanges(
+        event: FileChangesEvent,
+        dirURI: URI,
+        priority: number,
+        customizationSource: CustomizationSource,
+        agentsOnly = false
+    ): Promise<void> {
+        // Filter for changes within the watched directory
+        if (!event.changes.some(change => change.resource.toString().startsWith(dirURI.toString()))) {
+            return;
+        }
 
-            if (event.changes.some(change => this.isCustomAgentChange(change.resource.toString()))) {
-                this.onDidChangeCustomAgentsEmitter.fire();
-            }
+        // Handle directory creation or deletion (when watching a previously non-existent directory)
+        if (event.getAdded().some(addedFile => addedFile.resource.toString() === dirURI.toString()) ||
+            event.getDeleted().some(deletedFile => deletedFile.resource.toString() === dirURI.toString())) {
+            // Directory was created or deleted, restart the update process to handle the change
+            await this.update();
+            return;
+        }
 
-            // Track changes for batched notification
-            const changedFragmentIds = new Set<string>();
+        if (event.changes.some(change => this.isCustomAgentChange(change.resource.toString()))) {
+            this.onDidChangeCustomAgentsEmitter.fire();
+        }
 
-            // Handle deleted templates
-            for (const deletedFile of event.getDeleted()) {
-                const uriString = deletedFile.resource.toString();
-                if (this.trackedTemplateURIs.has(uriString)) {
-                    const removedFragmentId = this.removeCustomizationFromMaps(
-                        uriString,
-                        this.allCustomizations,
-                        this.activeCustomizations,
-                        this.trackedTemplateURIs
-                    );
-                    if (removedFragmentId) {
-                        changedFragmentIds.add(removedFragmentId);
-                    }
+        // Track changes for batched notification
+        const changedFragmentIds = new Set<string>();
+
+        // Handle deleted templates
+        for (const deletedFile of event.getDeleted()) {
+            const uriString = deletedFile.resource.toString();
+            if (this.trackedTemplateURIs.has(uriString)) {
+                const removedFragmentId = this.removeCustomizationFromMaps(
+                    uriString,
+                    this.allCustomizations,
+                    this.activeCustomizations,
+                    this.trackedTemplateURIs
+                );
+                if (removedFragmentId) {
+                    changedFragmentIds.add(removedFragmentId);
                 }
             }
+        }
 
-            // Handle updated templates
-            for (const updatedFile of event.getUpdated()) {
-                const uriString = updatedFile.resource.toString();
-                if (this.trackedTemplateURIs.has(uriString)) {
-                    const fileContent = await this.fileService.read(updatedFile.resource);
-                    const parsed = this.parseTemplateWithMetadata(fileContent.value);
-                    // Prefer the already-tracked fragment id over the filename stem so that
-                    // a prompt override in `<scope>/agents/<id>/` keeps mapping to `<id>_prompt`
-                    // instead of becoming a fragment named after the file.
-                    const fragmentId = this.allCustomizations.get(uriString)?.id
-                        ?? this.removePromptTemplateSuffix(updatedFile.resource.path.name);
-                    this.addTemplate(
-                        this.activeCustomizations,
-                        fragmentId,
-                        parsed.template,
-                        uriString,
-                        this.allCustomizations,
-                        priority,
-                        customizationSource,
-                        parsed.metadata
-                    );
-                    changedFragmentIds.add(fragmentId);
-                }
-            }
-
-            // Handle new templates
-            for (const addedFile of event.getAdded()) {
-                if (!this.isPromptTemplateExtension(addedFile.resource.path.ext)) {
-                    continue;
-                }
-                const isScopeRoot = !agentsOnly && addedFile.resource.parent.toString() === dirURI.toString();
-                const agentFolderURI = this.matchesCustomAgentFolder(addedFile.resource, dirURI);
-                if (!isScopeRoot && !agentFolderURI) {
-                    continue;
-                }
-                const uriString = addedFile.resource.toString();
-                this.trackedTemplateURIs.add(uriString);
-                const fileContent = await this.fileService.read(addedFile.resource);
+        // Handle updated templates
+        for (const updatedFile of event.getUpdated()) {
+            const uriString = updatedFile.resource.toString();
+            if (this.trackedTemplateURIs.has(uriString)) {
+                const fileContent = await this.fileService.read(updatedFile.resource);
                 const parsed = this.parseTemplateWithMetadata(fileContent.value);
-                let fragmentId: string | undefined;
-                if (agentFolderURI) {
-                    const agentName = (await this.readCustomAgentFrontmatter(agentFolderURI))?.name;
-                    fragmentId = this.getCustomAgentFolderFragmentId(agentFolderURI, addedFile.resource, agentName);
-                } else {
-                    fragmentId = this.removePromptTemplateSuffix(addedFile.resource.path.name);
-                }
-                if (!fragmentId) {
-                    continue;
-                }
+                // Prefer the already-tracked fragment id over the filename stem so that
+                // a prompt override in `<scope>/agents/<id>/` keeps mapping to `<id>_prompt`
+                // instead of becoming a fragment named after the file.
+                const fragmentId = this.allCustomizations.get(uriString)?.id
+                    ?? this.removePromptTemplateSuffix(updatedFile.resource.path.name);
                 this.addTemplate(
                     this.activeCustomizations,
                     fragmentId,
@@ -986,12 +1035,61 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
                 );
                 changedFragmentIds.add(fragmentId);
             }
+        }
 
-            const changedFragmentIdsArray = Array.from(changedFragmentIds);
-            if (changedFragmentIdsArray.length > 0) {
-                this.onDidChangePromptFragmentCustomizationEmitter.fire(changedFragmentIdsArray);
+        // Handle new templates
+        for (const addedFile of event.getAdded()) {
+            if (!this.isPromptTemplateExtension(addedFile.resource.path.ext)) {
+                continue;
             }
-        }));
+            const isScopeRoot = !agentsOnly && addedFile.resource.parent.toString() === dirURI.toString();
+            const agentFolderURI = this.matchesCustomAgentFolder(addedFile.resource, dirURI);
+            if (!isScopeRoot && !agentFolderURI) {
+                continue;
+            }
+            const uriString = addedFile.resource.toString();
+            this.trackedTemplateURIs.add(uriString);
+            const fileContent = await this.fileService.read(addedFile.resource);
+            const parsed = this.parseTemplateWithMetadata(fileContent.value);
+            let fragmentId: string | undefined;
+            if (agentFolderURI) {
+                const agentName = (await this.readCustomAgentFrontmatter(agentFolderURI))?.name;
+                fragmentId = this.getCustomAgentFolderFragmentId(agentFolderURI, addedFile.resource, agentName);
+            } else {
+                fragmentId = this.removePromptTemplateSuffix(addedFile.resource.path.name);
+            }
+            if (!fragmentId) {
+                continue;
+            }
+            this.addTemplate(
+                this.activeCustomizations,
+                fragmentId,
+                parsed.template,
+                uriString,
+                this.allCustomizations,
+                priority,
+                customizationSource,
+                parsed.metadata
+            );
+            changedFragmentIds.add(fragmentId);
+        }
+
+        // A changed agent file can change which of its folder's templates is the prompt override
+        for (const change of event.changes) {
+            const agentFolderURI = change.resource.path.base === CUSTOM_AGENT_FILE_NAME
+                ? this.matchesCustomAgentFolder(change.resource, dirURI)
+                : undefined;
+            if (agentFolderURI) {
+                for (const fragmentId of await this.reloadCustomAgentFolder(agentFolderURI, priority, customizationSource)) {
+                    changedFragmentIds.add(fragmentId);
+                }
+            }
+        }
+
+        const changedFragmentIdsArray = Array.from(changedFragmentIds);
+        if (changedFragmentIdsArray.length > 0) {
+            this.onDidChangePromptFragmentCustomizationEmitter.fire(changedFragmentIdsArray);
+        }
     }
 
     /**
