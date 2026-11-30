@@ -112,6 +112,8 @@ const RESTRICTED = 'test.restricted';
 const OPEN = 'test.open';
 const LATE = 'test.registeredLate';
 const USER_RESTRICTED = 'test.restrictedInUserSettings';
+const USER_ONLY = 'test.userOnly';
+const RESOURCE = 'test.resource';
 const WORKSPACE_SETTINGS = new URI('file:///workspace/.theia/settings.json');
 
 const USER_SETTINGS = new URI('file:///user/settings.json');
@@ -194,12 +196,15 @@ describe('AbstractResourcePreferenceProvider with exclusion policies', () => {
     let workspaceStorage: SettingsStorage;
     let changes: string[];
 
-    function createContainer(): void {
+    function createContainer(
+        workspaceContent: Record<string, JSONValue> = { [RESTRICTED]: 'workspace', [OPEN]: 'workspace', [LATE]: 'workspace' },
+        userContent: Record<string, JSONValue> = { [USER_RESTRICTED]: 'user' }
+    ): void {
         container = new Container();
         container.bind(ILogger).to(MockLogger).inSingletonScope();
         bindPreferenceService(container.bind.bind(container));
-        workspaceStorage = new SettingsStorage({ [RESTRICTED]: 'workspace', [OPEN]: 'workspace', [LATE]: 'workspace' });
-        const userStorage = new SettingsStorage({ [USER_RESTRICTED]: 'user' });
+        workspaceStorage = new SettingsStorage(workspaceContent);
+        const userStorage = new SettingsStorage(userContent);
         container.bind(PreferenceStorageFactory).toFactory(() => (uri: URI) => uri.isEqual(USER_SETTINGS) ? userStorage : workspaceStorage);
         container.bind(WorkspaceSettingsProvider).toSelf().inSingletonScope();
         container.bind(UserSettingsProvider).toSelf().inSingletonScope();
@@ -216,7 +221,9 @@ describe('AbstractResourcePreferenceProvider with exclusion policies', () => {
             properties: {
                 [RESTRICTED]: { type: 'string', default: 'default', restricted: true, overridable: true },
                 [USER_RESTRICTED]: { type: 'string', default: 'default', restricted: true },
-                [OPEN]: { type: 'string', default: 'default' }
+                [OPEN]: { type: 'string', default: 'default' },
+                [USER_ONLY]: { type: 'string', default: 'default', scope: PreferenceScope.User },
+                [RESOURCE]: { type: 'string', default: 'default', scope: PreferenceScope.Folder }
             }
         });
         schemas.registerOverrideIdentifier('typescript');
@@ -419,6 +426,49 @@ describe('AbstractResourcePreferenceProvider with exclusion policies', () => {
             await preferences.set(RESTRICTED, 'session', PreferenceScope.Session);
 
             expect(preferences.get(RESTRICTED)).to.equal('session');
+        });
+    });
+
+    describe('the scope policy', () => {
+
+        beforeEach(async () => {
+            createContainer(
+                { [USER_ONLY]: 'workspace', [RESOURCE]: 'workspace', [OPEN]: 'workspace', [LATE]: 'workspace' },
+                { [USER_ONLY]: 'user', [LATE]: 'user' }
+            );
+            await start();
+        });
+
+        it('omits a user-only value from workspace settings, without change events, and applies values valid there', async () => {
+            expect(provider.getPreferences()).to.deep.equal({ [RESOURCE]: 'workspace', [OPEN]: 'workspace', [LATE]: 'workspace' });
+            expect(preferences.get(USER_ONLY)).to.equal('user');
+            expect(preferences.inspect(USER_ONLY)?.workspaceValue).to.be.undefined;
+            expect(preferences.get(RESOURCE)).to.equal('workspace');
+            expect(preferences.get(OPEN)).to.equal('workspace');
+
+            await workspaceStorage.change({ [USER_ONLY]: 'changed', [RESOURCE]: 'workspace', [OPEN]: 'workspace', [LATE]: 'workspace' });
+            await flushChanges();
+
+            expect(preferences.get(USER_ONLY)).to.equal('user');
+            expect(changes).to.be.empty;
+        });
+
+        it('omits a user-only value from folder settings', async () => {
+            provider.scope = PreferenceScope.Folder;
+            await workspaceStorage.change({ [USER_ONLY]: 'folder', [RESOURCE]: 'folder' });
+
+            expect(provider.getPreferences()).to.deep.equal({ [RESOURCE]: 'folder' });
+            expect(exclusions.getExcludedPreferences(PreferenceScope.Folder).map(excluded => excluded.preferenceName)).to.deep.equal([USER_ONLY]);
+        });
+
+        it('omits a value whose schema registers it as user-only after the file was read', async () => {
+            expect(preferences.get(LATE)).to.equal('workspace');
+
+            schemas.addSchema({ scope: PreferenceScope.User, properties: { [LATE]: { type: 'string', default: 'default' } } });
+            await flushChanges();
+
+            expect(preferences.get(LATE)).to.equal('user');
+            expect(changes).to.include(`${LATE}@Workspace`);
         });
     });
 });
