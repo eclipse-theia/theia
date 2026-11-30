@@ -33,6 +33,7 @@ import { Emitter } from '@theia/core';
 import { VSXExtension } from './vsx-extension.js';
 import { VSXExtensionsModel } from './vsx-extensions-model.js';
 import { VSXExtensionsContributionAdapter } from './vsx-extensions-contribution-adapter.js';
+import { VSXExtensionsUpdateService } from './vsx-extensions-update-service.js';
 import { SearchResult } from './extensions-source-contribution.js';
 
 after(() => disableJSDOM());
@@ -72,9 +73,17 @@ class StubModel {
     }
 }
 
-function buildAdapter(model: StubModel): VSXExtensionsContributionAdapter {
+class StubUpdateService {
+    readonly onDidChangeEmitter = new Emitter<void>();
+    readonly onDidChange = this.onDidChangeEmitter.event;
+    outdatedIds: string[] = [];
+    getOutdatedIds(): string[] { return this.outdatedIds; }
+}
+
+function buildAdapter(model: StubModel, updateService = new StubUpdateService()): VSXExtensionsContributionAdapter {
     const container = new Container();
     container.bind(VSXExtensionsModel).toConstantValue(model as unknown as VSXExtensionsModel);
+    container.bind(VSXExtensionsUpdateService).toConstantValue(updateService as unknown as VSXExtensionsUpdateService);
     container.bind(VSXExtensionsContributionAdapter).toSelf().inSingletonScope();
     return container.get(VSXExtensionsContributionAdapter);
 }
@@ -178,5 +187,37 @@ describe('VSXExtensionsContributionAdapter.resolveSearchResults', () => {
         const ids = [...adapter.resolveSearchResults()].map(r => (r.element as unknown as StubExtensionShape).id);
 
         expect(ids).to.deep.equal(['pub.userext']);
+    });
+});
+
+describe('VSXExtensionsContributionAdapter.resolveOutdated', () => {
+
+    it('yields outdated extensions from the update service', () => {
+        const model = new StubModel();
+        model.setExtensions([
+            { id: 'a.b', displayName: 'AB' },
+            { id: 'c.d', displayName: 'CD' }
+        ]);
+        const updateService = new StubUpdateService();
+        updateService.outdatedIds = ['a.b', 'x.unknown'];
+        const adapter = buildAdapter(model, updateService);
+
+        const ids = [...adapter.resolveOutdated()].map(e => (e as unknown as StubExtensionShape).id);
+
+        // Ids the model cannot resolve are skipped.
+        expect(ids).to.deep.equal(['a.b']);
+    });
+
+    it('fires onDidChange when the update service changes', () => {
+        const model = new StubModel();
+        const updateService = new StubUpdateService();
+        const adapter = buildAdapter(model, updateService);
+        let fired = 0;
+        adapter.onDidChange(() => fired++);
+
+        updateService.onDidChangeEmitter.fire();
+        model.onDidChangeEmitter.fire();
+
+        expect(fired).to.equal(2);
     });
 });

@@ -31,6 +31,7 @@ export class VSXExtensionsSourceOptions {
     static BUILT_IN = 'builtin';
     static SEARCH_RESULT = 'searchResult';
     static RECOMMENDED = 'recommended';
+    static OUTDATED = 'outdated';
     readonly id: string;
 }
 
@@ -154,6 +155,8 @@ export class VSXExtensionsSource extends TreeSource {
                 return contribution.resolveRecommended?.();
             case VSXExtensionsSourceOptions.BUILT_IN:
                 return contribution.resolveBuiltIn?.();
+            case VSXExtensionsSourceOptions.OUTDATED:
+                return contribution.resolveOutdated?.();
         }
         return undefined;
     }

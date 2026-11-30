@@ -22,7 +22,7 @@ import {
     PreferenceSchema,
     PreferenceService,
 } from '@theia/core/lib/common/preferences';
-import { nls } from '@theia/core';
+import { nls, PreferenceScope } from '@theia/core';
 
 export const VsxExtensionsPreferenceSchema: PreferenceSchema = {
     properties: {
@@ -31,11 +31,20 @@ export const VsxExtensionsPreferenceSchema: PreferenceSchema = {
             default: false,
             description: nls.localize('theia/vsx-registry/onlyShowVerifiedExtensionsDescription', 'This allows the {0} to only show verified extensions.', 'Open VSX Registry')
         },
+        'extensions.autoCheckUpdates': {
+            type: 'boolean',
+            default: true,
+            scope: PreferenceScope.User,
+            description: nls.localize('theia/vsx-registry/autoCheckUpdatesDescription',
+                'When enabled, automatically checks installed extensions for updates in the configured extension registry. ' +
+                'Extensions with an update are marked as outdated in the Extensions view.')
+        },
     }
 };
 
 export interface VsxExtensionsConfiguration {
     'extensions.onlyShowVerifiedExtensions': boolean;
+    'extensions.autoCheckUpdates': boolean;
 }
 
 export const VsxExtensionsPreferenceContribution = Symbol('VsxExtensionsPreferenceContribution');

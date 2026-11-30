@@ -73,6 +73,21 @@ export namespace VSXExtensionsCommands {
         label: 'Show Recommended Extensions',
         category: EXTENSIONS_CATEGORY,
     });
+    export const SHOW_OUTDATED = Command.toLocalizedCommand({
+        id: 'vsxExtension.showOutdated',
+        label: 'Show Outdated Extensions',
+        category: EXTENSIONS_CATEGORY,
+    }, 'theia/vsx-registry/showOutdated');
+    export const CHECK_FOR_UPDATES = Command.toDefaultLocalizedCommand({
+        id: 'vsxExtensions.checkForUpdates',
+        label: 'Check for Extension Updates',
+        category: EXTENSIONS_CATEGORY,
+    });
+    export const UPDATE_ALL = Command.toDefaultLocalizedCommand({
+        id: 'vsxExtensions.updateAll',
+        label: 'Update All Extensions',
+        category: EXTENSIONS_CATEGORY,
+    });
     export const REFRESH = Command.toDefaultLocalizedCommand({
         id: 'vsxExtension.refresh',
         label: 'Refresh',
