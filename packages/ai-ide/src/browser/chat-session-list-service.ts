@@ -102,13 +102,16 @@ export class ChatSessionListService implements UnreadStateProvider {
         };
         this.unreadSessions.set(session.id, state);
 
-        session.model.onDidChange(() => {
+        session.model.onDidChange(event => {
             const requiresAction = ChatSessionStatus.requiresUserAction(session.model.status);
             if (requiresAction !== state.requiresAction) {
                 state.requiresAction = requiresAction;
                 if (requiresAction) {
                     this.expandAncestors(session);
                 }
+            }
+            if (event?.kind === 'statusChanged' || event?.kind === 'addRequest'
+                || event?.kind === 'removeRequest' || event?.kind === 'changeHierarchyBranch') {
                 this.onStateChangedEmitter.fire();
             }
             const current = session.model.getRequests();
@@ -215,6 +218,43 @@ export class ChatSessionListService implements UnreadStateProvider {
 
     isExpanded(sessionId: string): boolean {
         return this.expandedRoots.has(sessionId);
+    }
+
+    filterRows(rows: SessionRow[], query: string, inProgressOnly: boolean): SessionRow[] {
+        const search = query.trim().toLocaleLowerCase();
+        if (!search && !inProgressOnly) {
+            return rows;
+        }
+
+        const rowsById = new Map(rows.map(row => [row.session.sessionId, row]));
+        const visibleIds = new Set<string>();
+        for (const row of rows) {
+            const session = this.chatService.getSession(row.session.sessionId);
+            if (inProgressOnly && (!session || !ChatSessionStatus.isInProgress(session.model.status))) {
+                continue;
+            }
+            const matches = !search || row.session.title.toLocaleLowerCase().includes(search)
+                || session?.model.getRequests().some(request => request.request.text.toLocaleLowerCase().includes(search));
+            if (!matches) {
+                continue;
+            }
+            let ancestor: SessionRow | undefined = row;
+            while (ancestor && !visibleIds.has(ancestor.session.sessionId)) {
+                visibleIds.add(ancestor.session.sessionId);
+                const parentId = parentIdOf(ancestor.session);
+                ancestor = parentId ? rowsById.get(parentId) : undefined;
+            }
+        }
+
+        const filtered = new Map<string, SessionRow>(rows.filter(row => visibleIds.has(row.session.sessionId))
+            .map(row => [row.session.sessionId, { ...row, childSessions: [] }]));
+        for (const [id, row] of filtered) {
+            row.childSessions = rowsById.get(id)!.childSessions.flatMap(child => {
+                const visible = filtered.get(child.session.sessionId);
+                return visible ? [visible] : [];
+            });
+        }
+        return [...filtered.values()];
     }
 
     sessionRequiresAction(sessionId: string): boolean {

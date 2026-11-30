@@ -19,8 +19,9 @@ let disableJSDOM = enableJSDOM();
 import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/frontend-application-config-provider';
 FrontendApplicationConfigProvider.set({});
 import { expect } from 'chai';
+import * as sinon from 'sinon';
 import { Emitter } from '@theia/core';
-import { ChatAgentLocation, ChatService, ChatSession, ChatSessionMetadata, ChatSessionStatus } from '@theia/ai-chat';
+import { ChatAgentLocation, ChatService, ChatServiceImpl, ChatSession, ChatSessionMetadata, ChatSessionStatus, MutableChatModel } from '@theia/ai-chat';
 import { ChatViewWidget } from '@theia/ai-chat-ui/lib/browser/chat-view-widget';
 import { ApplicationShell, Widget } from '@theia/core/lib/browser';
 import { ChatSessionListService } from './chat-session-list-service.js';
@@ -73,6 +74,98 @@ function createFakeSession(id: string): {
 }
 
 describe('ChatSessionListService', () => {
+
+    describe('session filters', () => {
+        let service: TestableService;
+        let sessions: ChatSession[];
+        let models: MutableChatModel[];
+
+        before(() => {
+            disableJSDOM = enableJSDOM();
+        });
+        after(() => disableJSDOM());
+
+        beforeEach(() => {
+            sessions = [];
+            models = [];
+            const chatService = sinon.createStubInstance(ChatServiceImpl);
+            chatService.getSession.callsFake(id => sessions.find(session => session.id === id));
+            service = new TestableService(chatService, sinon.createStubInstance(ApplicationShell));
+        });
+        afterEach(() => {
+            models.forEach(model => model.dispose());
+            sinon.restore();
+        });
+
+        function loaded(id: string, text: string, status?: ChatSessionStatus): ChatSessionMetadata {
+            const model = new MutableChatModel();
+            models.push(model);
+            model.addRequest({ request: { text }, parts: [], toolRequests: new Map(), variables: [] });
+            if (status) {
+                sinon.stub(model, 'status').get(() => status);
+            }
+            sessions.push({ id, title: id, model, isActive: false });
+            return { sessionId: id, title: id, saveDate: 0, location: ChatAgentLocation.Panel };
+        }
+
+        function ids(rows: SessionRow[]): string[] {
+            return rows.map(row => row.session.sessionId);
+        }
+
+        it('matches literal work-item text in requests and titles without changing the unfiltered list', () => {
+            const rows = service.buildRows({
+                active: [loaded('Generic title', 'Investigate ProjectA work item #42.*'), loaded('Other chat', 'unrelated')],
+                restored: [{ sessionId: 'saved', title: 'ProjectA history', saveDate: 0, location: ChatAgentLocation.Panel }]
+            });
+            expect(ids(service.filterRows(rows, '  PROJECTa  ', false))).to.deep.equal(['Generic title', 'saved']);
+            expect(ids(service.filterRows(rows, '#42.*', false))).to.deep.equal(['Generic title']);
+            expect(service.filterRows(rows, 'missing work item', false)).to.be.empty;
+            expect(service.filterRows(rows, '   ', false)).to.equal(rows);
+        });
+
+        it('includes working and waiting statuses but not idle, failed, or unopened saved sessions', () => {
+            const rows = service.buildRows({
+                active: ChatSessionStatus.VALUES.map(status => loaded(status, 'ticket-9', status)),
+                restored: [{ sessionId: 'saved', title: 'ticket-9', saveDate: 0, location: ChatAgentLocation.Panel }]
+            });
+            expect(ids(service.filterRows(rows, 'ticket-9', true))).to.deep.equal([
+                'running', 'awaitingApproval', 'awaitingToolCall', 'awaitingInput'
+            ]);
+        });
+
+        it('retains the ancestors of a matching delegated session and removes unrelated siblings without mutating expansion', () => {
+            const root = loaded('root', 'unrelated', 'idle');
+            const parent = { ...loaded('parent', 'unrelated', 'idle'), parentSessionId: 'root' };
+            const match = { ...loaded('match', 'Implement WI-123', 'awaitingInput'), parentSessionId: 'parent' };
+            const sibling = { ...loaded('sibling', 'Implement WI-456', 'running'), parentSessionId: 'parent' };
+            const rows = service.buildRows({ active: [root, parent, match, sibling], restored: [] });
+
+            const filtered = service.filterRows(rows, 'WI-123', true);
+
+            expect(ids(filtered)).to.deep.equal(['root', 'parent', 'match']);
+            expect(ids(filtered[0].childSessions)).to.deep.equal(['parent']);
+            expect(ids(filtered[1].childSessions)).to.deep.equal(['match']);
+            expect(ids(rows[1].childSessions)).to.deep.equal(['match', 'sibling']);
+            expect(service.isExpanded('root')).to.be.false;
+            expect(service.isExpanded('parent')).to.be.false;
+        });
+
+        it('refreshes filters when requests arrive and when running sessions become idle', () => {
+            const metadata = loaded('chat', 'old request');
+            const session = sessions[0];
+            const rows = service.buildRows({ active: [metadata], restored: [] });
+            service.watch(session);
+            const results: string[][] = [];
+            service.onStateChanged(() => results.push(ids(service.filterRows(rows, 'WI-789', true))));
+
+            const request = models[0].addRequest({
+                request: { text: 'Work on WI-789' }, parts: [], toolRequests: new Map(), variables: []
+            });
+            expect(results.at(-1)).to.deep.equal(['chat']);
+            request.response.complete();
+            expect(results.at(-1)).to.deep.equal([]);
+        });
+    });
 
     describe('unread state', () => {
         let activeSessionId: string | undefined;

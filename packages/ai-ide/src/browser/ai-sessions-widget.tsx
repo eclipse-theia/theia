@@ -95,12 +95,11 @@ export class AISessionsWidget extends ReactWidget {
         const rows = this.sessionListService.buildRows(sections);
 
         return (
-            <div className="ai-sessions-view-content">
-                <SessionsList
-                    rows={rows}
-                    renderRow={this.renderSessionRow}
-                />
-            </div>
+            <SessionsView
+                rows={rows}
+                sessionListService={this.sessionListService}
+                renderRow={this.renderSessionRow}
+            />
         );
     }
 
@@ -112,11 +111,11 @@ export class AISessionsWidget extends ReactWidget {
             .sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0));
     }
 
-    protected renderSessionRow = (row: SessionRow): React.ReactNode => this.renderSessionRowAtDepth(row, 0);
+    protected renderSessionRow = (row: SessionRow, expandMatches: boolean): React.ReactNode => this.renderSessionRowAtDepth(row, 0, expandMatches);
 
-    protected renderSessionRowAtDepth(row: SessionRow, depth: number): React.ReactNode {
+    protected renderSessionRowAtDepth(row: SessionRow, depth: number, expandMatches: boolean): React.ReactNode {
         const hasChildSessions = row.childSessions.length > 0;
-        const isExpanded = hasChildSessions && this.sessionListService.isExpanded(row.session.sessionId);
+        const isExpanded = hasChildSessions && (expandMatches || this.sessionListService.isExpanded(row.session.sessionId));
         const descendantNeedsAttention = this.sessionListService.descendantRequiresAction(row);
 
         return (
@@ -137,15 +136,66 @@ export class AISessionsWidget extends ReactWidget {
                         this.commandRegistry.executeCommand(action.commandId, s);
                     }}
                     formatTimeAgo={date => formatTimeAgo(date)}
-                    hasChildSessions={hasChildSessions}
+                    hasChildSessions={hasChildSessions && !expandMatches}
                     isChildSession={depth > 0}
                     depth={depth}
                     isExpanded={isExpanded}
                     descendantNeedsAttention={descendantNeedsAttention}
-                    onToggleExpand={hasChildSessions ? () => this.sessionListService.toggleExpand(row.session.sessionId) : undefined}
+                    onToggleExpand={hasChildSessions && !expandMatches ? () => this.sessionListService.toggleExpand(row.session.sessionId) : undefined}
                 />
-                {isExpanded && row.childSessions.map(child => this.renderSessionRowAtDepth(child, depth + 1))}
+                {isExpanded && row.childSessions.map(child => this.renderSessionRowAtDepth(child, depth + 1, expandMatches))}
             </React.Fragment>
         );
     }
+}
+
+function SessionsView({ rows, sessionListService, renderRow }: {
+    rows: SessionRow[];
+    sessionListService: ChatSessionListService;
+    renderRow: (row: SessionRow, expandMatches: boolean) => React.ReactNode;
+}): React.ReactElement {
+    const [query, setQuery] = React.useState('');
+    const [inProgressOnly, setInProgressOnly] = React.useState(false);
+    const filteredRows = sessionListService.filterRows(rows, query, inProgressOnly);
+    const filtering = query.trim().length > 0 || inProgressOnly;
+    const searchLabel = nls.localize('theia/ai-ide/searchSessions', 'Search titles and loaded requests');
+
+    return (
+        <div className="ai-sessions-view-body">
+            <div className="ai-sessions-view-filters">
+                <input
+                    className="theia-input"
+                    type="search"
+                    aria-label={searchLabel}
+                    placeholder={searchLabel}
+                    title={nls.localize('theia/ai-ide/searchSessionsScope',
+                        'Search session titles and requests in loaded chats, including work-item IDs. Unopened saved chats match titles only.')}
+                    value={query}
+                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)}
+                    onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+                        if (event.key === 'Escape' && query) {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setQuery('');
+                        }
+                    }}
+                />
+                <label>
+                    <input
+                        type="checkbox"
+                        checked={inProgressOnly}
+                        onChange={(event: React.ChangeEvent<HTMLInputElement>) => setInProgressOnly(event.target.checked)}
+                    />
+                    {nls.localize('theia/ai-ide/workingSessionsOnly', 'Working or waiting only')}
+                </label>
+            </div>
+            <div className="ai-sessions-view-content">
+                {filteredRows.length > 0
+                    ? <SessionsList rows={filteredRows} renderRow={row => renderRow(row, filtering)} />
+                    : <p className="ai-sessions-view-no-matches" role="status">
+                        {nls.localize('theia/ai-ide/noMatchingSessions', 'No matching chat sessions.')}
+                    </p>}
+            </div>
+        </div>
+    );
 }

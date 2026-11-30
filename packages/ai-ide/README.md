@@ -32,6 +32,18 @@ The package includes the following agents:
 
 The package provides a configuration view that enables you to adjust settings related to the behavior of AI agents. This view is implemented in the files located at packages/ai-ide/src/browser/ai-configuration and offers customization of default parameters, feature toggles, and additional preferences for the AI IDE.
 
+## Sessions View
+
+Open **AI Sessions** from the View menu to inspect parallel chats and delegated sessions.
+Search matches session titles and the user requests in loaded chats, case-insensitively.
+Enter a work-item ID or distinctive request text to find related work. Unopened saved
+chats match titles only; searching does not restore them or run an agent.
+
+Select **Working or waiting only** to show sessions that are running, executing tools,
+or waiting for approval or input. Matching delegated sessions expand with their ancestor
+context; clearing the filters restores the original expansion state. These filters apply
+to sessions available in this Theia instance, not other IDE windows or automation schedules.
+
 ## Additional Information
 
 - [API documentation for `@theia/ai-ide`](https://eclipse-theia.github.io/theia/docs/next/modules/_theia_ai-ide.html)

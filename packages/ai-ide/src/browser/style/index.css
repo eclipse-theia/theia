@@ -2130,6 +2130,36 @@ button.agent-chip:focus-visible {
   height: 100%;
 }
 
+.ai-sessions-view-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.ai-sessions-view-filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--theia-ui-padding);
+  padding: var(--theia-ui-padding);
+}
+
+.ai-sessions-view-filters .theia-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.ai-sessions-view-filters label {
+  display: flex;
+  align-items: center;
+  gap: var(--theia-ui-padding);
+}
+
+.ai-sessions-view-no-matches {
+  padding: 0 var(--theia-ui-padding);
+  color: var(--theia-descriptionForeground);
+}
+
 .ai-sessions-view-content {
   flex: 1;
   overflow-y: auto;
