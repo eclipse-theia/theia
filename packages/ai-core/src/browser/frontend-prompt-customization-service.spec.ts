@@ -712,3 +712,135 @@ describe('DefaultPromptFragmentCustomizationService - custom agent change detect
         expect(service.isAgentChange('file:///ws/.agents/skills/foo/SKILL.md')).to.be.false;
     });
 });
+
+describe('DefaultPromptFragmentCustomizationService - editing custom agent prompts', () => {
+    before(() => disableJSDOM = enableJSDOM());
+    after(() => disableJSDOM());
+
+    /** Test subclass: skip @postConstruct, pin the scopes and load agent-folder customizations on demand. */
+    class EditTestService extends DefaultPromptFragmentCustomizationService {
+        protected override init(): void { }
+        protected override getTemplatesDirectoryURI(): Promise<URI> {
+            return Promise.resolve(new URI('file:///global/prompt-templates'));
+        }
+        setCustomAgentDirs(paths: string[]): void {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            (this as any).customAgentDirs = new Set(paths);
+        }
+        async loadAgentFolderCustomizations(scope: URI): Promise<void> {
+            await this.processCustomAgentFolders(this.activeCustomizations, new Set(), this.allCustomizations, scope, 2, CustomizationSource.FOLDER);
+        }
+    }
+
+    const agents = new URI('file:///ws/.agents');
+    const prompts = new URI('file:///ws/.prompts');
+    const agentFolder = (scope: URI, id: string): URI => scope.resolve(CUSTOM_AGENTS_DIRECTORY).resolve(id);
+    const agentFile = (name: string): string => `---\nname: ${name}\ndescription: ${name} agent\ndefaultLLM: default/universal\n---\n${name} prompt`;
+
+    let fileService: FakeFileService;
+    let service: EditTestService;
+    let opened: string[];
+    let inMemory: string[];
+
+    beforeEach(() => {
+        fileService = new FakeFileService();
+        service = new EditTestService();
+        opened = [];
+        inMemory = [];
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const internals = service as any;
+        internals.fileService = fileService;
+        internals.logger = { debug(): void { }, info(): void { }, warn(): void { }, error(): void { } };
+        internals.openerService = {
+            getOpener: async () => ({ open: async (uri: URI) => { opened.push(uri.toString()); } })
+        };
+        internals.inMemoryResources = {
+            resolve: (uri: URI) => { throw new Error('not found: ' + uri.toString()); },
+            add: (uri: URI) => { inMemory.push(uri.toString()); return { dispose(): void { } }; }
+        };
+        service.setCustomAgentDirs(['/ws/.agents', '/ws/.prompts']);
+        fileService.write(agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Foo'));
+    });
+
+    it('opens agent.md when the agent prompt has no override', async () => {
+        await service.createBuiltInPromptFragmentCustomization('Foo_prompt', 'Foo prompt');
+
+        expect(opened).to.deep.equal([agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME).toString()]);
+        expect(inMemory).to.be.empty;
+    });
+
+    it('opens agent.md from every edit entry point', async () => {
+        await service.createPromptFragmentCustomization('Foo_prompt', 'Foo prompt');
+        await service.editBuiltInPromptFragmentCustomization('Foo_prompt', 'Foo prompt');
+        await service.editPromptFragmentCustomization('Foo_prompt', 'unknown-customization');
+
+        const agentMdUri = agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME).toString();
+        expect(opened).to.deep.equal([agentMdUri, agentMdUri, agentMdUri]);
+        expect(inMemory).to.be.empty;
+    });
+
+    it('opens an existing prompt.prompttemplate override', async () => {
+        const override = agentFolder(agents, 'foo').resolve('prompt.prompttemplate');
+        fileService.write(override, 'overridden');
+
+        await service.createBuiltInPromptFragmentCustomization('Foo_prompt', 'Foo prompt');
+
+        expect(opened).to.deep.equal([override.toString()]);
+        expect(inMemory).to.be.empty;
+    });
+
+    it('opens an existing <name>_prompt.prompttemplate override', async () => {
+        const override = agentFolder(agents, 'foo').resolve('Foo_prompt.prompttemplate');
+        fileService.write(override, 'overridden');
+
+        await service.createBuiltInPromptFragmentCustomization('Foo_prompt', 'Foo prompt');
+
+        expect(opened).to.deep.equal([override.toString()]);
+    });
+
+    it('opens the agent.md of the agent in effect when a lower-precedence scope has the same id', async () => {
+        fileService.write(agentFolder(prompts, 'foo').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Foo'));
+
+        await service.createBuiltInPromptFragmentCustomization('Foo_prompt', 'Foo prompt');
+
+        expect(opened).to.deep.equal([agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME).toString()]);
+    });
+
+    it('keeps opening an in-memory template for prompts that do not belong to a custom agent', async () => {
+        await service.createBuiltInPromptFragmentCustomization('coder-system', 'built-in prompt');
+
+        const expected = 'file:///global/prompt-templates/coder-system.prompttemplate';
+        expect(inMemory).to.deep.equal([expected]);
+        expect(opened).to.deep.equal([expected]);
+    });
+
+    it('opens the file of a prompt variant', async () => {
+        const variant = agentFolder(agents, 'foo').resolve('concise.prompttemplate');
+        fileService.write(variant, 'concise prompt');
+        await service.loadAgentFolderCustomizations(agents);
+        const [customization] = service.getAllCustomizations('concise');
+
+        await service.editPromptFragmentCustomization('concise', customization.customizationId);
+
+        expect(opened).to.deep.equal([variant.toString()]);
+    });
+
+    describe('openCustomAgentFile', () => {
+        it('opens and returns the agent.md of the agent in effect', async () => {
+            fileService.write(agentFolder(prompts, 'foo').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Foo'));
+            const expected = agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME).toString();
+
+            const uri = await service.openCustomAgentFile('foo');
+
+            expect(uri?.toString()).to.equal(expected);
+            expect(opened).to.deep.equal([expected]);
+        });
+
+        it('returns undefined and opens nothing for an unknown agent', async () => {
+            const uri = await service.openCustomAgentFile('unknown');
+
+            expect(uri).to.be.undefined;
+            expect(opened).to.be.empty;
+        });
+    });
+});
