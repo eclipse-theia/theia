@@ -25,6 +25,7 @@ import 'reflect-metadata';
 import { expect } from 'chai';
 import { dump } from 'js-yaml';
 import URI from '@theia/core/lib/common/uri';
+import { FileChange, FileChangesEvent, FileChangeType } from '@theia/filesystem/lib/common/files';
 import { parseTemplateWithMetadata, ParsedTemplate } from './prompttemplate-parser.js';
 import {
     CustomizationSource, DefaultPromptFragmentCustomizationService, CUSTOM_AGENTS_DIRECTORY, CUSTOM_AGENT_FILE_NAME
@@ -903,7 +904,10 @@ describe('DefaultPromptFragmentCustomizationService - custom agent prompt overri
             (this as any).customAgentDirs = new Set(paths);
         }
         async loadAgentFolderCustomizations(scope: URI): Promise<void> {
-            await this.processCustomAgentFolders(this.activeCustomizations, new Set(), this.allCustomizations, scope, 2, CustomizationSource.FOLDER);
+            await this.processCustomAgentFolders(this.activeCustomizations, this.trackedTemplateURIs, this.allCustomizations, scope, 2, CustomizationSource.FOLDER);
+        }
+        async fireFileChanges(scope: URI, changes: FileChange[]): Promise<void> {
+            await this.handleTemplateDirectoryChanges(new FileChangesEvent(changes), scope, 2, CustomizationSource.FOLDER, true);
         }
     }
 
@@ -996,6 +1000,60 @@ describe('DefaultPromptFragmentCustomizationService - custom agent prompt overri
             fileService.write(agentFolder(prompts, 'old').resolve('prompt.prompttemplate'), 'overridden');
 
             expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.true;
+        });
+    });
+
+    describe('live updates', () => {
+        let changedFragmentIds: string[];
+
+        beforeEach(() => {
+            changedFragmentIds = [];
+            service.onDidChangePromptFragmentCustomization(ids => changedFragmentIds.push(...ids));
+        });
+
+        it('turns the <old name>_prompt override into a variant when the agent is renamed', async () => {
+            fileService.write(fooFolder.resolve('Foo_prompt.prompttemplate'), 'overridden prompt');
+            await service.loadAgentFolderCustomizations(agents);
+
+            fileService.write(fooMd, agentFile('Renamed'));
+            await service.fireFileChanges(agents, [{ resource: fooMd, type: FileChangeType.UPDATED }]);
+
+            expect(service.getActivePromptFragmentCustomization('foo_prompt')).to.be.undefined;
+            expect(service.getActivePromptFragmentCustomization('Foo_prompt')?.template).to.equal('overridden prompt');
+            expect(changedFragmentIds).to.include.members(['foo_prompt', 'Foo_prompt']);
+        });
+
+        it('turns a variant into the override when the agent is renamed to match it', async () => {
+            fileService.write(fooFolder.resolve('Bar_prompt.prompttemplate'), 'bar prompt');
+            await service.loadAgentFolderCustomizations(agents);
+
+            fileService.write(fooMd, agentFile('Bar'));
+            await service.fireFileChanges(agents, [{ resource: fooMd, type: FileChangeType.UPDATED }]);
+
+            expect(service.getActivePromptFragmentCustomization('foo_prompt')?.template).to.equal('bar prompt');
+            expect(service.getActivePromptFragmentCustomization('Bar_prompt')).to.be.undefined;
+        });
+
+        it('applies prompt.prompttemplate once the agent file is added', async () => {
+            fileService.files.delete(fooMd.toString());
+            fileService.write(fooFolder.resolve('prompt.prompttemplate'), 'overridden prompt');
+            await service.loadAgentFolderCustomizations(agents);
+            expect(service.getActivePromptFragmentCustomization('foo_prompt')).to.be.undefined;
+
+            fileService.write(fooMd, agentFile('Foo'));
+            await service.fireFileChanges(agents, [{ resource: fooMd, type: FileChangeType.ADDED }]);
+
+            expect(service.getActivePromptFragmentCustomization('foo_prompt')?.template).to.equal('overridden prompt');
+        });
+
+        it('keeps the variants of an unchanged agent when its agent.md is saved', async () => {
+            fileService.write(fooFolder.resolve('concise.prompttemplate'), 'concise prompt');
+            await service.loadAgentFolderCustomizations(agents);
+
+            await service.fireFileChanges(agents, [{ resource: fooMd, type: FileChangeType.UPDATED }]);
+
+            expect(service.getActivePromptFragmentCustomization('concise')?.template).to.equal('concise prompt');
+            expect(changedFragmentIds).to.deep.equal([]);
         });
     });
 
