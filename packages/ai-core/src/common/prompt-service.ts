@@ -237,14 +237,11 @@ export namespace CustomAgentDescription {
 }
 
 /**
- * A discoverable custom-agent location within a single prompt-templates scope. `kind` distinguishes
- * the per-agent `agents/` directory from the legacy `customAgents.yml` file; consumers should
- * branch on it rather than inspecting the URI's basename.
+ * The `agents/` directory of a single custom-agent scope.
  */
 export interface CustomAgentsLocation {
     uri: URI;
     exists: boolean;
-    kind: 'agents-dir' | 'legacy-yaml';
 }
 
 /** A loaded customization file, including files hidden by a higher-priority override. */
@@ -381,10 +378,8 @@ export interface PromptFragmentCustomizationService {
     getCustomAgents(): Promise<CustomAgentDescription[]>;
 
     /**
-     * Gets the locations of custom agent configuration files. Each scope contributes both an
-     * `agents/` directory entry and a legacy `customAgents.yml` entry, discriminated by
-     * {@link CustomAgentsLocation.kind}.
-     * @returns Array of locations with their kind and existence status
+     * Gets the `agents/` directory of each custom-agent scope, in precedence order.
+     * @returns Array of locations with their existence status
      */
     getCustomAgentsLocations(): Promise<CustomAgentsLocation[]>;
 
@@ -397,45 +392,6 @@ export interface PromptFragmentCustomizationService {
      * @returns The URI of the created file
      */
     createCustomAgentFile(parentDirectory: URI, agent: CustomAgentDescription): Promise<URI>;
-
-    /**
-     * Returns `true` if migration would write anything: a scope still holds a legacy
-     * `customAgents.yml`, or a previously migrated scope has `agent.md` files that can be corrected
-     * (e.g. headings that were folded by an earlier migration). Read-only; performs no writes and is
-     * intended for deciding whether to prompt the user before migrating.
-     */
-    hasPendingCustomAgentMigration(): Promise<boolean>;
-
-    /**
-     * Migrates every reachable `customAgents.yml` to the per-agent `agents/<id>/agent.md` layout and
-     * corrects already-migrated `agent.md` files whose headings were folded by an earlier migration.
-     * The user's original content is never deleted: on success (or on partial failure when no backup
-     * exists yet) the YAML is renamed to `customAgents.yml.bak`; if a `.bak` already exists it is not
-     * overwritten and the YAML is left in place. Corrections only overwrite `agent.md` files the user
-     * has not edited since migration.
-     * Idempotent — rerunning never overwrites an already up-to-date agent file.
-     */
-    migrateCustomAgentsYaml(): Promise<Array<{
-        scope: URI;
-        yamlURI: URI;
-        migrated: number;
-        alreadyPresent: number;
-        failed: number;
-        yamlBackedUp: boolean;
-        promptOverridesMigrated: number;
-        corrected: number;
-    }>>;
-
-    /**
-     * @deprecated Use {@link createCustomAgentFile} to author agents in the new
-     * `<scope>/agents/<id>/agent.md` layout. Kept so legacy callers continue to work
-     * until they are migrated.
-     *
-     * Opens an existing customAgents.yml file at the given URI, or creates a new one if it doesn't exist.
-     *
-     * @param uri The URI of the customAgents.yml file to open or create
-     */
-    openCustomAgentYaml(uri: URI): Promise<void>;
 }
 
 /**
