@@ -18,7 +18,7 @@ import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { ILogger } from '@theia/core/lib/common/logger';
 import { LanguageInfo } from '@theia/core/lib/common/i18n/localization';
 import { RequestContext, RequestService } from '@theia/core/shared/@theia/request';
-import { OVSXApiFilterProvider } from '@theia/ovsx-client';
+import { OVSXApiFilterProvider, OVSXFindOptions } from '@theia/ovsx-client';
 import { VSXExtensionRaw, VSXQueryOptions, VSXQueryResult, VSXSearchOptions, VSXSearchResult } from '@theia/ovsx-client/lib/ovsx-types';
 import { OVSXClientProvider } from '../common/ovsx-client-provider.js';
 import { VSXEnvironment } from '../common/vsx-environment.js';
@@ -52,9 +52,9 @@ export class VSXRegistryServiceImpl implements VSXRegistryService {
         return client.query(queryOptions);
     }
 
-    async findLatestCompatibleExtension(query: VSXQueryOptions): Promise<VSXExtensionRaw | undefined> {
+    async findLatestCompatibleExtension(query: VSXQueryOptions, options?: OVSXFindOptions): Promise<VSXExtensionRaw | undefined> {
         const filter = await this.filterProvider();
-        return filter.findLatestCompatibleExtension(query);
+        return filter.findLatestCompatibleExtension(query, options);
     }
 
     async fetchReadme(readmeUrl: string): Promise<string | undefined> {

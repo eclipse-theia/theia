@@ -107,6 +107,9 @@ export interface ExtensionsSourceContribution {
     /** Entries for the "Recommended" section. Omit if this type has no recommendations. */
     resolveRecommended?(): Iterable<TreeElement> | Promise<Iterable<TreeElement>>;
 
+    /** Entries for the "Available Updates" section. Omit if this type has no update concept. */
+    resolveOutdated?(): Iterable<TreeElement> | Promise<Iterable<TreeElement>>;
+
     /** Entries for the "Built-in" section. Omit if this type has no built-ins. */
     resolveBuiltIn?(): Iterable<TreeElement> | Promise<Iterable<TreeElement>>;
 

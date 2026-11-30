@@ -21,22 +21,31 @@ export const OVSXApiFilterProvider = Symbol('OVSXApiFilterProvider');
 
 export type OVSXApiFilterProvider = () => Promise<OVSXApiFilter>;
 
+/**
+ * Options refining which extension versions are considered by an {@link OVSXApiFilter}.
+ */
+export interface OVSXFindOptions {
+    /** Whether pre-release versions may be returned. Defaults to `true`. */
+    includePreRelease?: boolean;
+}
+
 export const OVSXApiFilter = Symbol('OVSXApiFilter');
 /**
  * Filter various data types based on a pre-defined supported VS Code API version.
  */
 export interface OVSXApiFilter {
     supportedApiVersion: string;
-    findLatestCompatibleExtension(query: VSXQueryOptions): Promise<VSXExtensionRaw | undefined>;
+    findLatestCompatibleExtension(query: VSXQueryOptions, options?: OVSXFindOptions): Promise<VSXExtensionRaw | undefined>;
     /**
      * Get the latest compatible extension version:
      * - A builtin extension is fetched based on the extension version which matches the API.
      * - An extension satisfies compatibility if its `engines.vscode` version is supported.
      *
-     * @param extensionId the extension id.
+     * @param extensions the versions of an extension, newest first.
+     * @param options refines which versions are considered.
      * @returns the data for the latest compatible extension version if available, else `undefined`.
      */
-    getLatestCompatibleExtension(extensions: VSXExtensionRaw[]): VSXExtensionRaw | undefined;
+    getLatestCompatibleExtension(extensions: VSXExtensionRaw[], options?: OVSXFindOptions): VSXExtensionRaw | undefined;
     getLatestCompatibleVersion(searchEntry: VSXSearchEntry): VSXAllVersions | undefined;
 }
 
@@ -47,16 +56,16 @@ export class OVSXApiFilterImpl implements OVSXApiFilter {
         public supportedApiVersion: string
     ) { }
 
-    async findLatestCompatibleExtension(query: VSXQueryOptions): Promise<VSXExtensionRaw | undefined> {
+    async findLatestCompatibleExtension(query: VSXQueryOptions, options?: OVSXFindOptions): Promise<VSXExtensionRaw | undefined> {
         const targetPlatform = query.targetPlatform;
         if (!targetPlatform) {
-            return this.queryLatestCompatibleExtension(query);
+            return this.queryLatestCompatibleExtension(query, options);
         }
-        const latestWithTargetPlatform = await this.queryLatestCompatibleExtension(query);
+        const latestWithTargetPlatform = await this.queryLatestCompatibleExtension(query, options);
         let latestUniversal: VSXExtensionRaw | undefined;
         if (targetPlatform !== 'universal' && targetPlatform !== 'web') {
             // Additionally query the universal version, as there might be a newer one available
-            latestUniversal = await this.queryLatestCompatibleExtension({ ...query, targetPlatform: 'universal' });
+            latestUniversal = await this.queryLatestCompatibleExtension({ ...query, targetPlatform: 'universal' }, options);
         }
         if (latestWithTargetPlatform && latestUniversal) {
             // Prefer the version with the target platform if it's greater or equal to the universal version
@@ -65,7 +74,7 @@ export class OVSXApiFilterImpl implements OVSXApiFilter {
         return latestWithTargetPlatform ?? latestUniversal;
     }
 
-    protected async queryLatestCompatibleExtension(query: VSXQueryOptions): Promise<VSXExtensionRaw | undefined> {
+    protected async queryLatestCompatibleExtension(query: VSXQueryOptions, options?: OVSXFindOptions): Promise<VSXExtensionRaw | undefined> {
         let offset = 0;
         let size = 5;
         let loop = true;
@@ -76,7 +85,7 @@ export class OVSXApiFilterImpl implements OVSXApiFilter {
                 size // there is a great chance that the newest version will work
             };
             const results = await this.client.query(queryOptions);
-            const compatibleExtension = this.getLatestCompatibleExtension(results.extensions);
+            const compatibleExtension = this.getLatestCompatibleExtension(results.extensions, options);
             if (compatibleExtension) {
                 return compatibleExtension;
             }
@@ -91,13 +100,16 @@ export class OVSXApiFilterImpl implements OVSXApiFilter {
         return undefined;
     }
 
-    getLatestCompatibleExtension(extensions: VSXExtensionRaw[]): VSXExtensionRaw | undefined {
+    getLatestCompatibleExtension(extensions: VSXExtensionRaw[], options?: OVSXFindOptions): VSXExtensionRaw | undefined {
         if (extensions.length === 0) {
             return;
-        } else if (this.isBuiltinNamespace(extensions[0].namespace.toLowerCase())) {
-            return extensions.find(extension => this.versionGreaterThanOrEqualTo(this.supportedApiVersion, extension.version));
+        }
+        const includePreRelease = options?.includePreRelease !== false;
+        const candidates = includePreRelease ? extensions : extensions.filter(extension => !extension.preRelease);
+        if (this.isBuiltinNamespace(extensions[0].namespace.toLowerCase())) {
+            return candidates.find(extension => this.versionGreaterThanOrEqualTo(this.supportedApiVersion, extension.version));
         } else {
-            return extensions.find(extension => this.supportedVscodeApiSatisfies(extension.engines?.vscode ?? '*'));
+            return candidates.find(extension => this.supportedVscodeApiSatisfies(extension.engines?.vscode ?? '*'));
         }
     }
 

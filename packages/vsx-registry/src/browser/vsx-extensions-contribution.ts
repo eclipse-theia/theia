@@ -40,7 +40,9 @@ import { IGNORE_RECOMMENDATIONS_ID } from '../common/recommended-extensions-pref
 import { VSXExtension, VSXExtensionsContextMenu } from './vsx-extension.js';
 import { VSXExtensionsCommands } from './vsx-extension-commands.js';
 import { VSXExtensionsModel } from './vsx-extensions-model.js';
-import { BUILTIN_QUERY, INSTALLED_QUERY, RECOMMENDED_QUERY } from './vsx-extensions-search-model.js';
+import { ProgressService } from '@theia/core/lib/common/progress-service';
+import { VSXExtensionsUpdateService } from './vsx-extensions-update-service.js';
+import { BUILTIN_QUERY, INSTALLED_QUERY, OUTDATED_QUERY, RECOMMENDED_QUERY } from './vsx-extensions-search-model.js';
 import { VSXExtensionsViewContainer } from './vsx-extensions-view-container.js';
 import { ApplicationServer } from '@theia/core/lib/common/application-protocol';
 import { ContributionProvider } from '@theia/core/lib/common/contribution-provider';
@@ -59,9 +61,11 @@ export namespace VSXCommands {
 export class VSXExtensionsContribution extends AbstractViewContribution<VSXExtensionsViewContainer> implements ColorContribution, FrontendApplicationContribution {
 
     @inject(VSXExtensionsModel) protected model: VSXExtensionsModel;
+    @inject(VSXExtensionsUpdateService) protected readonly updateService: VSXExtensionsUpdateService;
     @inject(CommandRegistry) protected commandRegistry: CommandRegistry;
     @inject(FileDialogService) protected fileDialogService: FileDialogService;
     @inject(MessageService) protected messageService: MessageService;
+    @inject(ProgressService) protected readonly progressService: ProgressService;
     @inject(LabelProvider) protected labelProvider: LabelProvider;
     @inject(ClipboardService) protected clipboardService: ClipboardService;
     @inject(PreferenceService) protected preferenceService: PreferenceService;
@@ -154,6 +158,19 @@ export class VSXExtensionsContribution extends AbstractViewContribution<VSXExten
 
         commands.registerCommand(VSXExtensionsCommands.SHOW_INSTALLED, {
             execute: () => this.showInstalledExtensions()
+        });
+
+        commands.registerCommand(VSXExtensionsCommands.SHOW_OUTDATED, {
+            execute: () => this.showOutdatedExtensions()
+        });
+
+        commands.registerCommand(VSXExtensionsCommands.CHECK_FOR_UPDATES, {
+            execute: () => this.checkForUpdates()
+        });
+
+        commands.registerCommand(VSXExtensionsCommands.UPDATE_ALL, {
+            isEnabled: () => this.updateService.getOutdatedIds().length > 0,
+            execute: () => this.updateAll()
         });
 
         commands.registerCommand(VSXExtensionsCommands.SHOW_RECOMMENDATIONS, {
@@ -496,6 +513,32 @@ export class VSXExtensionsContribution extends AbstractViewContribution<VSXExten
     protected async showInstalledExtensions(): Promise<void> {
         await this.openView({ activate: true });
         this.model.search.query = INSTALLED_QUERY;
+    }
+
+    protected async showOutdatedExtensions(): Promise<void> {
+        await this.openView({ activate: true });
+        this.model.search.query = OUTDATED_QUERY;
+    }
+
+    protected async checkForUpdates(): Promise<void> {
+        const completed = await this.progressService.withProgress('', 'extensions', () => this.updateService.checkForUpdates());
+        if (!completed) {
+            this.messageService.warn(nls.localize('theia/vsx-registry/updateCheckFailed', 'Could not check for extension updates.'));
+        } else if (this.updateService.getOutdatedIds().length === 0) {
+            this.messageService.info(nls.localizeByDefault('All extensions are up to date.'));
+        } else {
+            await this.showOutdatedExtensions();
+        }
+    }
+
+    protected async updateAll(): Promise<void> {
+        for (const id of this.updateService.getOutdatedIds()) {
+            const extension = this.model.getExtension(id);
+            if (!extension) {
+                continue;
+            }
+            await extension.installUpdate();
+        }
     }
 
     protected async showRecommendedExtensions(): Promise<void> {

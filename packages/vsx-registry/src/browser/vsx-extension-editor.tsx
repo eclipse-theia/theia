@@ -19,6 +19,7 @@ import { inject, injectable, postConstruct } from '@theia/core/shared/inversify'
 import { ReactWidget, Message, Widget, codicon } from '@theia/core/lib/browser';
 import { VSXExtension, VSXExtensionEditorComponent } from './vsx-extension.js';
 import { VSXExtensionsModel } from './vsx-extensions-model.js';
+import { VSXExtensionsUpdateService } from './vsx-extensions-update-service.js';
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { nls } from '@theia/core/lib/common/nls';
 
@@ -33,6 +34,9 @@ export class VSXExtensionEditor extends ReactWidget {
     @inject(VSXExtensionsModel)
     protected readonly model: VSXExtensionsModel;
 
+    @inject(VSXExtensionsUpdateService)
+    protected readonly updateService: VSXExtensionsUpdateService;
+
     protected readonly deferredScrollContainer = new Deferred<HTMLElement>();
 
     @postConstruct()
@@ -45,6 +49,7 @@ export class VSXExtensionEditor extends ReactWidget {
         this.node.tabIndex = -1;
         this.update();
         this.toDispose.push(this.model.onDidChange(() => this.update()));
+        this.toDispose.push(this.updateService.onDidChange(() => this.update()));
     }
 
     override getScrollContainer(): Promise<HTMLElement> {

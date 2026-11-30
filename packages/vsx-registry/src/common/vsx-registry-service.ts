@@ -15,6 +15,7 @@
 // *****************************************************************************
 
 import { LanguageInfo } from '@theia/core/lib/common/i18n/localization';
+import { OVSXFindOptions } from '@theia/ovsx-client';
 import { VSXExtensionRaw, VSXQueryOptions, VSXQueryResult, VSXSearchOptions, VSXSearchResult } from '@theia/ovsx-client/lib/ovsx-types';
 
 export const VSX_REGISTRY_SERVICE_PATH = '/services/vsx-registry';
@@ -35,8 +36,11 @@ export interface VSXRegistryService {
      * Find the latest version of an extension that is compatible with the
      * current VS Code API version. Runs the OVSXApiFilter loop on the backend,
      * collapsing potentially many HTTP requests into a single RPC call.
+     *
+     * @param query the query identifying the extension.
+     * @param options optional settings forwarded to the filter, e.g. to exclude pre-release versions.
      */
-    findLatestCompatibleExtension(query: VSXQueryOptions): Promise<VSXExtensionRaw | undefined>;
+    findLatestCompatibleExtension(query: VSXQueryOptions, options?: OVSXFindOptions): Promise<VSXExtensionRaw | undefined>;
 
     /**
      * Fetch an extension's readme content.

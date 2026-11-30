@@ -165,3 +165,35 @@ describe('VSXExtensionsSearchModel.onDidChangeQuery', () => {
         expect(fired).to.equal(0);
     });
 });
+
+describe('VSXExtensionsSearchModel outdated mode', () => {
+
+    it('parses @outdated as the Outdated mode', () => {
+        const model = buildModel();
+        model.query = '@outdated';
+        const parsed = model.parseQuery();
+        expect(parsed.mode).to.equal(VSXSearchMode.Outdated);
+        expect([...parsed.typeTokens]).to.deep.equal([]);
+        expect(parsed.freeText).to.equal('');
+    });
+
+    it('composes @outdated with a type token', () => {
+        const model = buildModel();
+        model.query = '@outdated @extensions';
+        const parsed = model.parseQuery();
+        expect(parsed.mode).to.equal(VSXSearchMode.Outdated);
+        expect([...parsed.typeTokens]).to.deep.equal(['@extensions']);
+        expect(parsed.freeText).to.equal('');
+    });
+
+    it('keeps the numeric values of the existing modes', () => {
+        // The values are persisted in the saved layout of the Extensions view.
+        expect(VSXSearchMode.Initial).to.equal(0);
+        expect(VSXSearchMode.None).to.equal(1);
+        expect(VSXSearchMode.Search).to.equal(2);
+        expect(VSXSearchMode.Installed).to.equal(3);
+        expect(VSXSearchMode.Builtin).to.equal(4);
+        expect(VSXSearchMode.Recommended).to.equal(5);
+        expect(VSXSearchMode.Outdated).to.equal(6);
+    });
+});
