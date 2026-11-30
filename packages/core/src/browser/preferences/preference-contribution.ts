@@ -27,6 +27,7 @@ import { PreferenceLanguageOverrideService } from '../../common/preferences/pref
 import { FrontendConfigPreferenceContribution } from './frontend-config-preference-contributions.js';
 import { bindPreferenceConfigurations } from '../../common/preferences/preference-configurations.js';
 import { PreferenceExclusionPolicy, PreferenceExclusionService, PreferenceExclusionServiceImpl } from '../../common/preferences/preference-exclusion.js';
+import { PreferenceScopeExclusionPolicy } from '../../common/preferences/preference-scope-exclusion-policy.js';
 
 export function bindPreferenceSchemaProvider(bind: interfaces.Bind): void {
     bindPreferenceConfigurations(bind);
@@ -42,6 +43,8 @@ export function bindPreferenceSchemaProvider(bind: interfaces.Bind): void {
     bindRootContributionProvider(bind, PreferenceExclusionPolicy);
     bind(PreferenceExclusionServiceImpl).toSelf().inSingletonScope();
     bind(PreferenceExclusionService).toService(PreferenceExclusionServiceImpl);
+    bind(PreferenceScopeExclusionPolicy).toSelf().inSingletonScope();
+    bind(PreferenceExclusionPolicy).toService(PreferenceScopeExclusionPolicy);
     bind(PreferenceProvider).to(DefaultsPreferenceProvider).inSingletonScope().whenTargetNamed(PreferenceScope.Default);
     bind(PreferenceProvider).to(SessionPreferenceProvider).inSingletonScope().whenTargetNamed(PreferenceScope.Session);
     bind(PreferenceLanguageOverrideService).toSelf().inSingletonScope();
