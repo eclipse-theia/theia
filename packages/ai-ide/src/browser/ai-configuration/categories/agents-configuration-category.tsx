@@ -368,15 +368,13 @@ export class AgentsConfigurationCategory extends CollectionCategoryRenderer impl
     }
 
     /**
-     * Selects the candidate creation locations from the reported agent locations. Only `agents/`
-     * directories are considered (legacy `customAgents.yml` entries exist for discovery only). A
-     * scope is offered when it already contains an `agents/` folder; the preferred scope (the first
-     * one, i.e. `.agents`) is always kept so a fresh workspace defaults to `.agents` without
-     * surfacing empty fallback folders such as `.prompts`.
+     * Selects the candidate creation locations from the reported `agents/` directories. A scope is
+     * offered when it already contains an `agents/` folder; the preferred scope (the first one, i.e.
+     * `.agents`) is always kept so a fresh workspace defaults to `.agents` without surfacing empty
+     * fallback folders such as `.prompts`.
      */
     protected selectAgentScopeOptions(locations: CustomAgentsLocation[]): CustomAgentScopeOption[] {
         return locations
-            .filter(location => location.kind === 'agents-dir')
             .filter((location, index) => index === 0 || location.exists)
             .map(location => ({ scopeDir: location.uri.parent, agentsDir: location.uri }));
     }

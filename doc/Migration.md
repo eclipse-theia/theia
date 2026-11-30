@@ -212,6 +212,19 @@ What changes for adopters:
 - Adopters with a custom preload script must expose `getBackendPort()` on `electronTheiaCore`, forwarding to the `CHANNEL_GET_BACKEND_PORT` IPC channel.
 - `TheiaMainApi.onStart` registers the handler of the `CHANNEL_GET_BACKEND_PORT` channel. An override of it that does not call `super.onStart` must register that handler itself, otherwise the frontend never gets the port and the window stays blank.
 
+#### Custom agents: the agent file is the single source of truth [#18310](https://github.com/eclipse-theia/theia/issues/18310)
+
+**`customAgents.yml` is no longer supported.** Theia no longer loads custom agents from the legacy `customAgents.yml` file. When a scope still holds one, a warning is logged once per file, and nothing is written. Migrate the file with Theia 1.77 or earlier (command `AI: Re-run custom-agent migration`), or by hand: create one folder per agent, `<scope>/agents/<id>/agent.md`, with `name`, `description`, `defaultLLM` and optionally `showInChat` in the YAML frontmatter and the prompt as the body.
+
+The [v1.73.0 notes](#custom-agents-reorganized-into-per-agent-folders-17523) implied that the migration turned `<agent-name>_prompt.prompttemplate` files into `prompt.prompttemplate`. It did not: it moved them into the agent folder and kept their filenames.
+
+**Adopter-facing:**
+
+- Removed from `PromptFragmentCustomizationService` and `DefaultPromptFragmentCustomizationService`: `migrateCustomAgentsYaml`, `hasPendingCustomAgentMigration` and `openCustomAgentYaml`. There is no replacement for the migration; use `createCustomAgentFile` to create agents.
+- `CustomAgentsLocation` no longer has a `kind` field. `getCustomAgentsLocations()` returns only the `agents/` directory of each scope, no `customAgents.yml` entries.
+- Removed from `DefaultPromptFragmentCustomizationService`: the `MigrationReport` type and the protected `loadCustomAgentsFromDirectory`, `warnOnceLegacyYaml`, `parseCustomAgentsYaml`, `unfoldPromptBlockScalars`, `migrateSingleScope`, `computeScopeCorrections`, `cleanupEmptyAgentFolders` and `listScopeRootPromptTemplates` members.
+- Removed from `@theia/ai-chat`: `RERUN_CUSTOM_AGENT_MIGRATION_COMMAND`, and the migration prompt of `AICustomAgentsFrontendApplicationContribution`, which is no longer a `CommandContribution`.
+
 ### v1.77.0
 
 #### TypeScript 6.0 [#18100](https://github.com/eclipse-theia/theia/pull/18100)
@@ -474,7 +487,7 @@ Custom agents are no longer stored in a single `customAgents.yml` per scope. Eac
 
 - When an existing `customAgents.yml` is found, Theia asks before migrating it to the new layout: a notification offers **Migrate** or **Don't Show Again**. Nothing is written until you choose **Migrate**, which avoids unexpected file changes (for example in a workspace under version control). Declining is safe: legacy `customAgents.yml` files keep being loaded so agents continue to work, and you are asked again next session until you either migrate or dismiss the prompt for good with **Don't Show Again** (remembered in local storage, not a setting). After a successful migration the `customAgents.yml` is renamed to `customAgents.yml.bak` (never deleted); restoring it is a matter of renaming the `.bak` back by hand. The migration can also be triggered at any time from the command palette via `AI: Re-run custom-agent migration`.
 - Prompts stored as a YAML _folded_ block scalar (`prompt: >-`) keep their markdown heading structure: the folded scalar would otherwise merge each heading into the following paragraph (e.g. `## Task Your task is ...`), so migration and runtime loading preserve the original line breaks instead. If an earlier Theia version already migrated such an agent with merged headings, the generated `agent.md` is corrected automatically on the next migration, but only when you have not edited it since (the corrected content is rewritten from `customAgents.yml.bak`; user-modified files are left untouched).
-- The default prompt-override file created by "Edit prompt" changed from `<agent-name>_prompt.prompttemplate` to `prompt.prompttemplate` inside the agent folder. Existing sibling `<agent-name>_prompt*.prompttemplate` files are moved into the agent folder during migration.
+- The default prompt-override file created by "Edit prompt" changed from `<agent-name>_prompt.prompttemplate` to `prompt.prompttemplate` inside the agent folder. Existing sibling `<agent-name>_prompt*.prompttemplate` files are moved into the agent folder during migration and keep their filenames.
 
 **Adopter-facing:**
 
