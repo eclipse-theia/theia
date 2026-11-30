@@ -80,10 +80,11 @@ export class OVSXApiFilterImpl implements OVSXApiFilter {
             if (compatibleExtension) {
                 return compatibleExtension;
             }
-            // Adjust offset by the amount of returned extensions
-            offset += results.extensions.length;
+            // Advance by the requested page size: a router client merges several registries into up to
+            // `registries x size` entries, so counting the returned entries would skip entries in each registry
+            offset += size;
             // Continue querying if there are more extensions available
-            loop = results.totalSize > offset;
+            loop = results.extensions.length > 0 && results.totalSize > offset;
             // Adjust the size to fetch more extensions next time
             size = Math.min(size * 2, 100);
         }
