@@ -14,7 +14,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { formatToolCallContentForModel, ImageContent, LanguageModelMessage } from '@theia/ai-core';
+import { formatToolCallContentForModel, getToolCallImageResults, ImageContent, LanguageModelMessage } from '@theia/ai-core';
 import { injectable } from '@theia/core/shared/inversify';
 import { ChatCompletionAssistantMessageParam, ChatCompletionMessageParam } from 'openai/resources';
 import { DeveloperMessageSettings } from './openai-language-model.js';
@@ -110,9 +110,33 @@ export class OpenAiModelUtils {
         const processed = this.processSystemMessages(messages, developerMessageSettings);
         // 'server_tool_use' and 'compaction' replay markers can appear when switching providers within a session;
         // OpenAI Chat Completions has no equivalent, so they are dropped (like 'thinking' messages).
-        const converted = processed
-            .filter(m => m.type !== 'thinking' && m.type !== 'server_tool_use' && m.type !== 'compaction')
-            .map(m => this.toOpenAIMessage(m, developerMessageSettings));
+        const converted: ChatCompletionMessageParam[] = [];
+        let pendingImages: ReturnType<typeof getToolCallImageResults> = [];
+        const flushImages = (): void => {
+            if (pendingImages.length > 0) {
+                converted.push({
+                    role: 'user',
+                    content: pendingImages.map(image => ({
+                        type: 'image_url',
+                        image_url: { url: `data:${image.mimeType};base64,${image.base64data}` }
+                    }))
+                });
+                pendingImages = [];
+            }
+        };
+        for (const message of processed) {
+            if (message.type === 'thinking' || message.type === 'server_tool_use' || message.type === 'compaction') {
+                continue;
+            }
+            if (pendingImages.length > 0 && !LanguageModelMessage.isToolResultMessage(message)) {
+                flushImages();
+            }
+            converted.push(this.toOpenAIMessage(message, developerMessageSettings));
+            if (LanguageModelMessage.isToolResultMessage(message)) {
+                pendingImages.push(...getToolCallImageResults(message.content));
+            }
+        }
+        flushImages();
         return this.mergeConsecutiveAssistantMessages(converted);
     }
 

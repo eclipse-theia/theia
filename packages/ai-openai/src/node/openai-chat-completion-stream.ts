@@ -14,7 +14,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { formatToolCallContentForModel, ToolCallExecutor, ToolCallResult, UserRequest } from '@theia/ai-core';
+import { formatToolCallContentForModel, getToolCallImageResults, ToolCallExecutor, ToolCallResult, UserRequest } from '@theia/ai-core';
 import { CancellationError, CancellationToken, CancellationTokenSource, ILogger } from '@theia/core';
 import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
 import { OpenAI } from 'openai';
@@ -262,6 +262,16 @@ export class ChatCompletionStreamingAsyncIterator extends AbstractStreamingRespo
         this.messages.push(assistantMessage);
         for (const result of results) {
             this.messages.push({ role: 'tool', tool_call_id: result.id, content: this.formatToolResult(result.result) });
+        }
+        const images = results.flatMap(result => getToolCallImageResults(result.result));
+        if (images.length > 0) {
+            this.messages.push({
+                role: 'user',
+                content: images.map(image => ({
+                    type: 'image_url',
+                    image_url: { url: `data:${image.mimeType};base64,${image.base64data}` }
+                }))
+            });
         }
     }
 
