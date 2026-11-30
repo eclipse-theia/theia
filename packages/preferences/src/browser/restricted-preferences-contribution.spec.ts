@@ -22,7 +22,10 @@ FrontendApplicationConfigProvider.set({});
 
 import { expect } from 'chai';
 import { Container } from '@theia/core/shared/inversify';
-import { bindContributionProvider, PreferenceExclusionPolicy, PreferenceExclusionService, PreferenceExclusionServiceImpl, PreferenceScope, URI } from '@theia/core/lib/common';
+import {
+    bindContributionProvider, PreferenceDataProperty, PreferenceExclusionPolicy, PreferenceExclusionService, PreferenceExclusionServiceImpl, PreferenceSchemaService,
+    PreferenceScope, PreferenceScopeExclusionPolicy, URI
+} from '@theia/core/lib/common';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
 import { RestrictedPreferencesContribution } from './restricted-preferences-contribution.js';
 
@@ -51,6 +54,12 @@ describe('RestrictedPreferencesContribution', () => {
         container.bind(PreferenceExclusionServiceImpl).toSelf().inSingletonScope();
         container.bind(PreferenceExclusionService).toService(PreferenceExclusionServiceImpl);
         container.bind<Pick<WorkspaceTrustService, 'refreshRestrictedModeIndicator'>>(WorkspaceTrustService).toConstantValue(trust);
+        container.bind<Pick<PreferenceSchemaService, 'getSchemaProperty'>>(PreferenceSchemaService).toConstantValue({
+            getSchemaProperty: (name: string): PreferenceDataProperty | undefined => name === 'test.userOnly'
+                ? { type: 'string', scope: PreferenceScope.User, restricted: true }
+                : { type: 'string', restricted: true }
+        });
+        container.bind(PreferenceScopeExclusionPolicy).toSelf().inSingletonScope();
         container.bind(RestrictedPreferencesContribution).toSelf().inSingletonScope();
         exclusions = container.get<PreferenceExclusionService>(PreferenceExclusionService);
         contribution = container.get(RestrictedPreferencesContribution);
@@ -61,9 +70,10 @@ describe('RestrictedPreferencesContribution', () => {
         expect(contribution.getRestrictions()).to.be.empty;
     });
 
-    it('lists each omitted workspace and folder setting once, sorted', () => {
+    it('lists each omitted restricted workspace and folder setting once, sorted', () => {
         exclusions.setExcludedPreferences(workspaceSettings, [
             { preferenceName: 'test.b', scope: PreferenceScope.Workspace, configUri: workspaceSettings },
+            { preferenceName: 'test.userOnly', scope: PreferenceScope.Workspace, configUri: workspaceSettings },
             { preferenceName: 'test.a', scope: PreferenceScope.Workspace, configUri: workspaceSettings }
         ]);
         exclusions.setExcludedPreferences(folderSettings, [{ preferenceName: 'test.a', scope: PreferenceScope.Folder, configUri: folderSettings }]);
