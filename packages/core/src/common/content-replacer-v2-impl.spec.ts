@@ -323,6 +323,39 @@ describe('ContentReplacerV2Impl', () => {
                 expect(result.errors).to.be.empty;
             });
 
+            it('should not indent an exact match replacement that leaves out the deeper first lines of oldContent', () => {
+                const originalContent = 'class A:\n    def m(self):\n        x = 1\n        print(x)\n\ndef g():\n    pass\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '        print(x)\n\ndef g():\n', newContent: '\ndef g():\n' }
+                ];
+                const expectedContent = 'class A:\n    def m(self):\n        x = 1\n\ndef g():\n    pass\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should not indent an exact match replacement whose first line is new and as deep as the shallowest line of oldContent', () => {
+                const originalContent = 'def f():\n    if x:\n        a()\n    return y\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '        a()\n    return y\n', newContent: '    return z\n' }
+                ];
+                const expectedContent = 'def f():\n    if x:\n    return z\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should indent an exact match replacement by the line of oldContent with the same text as its first line', () => {
+                const originalContent = 'def f():\n    if x:\n        a()\n    b()\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '        a()\n    b()\n', newContent: '    a()\nb()\nc()\n' }
+                ];
+                const expectedContent = 'def f():\n    if x:\n        a()\n    b()\n    c()\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
             it('should clear whitespace-only lines that are not in oldContent', () => {
                 const originalContent = 'if x:\n    foo()\n    \n    bar()\n';
                 const replacements: Replacement[] = [
