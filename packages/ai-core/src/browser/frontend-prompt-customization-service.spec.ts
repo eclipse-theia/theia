@@ -511,6 +511,10 @@ describe('DefaultPromptFragmentCustomizationService - custom agent scopes', () =
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             (this as any).customAgentDirs = new Set(paths);
         }
+        setAdditionalTemplateDirs(paths: string[]): void {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            (this as any).additionalTemplateDirs = new Set(paths);
+        }
     }
 
     const agentMd = (scope: URI, id: string): URI => scope.resolve(CUSTOM_AGENTS_DIRECTORY).resolve(id).resolve(CUSTOM_AGENT_FILE_NAME);
@@ -531,13 +535,14 @@ describe('DefaultPromptFragmentCustomizationService - custom agent scopes', () =
         (service as any).logger = { debug(): void { }, info(): void { }, warn(message: string): void { warnings.push(message); }, error(): void { } };
     });
 
-    it('lists the built-in .agents scope before .prompts and the global directory', async () => {
-        service.setCustomAgentDirs(['/ws/.agents', '/ws/.prompts']);
+    it('lists the built-in .agents scope first and the global directory last', async () => {
+        service.setCustomAgentDirs(['/ws/.agents']);
+        service.setAdditionalTemplateDirs(['/ws/templates']);
 
         const locations = await service.getCustomAgentsLocations();
 
         expect(locations.map(l => l.uri.toString())).to.deep.equal([
-            'file:///ws/.agents/agents', 'file:///ws/.prompts/agents', 'file:///global/prompt-templates/agents'
+            'file:///ws/.agents/agents', 'file:///ws/templates/agents', 'file:///global/prompt-templates/agents'
         ]);
     });
 
@@ -560,6 +565,76 @@ describe('DefaultPromptFragmentCustomizationService - custom agent scopes', () =
 
         expect(agents).to.have.lengthOf(1);
         expect(agents[0].description).to.equal('agents version');
+    });
+
+    describe('deprecated .prompts scope', () => {
+        const prompts = new URI('file:///ws/.prompts');
+        const deprecationWarnings = (): string[] => warnings.filter(w => w.includes('deprecated'));
+
+        it('still loads agents stored under .prompts', async () => {
+            service.setCustomAgentDirs(['/ws/.agents', '/ws/.prompts']);
+            fileService.write(agentMd(prompts, 'old'), agentFile('Old', 'Old agent'));
+
+            const agents = await service.getCustomAgents();
+
+            expect(agents.map(a => a.id)).to.deep.equal(['old']);
+        });
+
+        it('warns once per .prompts scope that contains agents', async () => {
+            service.setCustomAgentDirs(['/a/.agents', '/a/.prompts', '/b/.agents', '/b/.prompts']);
+            fileService.write(agentMd(new URI('file:///a/.prompts'), 'one'), agentFile('One', 'first'));
+            fileService.write(agentMd(new URI('file:///a/.prompts'), 'two'), agentFile('Two', 'second'));
+            fileService.write(agentMd(new URI('file:///b/.prompts'), 'three'), agentFile('Three', 'third'));
+
+            await service.getCustomAgents();
+            await service.getCustomAgents();
+
+            expect(deprecationWarnings()).to.have.lengthOf(2);
+            expect(deprecationWarnings()[0]).to.include('file:///a/.prompts/agents').and.to.include('.agents/agents');
+            expect(deprecationWarnings()[1]).to.include('file:///b/.prompts/agents');
+        });
+
+        it('warns once when custom agents are loaded concurrently', async () => {
+            service.setCustomAgentDirs(['/ws/.agents', '/ws/.prompts']);
+            fileService.write(agentMd(prompts, 'old'), agentFile('Old', 'Old agent'));
+
+            await Promise.all([service.getCustomAgents(), service.getCustomAgents()]);
+
+            expect(deprecationWarnings()).to.have.lengthOf(1);
+        });
+
+        it('warns even if every .prompts agent is shadowed by one in .agents', async () => {
+            service.setCustomAgentDirs(['/ws/.agents', '/ws/.prompts']);
+            fileService.write(agentMd(new URI('file:///ws/.agents'), 'shared'), agentFile('FromAgents', 'agents version'));
+            fileService.write(agentMd(prompts, 'shared'), agentFile('FromPrompts', 'prompts version'));
+
+            await service.getCustomAgents();
+
+            expect(deprecationWarnings()).to.have.lengthOf(1);
+        });
+
+        it('does not warn when .prompts holds no agents', async () => {
+            service.setCustomAgentDirs(['/ws/.agents', '/ws/.prompts']);
+            fileService.write(agentMd(new URI('file:///ws/.agents'), 'foo'), agentFile('Foo', 'Foo agent'));
+            fileService.write(new URI('file:///ws/.prompts/other.prompttemplate'), 'not an agent');
+
+            await service.getCustomAgents();
+
+            expect(deprecationWarnings()).to.be.empty;
+        });
+
+        it('does not offer .prompts as a creation location, even when it holds agents', async () => {
+            service.setCustomAgentDirs(['/ws/.agents', '/ws/.prompts']);
+            // The workspace prompt-templates directory defaults to `.prompts` as well.
+            service.setAdditionalTemplateDirs(['/ws/.prompts']);
+            fileService.write(agentMd(prompts, 'old'), agentFile('Old', 'Old agent'));
+
+            const locations = await service.getCustomAgentsLocations();
+
+            expect(locations.map(l => l.uri.toString())).to.deep.equal([
+                'file:///ws/.agents/agents', 'file:///global/prompt-templates/agents'
+            ]);
+        });
     });
 
     describe('legacy customAgents.yml', () => {
