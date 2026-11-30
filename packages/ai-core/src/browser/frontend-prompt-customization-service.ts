@@ -50,9 +50,9 @@ const LEGACY_CUSTOM_AGENTS_FILE_NAME = 'customAgents.yml';
 
 /**
  * Filename stem (without extension) of the prompt override created by the old "Edit prompt"
- * action. Lives at `<scope>/agents/<id>/prompt.prompttemplate` and maps to fragment id
- * `<agent-name>_prompt`. Like `<agent-name>_prompt.prompttemplate`, it is excluded from the
- * variant loader, applies over the agent prompt until merged, and is never created anymore.
+ * action. Lives at `<scope>/agents/<id>/prompt.prompttemplate` and maps to the agent's prompt id
+ * `<id>_prompt`. Like `<agent-name>_prompt.prompttemplate`, it is excluded from the variant
+ * loader, applies over the agent prompt until merged, and is never created anymore.
  */
 export const CUSTOM_AGENT_DEFAULT_PROMPT_STEM = 'prompt';
 
@@ -714,8 +714,8 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
      * `editPromptFragmentCustomization` / `removePromptFragmentCustomization` can find their
      * source URIs.
      *
-     * The reserved filename `prompt.prompttemplate` maps to the agent's default-variant
-     * fragment id (`<agent-name>_prompt` read from the sibling `agent.md`'s frontmatter).
+     * Prompt overrides (`prompt.prompttemplate` and `<agent-name>_prompt.prompttemplate`, with the
+     * name read from the sibling `agent.md`) map to the agent's prompt id `<id>_prompt`.
      * Any other `.prompttemplate` file uses its filename stem as the fragment id (matching
      * how variants are registered via {@link readCustomAgentPromptVariants}).
      */
@@ -741,7 +741,7 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
             if (!agentChild.isDirectory) {
                 continue;
             }
-            const defaultFragmentId = await this.readCustomAgentDefaultFragmentId(agentChild.resource);
+            const agentName = (await this.readCustomAgentFrontmatter(agentChild.resource))?.name;
             const folderStat = await this.fileService.resolve(agentChild.resource).catch(() => undefined);
             if (!folderStat?.children?.length) {
                 continue;
@@ -750,8 +750,7 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
                 if (!file.isFile || !this.isPromptTemplateExtension(file.resource.path.ext)) {
                     continue;
                 }
-                const stem = this.removePromptTemplateSuffix(file.resource.path.name);
-                const fragmentId = stem === CUSTOM_AGENT_DEFAULT_PROMPT_STEM ? defaultFragmentId : stem;
+                const fragmentId = this.getCustomAgentFolderFragmentId(agentChild.resource, file.resource, agentName);
                 if (!fragmentId) {
                     continue;
                 }
@@ -797,17 +796,26 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
     }
 
     /**
-     * Read `<agentFolderURI>/agent.md`'s frontmatter and return the implied default
-     * fragment id (`<name>_prompt`). Returns undefined if the file is missing or invalid.
+     * Returns the prompt id of the custom agent with the given id, i.e. the id of its default prompt
+     * and of its prompt variant set. It is derived from the id (the agent folder name) rather than the
+     * name, so that renaming an agent keeps its prompt variants and the selected variant.
      */
-    protected async readCustomAgentDefaultFragmentId(agentFolderURI: URI): Promise<string | undefined> {
-        try {
-            const content = (await this.fileService.read(agentFolderURI.resolve(CUSTOM_AGENT_FILE_NAME), { encoding: 'utf-8' })).value;
-            const { metadata } = parseFrontmatter<CustomAgentFrontmatter>(content, { isValid: CustomAgentFrontmatter.is });
-            return metadata ? `${metadata.name}_prompt` : undefined;
-        } catch {
-            return undefined;
+    protected getCustomAgentPromptId(agentId: string): string {
+        return `${agentId}_prompt`;
+    }
+
+    /**
+     * Returns the fragment id under which a `.prompttemplate` file in an agent folder is registered:
+     * the agent's prompt id for a prompt override, otherwise the filename stem. Returns undefined for
+     * `prompt.prompttemplate` when the agent file is missing or invalid.
+     * @param agentName The `name` from the agent file, used to recognize `<agentName>_prompt.prompttemplate`
+     */
+    protected getCustomAgentFolderFragmentId(agentFolderURI: URI, fileURI: URI, agentName: string | undefined): string | undefined {
+        const stem = this.removePromptTemplateSuffix(fileURI.path.name);
+        if (!this.isCustomAgentPromptOverrideStem(stem, agentName)) {
+            return stem;
         }
+        return agentName === undefined ? undefined : this.getCustomAgentPromptId(agentFolderURI.path.base);
     }
 
     /**
@@ -924,8 +932,8 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
                     const fileContent = await this.fileService.read(updatedFile.resource);
                     const parsed = this.parseTemplateWithMetadata(fileContent.value);
                     // Prefer the already-tracked fragment id over the filename stem so that
-                    // `<scope>/agents/<id>/prompt.prompttemplate` keeps mapping to `<name>_prompt`
-                    // instead of becoming a fragment called `prompt`.
+                    // a prompt override in `<scope>/agents/<id>/` keeps mapping to `<id>_prompt`
+                    // instead of becoming a fragment named after the file.
                     const fragmentId = this.allCustomizations.get(uriString)?.id
                         ?? this.removePromptTemplateSuffix(updatedFile.resource.path.name);
                     this.addTemplate(
@@ -958,10 +966,8 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
                 const parsed = this.parseTemplateWithMetadata(fileContent.value);
                 let fragmentId: string | undefined;
                 if (agentFolderURI) {
-                    const stem = this.removePromptTemplateSuffix(addedFile.resource.path.name);
-                    fragmentId = stem === CUSTOM_AGENT_DEFAULT_PROMPT_STEM
-                        ? await this.readCustomAgentDefaultFragmentId(agentFolderURI)
-                        : stem;
+                    const agentName = (await this.readCustomAgentFrontmatter(agentFolderURI))?.name;
+                    fragmentId = this.getCustomAgentFolderFragmentId(agentFolderURI, addedFile.resource, agentName);
                 } else {
                     fragmentId = this.removePromptTemplateSuffix(addedFile.resource.path.name);
                 }
@@ -1671,9 +1677,9 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
      */
     protected async openCustomAgentPrompt(fragmentId: string): Promise<boolean> {
         let agentName: string | undefined;
-        const agentFolder = await this.findCustomAgentFolder((_id, metadata) => {
+        const agentFolder = await this.findCustomAgentFolder((id, metadata) => {
             agentName = metadata.name;
-            return `${metadata.name}_prompt` === fragmentId;
+            return this.getCustomAgentPromptId(id) === fragmentId;
         });
         if (!agentFolder || agentName === undefined) {
             return false;
