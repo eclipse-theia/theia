@@ -22,11 +22,11 @@ FrontendApplicationConfigProvider.set({});
 
 import { expect } from 'chai';
 import { PreferenceService, URI } from '@theia/core';
-import { Agent, AgentService, CustomAgentsLocation } from '@theia/ai-core/lib/common';
-import { ChatAgent, ChatAgentService } from '@theia/ai-chat/lib/common';
+import { Agent, AgentService, CustomAgentsLocation, PromptFragmentCustomizationService } from '@theia/ai-core/lib/common';
+import { ChatAgent, ChatAgentService, CustomChatAgent } from '@theia/ai-chat/lib/common';
 import { DEFAULT_CHAT_AGENT_PREF } from '@theia/ai-chat/lib/common/ai-chat-preferences';
 import { AiConfigurationRowTag } from '@theia/ai-core-ui/lib/browser/ai-configuration/components/ai-configuration-item-row';
-import { AiConfigurationCategoryId } from '@theia/ai-core-ui/lib/browser/ai-configuration/ai-configuration-category';
+import { AiConfigurationCategoryId, AiConfigurationRenderContext } from '@theia/ai-core-ui/lib/browser/ai-configuration/ai-configuration-category';
 import { AgentsConfigurationCategory } from './agents-configuration-category.js';
 
 disableJSDOM();
@@ -157,6 +157,36 @@ describe('AgentsConfigurationCategory', () => {
             const category = createCategory([agent('a', 'A', '', ['Alpha'])], new Set(), { configured: 'a' });
             const agentItem = category.getSearchItems().find(item => item.target.itemId === 'a');
             expect(agentItem?.keywords).to.contain('Alpha').and.to.contain('Default');
+        });
+    });
+
+    describe('renderItemSections', () => {
+        /** The `onOpenAgentFile` prop handed to the agent detail view of the given agent. */
+        const openAgentFileProp = (category: AgentsConfigurationCategory, agentId: string): (() => void) | undefined => {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const element = (category as any).renderItemSections({ id: agentId, label: agentId }, {} as AiConfigurationRenderContext);
+            return element.props.onOpenAgentFile;
+        };
+
+        it('offers to open agent.md for a custom agent', () => {
+            const custom = Object.assign(Object.create(CustomChatAgent.prototype), { id: 'custom', name: 'Custom' }) as CustomChatAgent;
+            const category = createCategory([custom], new Set());
+            const openedIds: string[] = [];
+            const customizationService: Partial<PromptFragmentCustomizationService> = {
+                openCustomAgentFile: async (agentId: string) => { openedIds.push(agentId); return undefined; }
+            };
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            (category as any).promptFragmentCustomizationService = customizationService;
+
+            openAgentFileProp(category, 'custom')?.();
+
+            expect(openedIds).to.deep.equal(['custom']);
+        });
+
+        it('does not offer to open agent.md for a built-in agent', () => {
+            const category = createCategory([agent('builtin', 'Built-in')], new Set());
+
+            expect(openAgentFileProp(category, 'builtin')).to.be.undefined;
         });
     });
 

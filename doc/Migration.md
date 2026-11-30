@@ -259,6 +259,8 @@ What changes for adopters:
 
 #### Custom agents: the agent file is the single source of truth [#18310](https://github.com/eclipse-theia/theia/issues/18310)
 
+**Editing a custom agent's prompt opens `agent.md`.** The pencil on a custom agent's prompt in the AI Configuration opens the agent file, or the prompt override in the agent folder if one exists (`prompt.prompttemplate` or `<agent-name>_prompt.prompttemplate`). It no longer creates a `prompt.prompttemplate` that silently overrides the body of `agent.md`. The detail page of a custom agent has an "Open agent.md" button for editing its name, description and model. Prompt variants still open their own files.
+
 **`customAgents.yml` is no longer supported.** Theia no longer loads custom agents from the legacy `customAgents.yml` file. When a scope still holds one, a warning is logged once per file, and nothing is written. Migrate the file with Theia 1.77 or earlier (command `AI: Re-run custom-agent migration`), or by hand: create one folder per agent, `<scope>/agents/<id>/agent.md`, with `name`, `description`, `defaultLLM` and optionally `showInChat` in the YAML frontmatter and the prompt as the body.
 
 The [v1.73.0 notes](#custom-agents-reorganized-into-per-agent-folders-17523) implied that the migration turned `<agent-name>_prompt.prompttemplate` files into `prompt.prompttemplate`. It did not: it moved them into the agent folder and kept their filenames.
@@ -269,6 +271,8 @@ The [v1.73.0 notes](#custom-agents-reorganized-into-per-agent-folders-17523) imp
 
 - `getCustomAgentsLocations()` no longer returns the `agents/` directory of deprecated scopes (the workspace `.prompts/`), so these are not offered as creation locations.
 - The protected `DefaultPromptFragmentCustomizationService.loadCustomAgentsFromAgentsDirectory` now returns the number of agents found in the scope (`Promise<number>`) instead of `Promise<void>`. Overrides must return that count.
+- `PromptFragmentCustomizationService` has a new required method, `openCustomAgentFile(agentId)`, which opens the `agent.md` of the custom agent in effect and returns its URI. Independent implementations must provide it.
+- `DefaultPromptFragmentCustomizationService` routes the create and edit calls for a custom agent's default prompt to its prompt override or `agent.md` and never opens an in-memory template for it. The protected `customAgentFolderByFragmentId` map was removed, and `getTemplateURI` no longer maps such prompts into the agent folder.
 - Removed from `PromptFragmentCustomizationService` and `DefaultPromptFragmentCustomizationService`: `migrateCustomAgentsYaml`, `hasPendingCustomAgentMigration` and `openCustomAgentYaml`. There is no replacement for the migration; use `createCustomAgentFile` to create agents.
 - `CustomAgentsLocation` no longer has a `kind` field. `getCustomAgentsLocations()` returns only the `agents/` directory of each scope, no `customAgents.yml` entries.
 - Removed from `DefaultPromptFragmentCustomizationService`: the `MigrationReport` type and the protected `loadCustomAgentsFromDirectory`, `warnOnceLegacyYaml`, `parseCustomAgentsYaml`, `unfoldPromptBlockScalars`, `migrateSingleScope`, `computeScopeCorrections`, `cleanupEmptyAgentFolders` and `listScopeRootPromptTemplates` members.
