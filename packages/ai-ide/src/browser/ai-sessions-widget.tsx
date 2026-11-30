@@ -14,14 +14,11 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { ChatAgentService, ChatService } from '@theia/ai-chat';
-import { ChatSessionItemActionContribution } from './chat-session-item-action-contribution.js';
 import { ChatSessionListService } from './chat-session-list-service.js';
-import { createSessionRowRenderer, SessionsList } from './chat-session-list-components.js';
-import { CommandRegistry, ContributionProvider, nls } from '@theia/core';
-import { codicon, HoverService, ReactWidget } from '@theia/core/lib/browser';
-import { MarkdownRenderer, MarkdownRendererFactory } from '@theia/core/lib/browser/markdown-rendering/markdown-renderer';
-import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
+import { ChatSessionListRenderer } from './chat-session-list-renderer.js';
+import { nls } from '@theia/core';
+import { codicon, ReactWidget } from '@theia/core/lib/browser';
+import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
 import * as React from '@theia/core/shared/react';
 
 @injectable()
@@ -33,31 +30,8 @@ export class AISessionsWidget extends ReactWidget {
     @inject(ChatSessionListService)
     protected readonly sessionListService: ChatSessionListService;
 
-    @inject(ChatService)
-    protected readonly chatService: ChatService;
-
-    @inject(ChatAgentService)
-    protected readonly chatAgentService: ChatAgentService;
-
-    @inject(CommandRegistry)
-    protected readonly commandRegistry: CommandRegistry;
-
-    @inject(HoverService)
-    protected readonly hoverService: HoverService;
-
-    @inject(MarkdownRendererFactory)
-    protected readonly markdownRendererFactory: MarkdownRendererFactory;
-
-    @inject(ContributionProvider) @named(ChatSessionItemActionContribution)
-    protected readonly chatSessionItemActionContributions: ContributionProvider<ChatSessionItemActionContribution>;
-
-    protected _markdownRenderer: MarkdownRenderer | undefined;
-    protected get markdownRenderer(): MarkdownRenderer {
-        if (!this._markdownRenderer) {
-            this._markdownRenderer = this.markdownRendererFactory();
-        }
-        return this._markdownRenderer;
-    }
+    @inject(ChatSessionListRenderer)
+    protected readonly sessionListRenderer: ChatSessionListRenderer;
 
     @postConstruct()
     protected init(): void {
@@ -91,22 +65,9 @@ export class AISessionsWidget extends ReactWidget {
 
         const rows = this.sessionListService.buildRows(sections);
 
-        const renderRow = createSessionRowRenderer({
-            chatService: this.chatService,
-            chatAgentService: this.chatAgentService,
-            hoverService: this.hoverService,
-            markdownRenderer: this.markdownRenderer,
-            sessionListService: this.sessionListService,
-            commandRegistry: this.commandRegistry,
-            chatSessionItemActionContributions: this.chatSessionItemActionContributions
-        });
-
         return (
             <div className="ai-sessions-view-content">
-                <SessionsList
-                    rows={rows}
-                    renderRow={renderRow}
-                />
+                {this.sessionListRenderer.renderSessionsList(rows)}
             </div>
         );
     }

@@ -634,6 +634,35 @@ describe('PerspectiveService', () => {
         expect(revealCall!.args[1]).to.equal(revealError);
     });
 
+    it('should reveal placed views and only activate primaryViews during switchPerspective', async () => {
+        const widgetA = new Widget();
+        widgetA.id = 'widget-a';
+        const widgetB = new Widget();
+        widgetB.id = 'widget-b';
+        getOrCreateWidgetStub.withArgs('widget-a').resolves(widgetA);
+        getOrCreateWidgetStub.withArgs('widget-b').resolves(widgetB);
+
+        service.registerPerspective({
+            id: 'test',
+            label: 'Test',
+            viewPlacements: new Map([
+                ['widget-a', 'left' as ApplicationShell.Area],
+                ['widget-b', 'right' as ApplicationShell.Area]
+            ]),
+            primaryViews: { right: 'widget-b' }
+        });
+
+        await service.switchPerspective('test');
+
+        // Both views should be revealed
+        expect(revealWidgetStub.calledWith('widget-a')).to.be.true;
+        expect(revealWidgetStub.calledWith('widget-b')).to.be.true;
+
+        // Only the primary view should be activated
+        expect(activateWidgetStub.calledWith('widget-b')).to.be.true;
+        expect(activateWidgetStub.calledWith('widget-a')).to.be.false;
+    });
+
     // --- Reentrancy guard tests ---
 
     it('should handle two rapid switchPerspective calls without interleaving', async () => {
@@ -2308,34 +2337,40 @@ describe('PerspectiveService', () => {
     });
 
     describe('registerCommands', () => {
-        it('should call switchPerspective when id argument is provided', async () => {
-            service.registerPerspective({
-                id: 'testPersp',
-                label: 'Test Perspective',
-                viewPlacements: new Map()
-            });
-
-            let capturedHandler: { execute: (id?: string) => Promise<void> } | undefined;
+        function captureSwitchHandler(): { execute: (id?: string) => Promise<void> } {
+            let captured: { execute: (id?: string) => Promise<void> } | undefined;
             const mockRegistry = {
                 registerCommand: sinon.stub().callsFake((_cmd: unknown, handler: { execute: (id?: string) => Promise<void> }) => {
                     if ((_cmd as { id: string }).id === 'perspective.switch') {
-                        capturedHandler = handler;
+                        captured = handler;
                     }
                 })
             };
-
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             service.registerCommands(mockRegistry as any);
+            expect(captured).to.not.be.undefined;
+            return captured!;
+        }
 
-            expect(capturedHandler).to.not.be.undefined;
+        it('should call switchPerspective when id argument is provided', async () => {
+            service.registerPerspective({
+                id: 'testPersp',
+                label: 'Test',
+                viewPlacements: new Map()
+            });
 
+            const showQuickPickStub = sinon.stub().resolves(undefined);
+            (service as unknown as Record<string, unknown>)['quickInputService'] = { showQuickPick: showQuickPickStub };
+
+            const handler = captureSwitchHandler();
             const switchSpy = sinon.spy(service, 'switchPerspective');
 
-            await capturedHandler!.execute('testPersp');
+            await handler.execute('testPersp');
 
             expect(switchSpy.calledOnce).to.be.true;
             expect(switchSpy.calledWith('testPersp')).to.be.true;
             expect(service.getActivePerspective()?.id).to.equal('testPersp');
+            expect(showQuickPickStub.called).to.be.false;
         });
 
         it('should show perspective picker when no id argument is provided', async () => {
@@ -2344,63 +2379,15 @@ describe('PerspectiveService', () => {
                 label: 'A',
                 viewPlacements: new Map()
             });
-            service.registerPerspective({
-                id: 'perspB',
-                label: 'B',
-                viewPlacements: new Map()
-            });
 
             const showQuickPickStub = sinon.stub().resolves(undefined);
-            (service as unknown as Record<string, unknown>)['quickInputService'] = {
-                showQuickPick: showQuickPickStub
-            };
+            (service as unknown as Record<string, unknown>)['quickInputService'] = { showQuickPick: showQuickPickStub };
 
-            let capturedHandler: { execute: (id?: string) => Promise<void> } | undefined;
-            const mockRegistry = {
-                registerCommand: sinon.stub().callsFake((_cmd: unknown, handler: { execute: (id?: string) => Promise<void> }) => {
-                    if ((_cmd as { id: string }).id === 'perspective.switch') {
-                        capturedHandler = handler;
-                    }
-                })
-            };
+            const handler = captureSwitchHandler();
 
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            service.registerCommands(mockRegistry as any);
-
-            expect(capturedHandler).to.not.be.undefined;
-
-            await capturedHandler!.execute();
+            await handler.execute();
 
             expect(showQuickPickStub.calledOnce).to.be.true;
-        });
-
-        it('should not show perspective picker when id argument is provided', async () => {
-            service.registerPerspective({
-                id: 'testPersp',
-                label: 'Test',
-                viewPlacements: new Map()
-            });
-
-            const showQuickPickStub = sinon.stub().resolves(undefined);
-            (service as unknown as Record<string, unknown>)['quickInputService'] = {
-                showQuickPick: showQuickPickStub
-            };
-
-            let capturedHandler: { execute: (id?: string) => Promise<void> } | undefined;
-            const mockRegistry = {
-                registerCommand: sinon.stub().callsFake((_cmd: unknown, handler: { execute: (id?: string) => Promise<void> }) => {
-                    if ((_cmd as { id: string }).id === 'perspective.switch') {
-                        capturedHandler = handler;
-                    }
-                })
-            };
-
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            service.registerCommands(mockRegistry as any);
-
-            await capturedHandler!.execute('testPersp');
-
-            expect(showQuickPickStub.called).to.be.false;
         });
     });
 });

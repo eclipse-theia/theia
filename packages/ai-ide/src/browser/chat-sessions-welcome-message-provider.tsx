@@ -15,20 +15,16 @@
 // *****************************************************************************
 
 import { ChatWelcomeMessageProvider } from '@theia/ai-chat-ui/lib/browser/chat-tree-view';
-import {
-    ChatAgentService, ChatService
-} from '@theia/ai-chat';
 import { BYPASS_MODEL_REQUIREMENT_PREF, WELCOME_SCREEN_SESSIONS_PREF } from '@theia/ai-chat/lib/common/ai-chat-preferences';
 import { AI_CHAT_SHOW_CHATS_COMMAND } from '@theia/ai-chat-ui/lib/browser/chat-view-commands';
-import { ChatSessionItemActionContribution } from './chat-session-item-action-contribution.js';
 import { ChatSessionListService } from './chat-session-list-service.js';
-import { createSessionRowRenderer, SectionedSessions, SessionsList } from './chat-session-list-components.js';
+import { ChatSessionListRenderer } from './chat-session-list-renderer.js';
+import { SectionedSessions } from './chat-session-list-components.js';
 import { FrontendLanguageModelRegistry } from '@theia/ai-core/lib/common';
-import { CommandRegistry, ContributionProvider, Emitter, Event, PreferenceService } from '@theia/core';
-import { ApplicationShell, HoverService } from '@theia/core/lib/browser';
+import { CommandRegistry, Emitter, Event, PreferenceService } from '@theia/core';
+import { ApplicationShell } from '@theia/core/lib/browser';
 import { AISessionsWidget } from './ai-sessions-widget.js';
-import { MarkdownRenderer, MarkdownRendererFactory } from '@theia/core/lib/browser/markdown-rendering/markdown-renderer';
-import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
+import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
 import * as React from '@theia/core/shared/react';
 
 @injectable()
@@ -36,26 +32,11 @@ export class ChatSessionsWelcomeMessageProvider implements ChatWelcomeMessagePro
 
     readonly priority = 50;
 
-    @inject(ChatService)
-    protected readonly chatService: ChatService;
-
     @inject(CommandRegistry)
     protected readonly commandRegistry: CommandRegistry;
 
     @inject(PreferenceService)
     protected readonly preferenceService: PreferenceService;
-
-    @inject(ChatAgentService)
-    protected readonly chatAgentService: ChatAgentService;
-
-    @inject(HoverService)
-    protected readonly hoverService: HoverService;
-
-    @inject(MarkdownRendererFactory)
-    protected readonly markdownRendererFactory: MarkdownRendererFactory;
-
-    @inject(ContributionProvider) @named(ChatSessionItemActionContribution)
-    protected readonly chatSessionItemActionContributions: ContributionProvider<ChatSessionItemActionContribution>;
 
     @inject(FrontendLanguageModelRegistry)
     protected readonly languageModelRegistry: FrontendLanguageModelRegistry;
@@ -66,17 +47,12 @@ export class ChatSessionsWelcomeMessageProvider implements ChatWelcomeMessagePro
     @inject(ChatSessionListService)
     protected readonly sessionListService: ChatSessionListService;
 
+    @inject(ChatSessionListRenderer)
+    protected readonly sessionListRenderer: ChatSessionListRenderer;
+
     protected _inputEnabled = false;
 
     protected _sessionsWidgetAttached = false;
-
-    protected _markdownRenderer: MarkdownRenderer | undefined;
-    protected get markdownRenderer(): MarkdownRenderer {
-        if (!this._markdownRenderer) {
-            this._markdownRenderer = this.markdownRendererFactory();
-        }
-        return this._markdownRenderer;
-    }
 
     protected readonly onStateChangedEmitter = new Emitter<void>();
     readonly onStateChanged: Event<void> = this.onStateChangedEmitter.event;
@@ -151,25 +127,13 @@ export class ChatSessionsWelcomeMessageProvider implements ChatWelcomeMessagePro
         const maxSessions = this.preferenceService.get<number>(WELCOME_SCREEN_SESSIONS_PREF, 20);
         const rows = this.sessionListService.buildRows(sections);
 
-        const renderRow = createSessionRowRenderer({
-            chatService: this.chatService,
-            chatAgentService: this.chatAgentService,
-            hoverService: this.hoverService,
-            markdownRenderer: this.markdownRenderer,
-            sessionListService: this.sessionListService,
-            commandRegistry: this.commandRegistry,
-            chatSessionItemActionContributions: this.chatSessionItemActionContributions
-        });
-
         return (
             <div className="theia-WelcomeMessage" key="sessions-section">
                 <div className="theia-ChatSessions-Section">
-                    <SessionsList
-                        rows={rows}
-                        maxSessions={maxSessions}
-                        renderRow={renderRow}
-                        onBrowseAll={this.handleBrowseAllChats}
-                    />
+                    {this.sessionListRenderer.renderSessionsList(rows, {
+                        maxSessions,
+                        onBrowseAll: this.handleBrowseAllChats
+                    })}
                 </div>
             </div>
         );
