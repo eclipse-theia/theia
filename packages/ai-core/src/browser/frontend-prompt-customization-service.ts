@@ -19,7 +19,7 @@ import { OpenerService } from '@theia/core/lib/browser';
 import { inject, injectable, postConstruct, named } from '@theia/core/shared/inversify';
 import {
     PromptFragmentCustomizationService, CustomAgentDescription, CustomAgentPromptVariant, CustomizedPromptFragment, CommandPromptFragmentMetadata, CustomAgentsLocation,
-    PromptFragmentCustomizationSource
+    PromptFragmentCustomizationSource, CustomAgentPromptOverrideMergeReport
 } from '../common/index.js';
 import { ConfigurableInMemoryResources } from '../common/configurable-in-memory-resources.js';
 import { parseFrontmatter, serializeFrontmatter } from '../common/frontmatter.js';
@@ -49,12 +49,21 @@ export const CUSTOM_AGENT_FILE_NAME = 'agent.md';
 const LEGACY_CUSTOM_AGENTS_FILE_NAME = 'customAgents.yml';
 
 /**
- * Filename stem (without extension) reserved for the customization of a custom agent's
- * default prompt. Lives at `<scope>/agents/<id>/prompt.prompttemplate` and maps to
- * fragment id `<agent-name>_prompt`. Excluded from the variant loader so it doesn't double
- * as an extra variant.
+ * Filename stem (without extension) of the prompt override created by the old "Edit prompt"
+ * action. Lives at `<scope>/agents/<id>/prompt.prompttemplate` and maps to fragment id
+ * `<agent-name>_prompt`. Like `<agent-name>_prompt.prompttemplate`, it is excluded from the
+ * variant loader, applies over the agent prompt until merged, and is never created anymore.
  */
 export const CUSTOM_AGENT_DEFAULT_PROMPT_STEM = 'prompt';
+
+/** The prompt overrides of the custom agents in one scope. */
+interface CustomAgentScopePromptOverrides {
+    scope: URI;
+    agents: { folder: URI, overrides: URI[] }[];
+}
+
+/** Suffix appended to a prompt override's filename when it is merged into its agent file. */
+const CUSTOM_AGENT_PROMPT_OVERRIDE_BACKUP_SUFFIX = '.bak';
 
 /**
  * Workspace-relative parent folder whose `agents/` folder is deprecated as a custom-agent
@@ -1516,7 +1525,7 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
             this.logger.debug(`Frontmatter id '${metadata.id}' in ${fileURI.toString()} does not match folder name '${id}'. Skipping.`);
             return undefined;
         }
-        const promptVariants = await this.readCustomAgentPromptVariants(agentFolderURI);
+        const promptVariants = await this.readCustomAgentPromptVariants(agentFolderURI, metadata.name);
         return {
             id,
             name: metadata.name,
@@ -1533,11 +1542,12 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
      * of the agent's prompt. Variant id = filename stem (e.g. `concise.prompttemplate`
      * yields a variant with id `concise`). Files inside subdirectories are ignored.
      *
-     * The reserved filename `prompt.prompttemplate` is excluded: it represents the
-     * default-variant customization (overrides `agent.md`'s body), not an extra variant,
-     * and is registered by the prompt-fragment customization scan instead.
+     * Prompt overrides (`prompt.prompttemplate` and `<agentName>_prompt.prompttemplate`) are
+     * excluded: they replace `agent.md`'s body rather than being extra variants, and are
+     * registered by the prompt-fragment customization scan instead.
+     * @param agentName The `name` of the agent, used to recognize `<agentName>_prompt.prompttemplate`
      */
-    protected async readCustomAgentPromptVariants(agentFolderURI: URI): Promise<CustomAgentPromptVariant[]> {
+    protected async readCustomAgentPromptVariants(agentFolderURI: URI, agentName?: string): Promise<CustomAgentPromptVariant[]> {
         let folderStat;
         try {
             folderStat = await this.fileService.resolve(agentFolderURI);
@@ -1556,7 +1566,7 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
                 continue;
             }
             const variantId = this.removePromptTemplateSuffix(child.resource.path.name);
-            if (variantId === CUSTOM_AGENT_DEFAULT_PROMPT_STEM) {
+            if (this.isCustomAgentPromptOverrideStem(variantId, agentName)) {
                 continue;
             }
             try {
@@ -1660,24 +1670,145 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
      * @returns `true` if the fragment is the default prompt of a custom agent and a file was opened
      */
     protected async openCustomAgentPrompt(fragmentId: string): Promise<boolean> {
-        const agentFolder = await this.findCustomAgentFolder((_id, metadata) => `${metadata.name}_prompt` === fragmentId);
-        if (!agentFolder) {
+        let agentName: string | undefined;
+        const agentFolder = await this.findCustomAgentFolder((_id, metadata) => {
+            agentName = metadata.name;
+            return `${metadata.name}_prompt` === fragmentId;
+        });
+        if (!agentFolder || agentName === undefined) {
             return false;
         }
-        const override = await this.findCustomAgentPromptOverride(agentFolder, fragmentId);
+        const [override] = await this.findCustomAgentPromptOverrides(agentFolder, agentName);
         await this.openFile(override ?? agentFolder.resolve(CUSTOM_AGENT_FILE_NAME));
         return true;
     }
 
-    /** Returns the prompt override of the agent in `agentFolder` whose default prompt is `fragmentId`, if one exists. */
-    protected async findCustomAgentPromptOverride(agentFolder: URI, fragmentId: string): Promise<URI | undefined> {
-        for (const stem of [CUSTOM_AGENT_DEFAULT_PROMPT_STEM, fragmentId]) {
-            const candidate = agentFolder.resolve(`${stem}${PROMPT_TEMPLATE_EXTENSION}`);
-            if (await this.fileService.exists(candidate)) {
-                return candidate;
+    /**
+     * Whether a `.prompttemplate` filename stem in the folder of the agent named `agentName` is a prompt
+     * override, i.e. `prompt` or `<agentName>_prompt`.
+     */
+    protected isCustomAgentPromptOverrideStem(stem: string, agentName: string | undefined): boolean {
+        return stem === CUSTOM_AGENT_DEFAULT_PROMPT_STEM || (agentName !== undefined && stem === `${agentName}_prompt`);
+    }
+
+    /**
+     * Returns the prompt overrides in the folder of the agent named `agentName`, `prompt.prompttemplate` first.
+     * The folder's files are listed and their stems compared, so that a name is never resolved as a path.
+     */
+    protected async findCustomAgentPromptOverrides(agentFolder: URI, agentName: string): Promise<URI[]> {
+        let folderStat;
+        try {
+            folderStat = await this.fileService.resolve(agentFolder);
+        } catch {
+            return [];
+        }
+        const overrides = (folderStat.children ?? [])
+            .filter(child => child.isFile && this.isPromptTemplateExtension(child.resource.path.ext)
+                && this.isCustomAgentPromptOverrideStem(this.removePromptTemplateSuffix(child.resource.path.name), agentName))
+            .map(child => child.resource);
+        return overrides.sort((a, b) =>
+            Number(b.path.name === CUSTOM_AGENT_DEFAULT_PROMPT_STEM) - Number(a.path.name === CUSTOM_AGENT_DEFAULT_PROMPT_STEM));
+    }
+
+    /**
+     * Returns the agent folders that hold prompt overrides, grouped by scope in precedence order. Unlike
+     * {@link findCustomAgentFolder}, agents shadowed by one with the same id in an earlier scope are included,
+     * so that their overrides can be merged as well.
+     */
+    protected async findPendingCustomAgentPromptOverrides(): Promise<CustomAgentScopePromptOverrides[]> {
+        const result: CustomAgentScopePromptOverrides[] = [];
+        for (const scope of await this.getCustomAgentScopes()) {
+            let agentsStat;
+            try {
+                agentsStat = await this.fileService.resolve(scope.resolve(CUSTOM_AGENTS_DIRECTORY));
+            } catch {
+                continue;
+            }
+            const agents: CustomAgentScopePromptOverrides['agents'] = [];
+            for (const child of agentsStat.children ?? []) {
+                if (!child.isDirectory) {
+                    continue;
+                }
+                const metadata = await this.readCustomAgentFrontmatter(child.resource);
+                const overrides = metadata ? await this.findCustomAgentPromptOverrides(child.resource, metadata.name) : [];
+                if (overrides.length > 0) {
+                    agents.push({ folder: child.resource, overrides });
+                }
+            }
+            if (agents.length > 0) {
+                result.push({ scope, agents });
             }
         }
-        return undefined;
+        return result;
+    }
+
+    async hasPendingCustomAgentPromptOverrides(): Promise<boolean> {
+        return (await this.findPendingCustomAgentPromptOverrides()).length > 0;
+    }
+
+    async mergeCustomAgentPromptOverrides(): Promise<CustomAgentPromptOverrideMergeReport[]> {
+        const reports: CustomAgentPromptOverrideMergeReport[] = [];
+        for (const { scope, agents } of await this.findPendingCustomAgentPromptOverrides()) {
+            const report: CustomAgentPromptOverrideMergeReport = { scope, merged: 0, failed: 0 };
+            for (const { folder, overrides } of agents) {
+                if (await this.mergePromptOverrideIntoAgentFile(folder, overrides)) {
+                    report.merged++;
+                } else {
+                    report.failed++;
+                }
+            }
+            reports.push(report);
+        }
+        return reports;
+    }
+
+    /**
+     * Replaces the body of the agent file in `agentFolder` with the template of its single prompt override, keeping
+     * the agent file's header verbatim, then renames the override to `<filename>.bak`. Nothing is changed when the
+     * agent has both overrides (both apply, so neither alone is the prompt in effect) or when the backup exists.
+     * If the rename fails, the agent file is restored.
+     * @returns `true` if the override was merged
+     */
+    protected async mergePromptOverrideIntoAgentFile(agentFolder: URI, overrides: URI[]): Promise<boolean> {
+        const agentFileURI = agentFolder.resolve(CUSTOM_AGENT_FILE_NAME);
+        if (overrides.length !== 1) {
+            this.logger.warn(`Not merging the prompt overrides of '${agentFileURI.toString()}': ` +
+                `${overrides.map(o => `'${o.path.base}'`).join(' and ')} both apply. Delete one of them and merge again.`);
+            return false;
+        }
+        const [override] = overrides;
+        const backup = override.withPath(override.path.toString() + CUSTOM_AGENT_PROMPT_OVERRIDE_BACKUP_SUFFIX);
+        let originalContent: string | undefined;
+        try {
+            if (await this.fileService.exists(backup)) {
+                throw new Error(`'${backup.toString()}' already exists`);
+            }
+            originalContent = (await this.fileService.read(agentFileURI, { encoding: 'utf-8' })).value;
+            const { template } = this.parseTemplateWithMetadata((await this.fileService.read(override, { encoding: 'utf-8' })).value);
+            // Write first, so that the agent runs the override's prompt throughout: from the override, then from agent.md.
+            await this.fileService.writeFile(agentFileURI, BinaryBuffer.fromString(this.replaceCustomAgentFileBody(originalContent, template)));
+            await this.fileService.move(override, backup, { overwrite: false });
+            return true;
+        } catch (e) {
+            this.logger.warn(`Failed to merge the prompt override '${override.toString()}' into '${agentFileURI.toString()}': ${e?.message ?? e}`);
+            if (originalContent !== undefined && await this.fileService.exists(override)) {
+                await this.fileService.writeFile(agentFileURI, BinaryBuffer.fromString(originalContent)).catch(restoreError =>
+                    this.logger.error(`Failed to restore '${agentFileURI.toString()}'`, restoreError));
+            }
+            return false;
+        }
+    }
+
+    /**
+     * Returns `agentFileContent` with its body replaced by `body`. The header, i.e. everything before the body as
+     * parsed by `parseFrontmatter`, is kept verbatim, and the agent file's line endings are kept.
+     */
+    protected replaceCustomAgentFileBody(agentFileContent: string, body: string): string {
+        const eol = agentFileContent.includes('\r\n') ? '\r\n' : '\n';
+        const { body: oldBody } = parseFrontmatter<CustomAgentFrontmatter>(agentFileContent, { isValid: CustomAgentFrontmatter.is });
+        const header = oldBody ? agentFileContent.slice(0, agentFileContent.lastIndexOf(oldBody)) : agentFileContent.trimEnd() + eol;
+        const trimmedBody = body.trim().replace(/\r?\n/g, eol);
+        return trimmedBody ? `${header}${trimmedBody}${eol}` : header;
     }
 
     /**
