@@ -483,6 +483,30 @@ class FakeFileService {
         return { value: this.files.get(key)! };
     }
 
+    /** URIs whose writes or moves fail, to simulate I/O errors. */
+    readonly failing = new Set<string>();
+
+    async writeFile(uri: URI, content: { toString(): string }): Promise<void> {
+        const key = uri.toString();
+        if (this.failing.has(key)) {
+            throw new Error('EACCES: ' + key);
+        }
+        this.files.set(key, content.toString());
+    }
+
+    async move(source: URI, target: URI, options?: { overwrite?: boolean }): Promise<void> {
+        const sourceKey = source.toString();
+        const targetKey = target.toString();
+        if (this.failing.has(sourceKey) || !this.files.has(sourceKey)) {
+            throw new Error('EACCES: ' + sourceKey);
+        }
+        if (this.files.has(targetKey) && !options?.overwrite) {
+            throw new Error('EEXIST: ' + targetKey);
+        }
+        this.files.set(targetKey, this.files.get(sourceKey)!);
+        this.files.delete(sourceKey);
+    }
+
     async resolve(uri: URI): Promise<FakeFileStat> {
         const key = uri.toString();
         if (this.files.has(key)) {
@@ -841,6 +865,215 @@ describe('DefaultPromptFragmentCustomizationService - editing custom agent promp
 
             expect(uri).to.be.undefined;
             expect(opened).to.be.empty;
+        });
+    });
+});
+
+describe('DefaultPromptFragmentCustomizationService - custom agent prompt overrides', () => {
+    before(() => disableJSDOM = enableJSDOM());
+    after(() => disableJSDOM());
+
+    /** Test subclass: skip @postConstruct, pin the scopes and load agent-folder customizations on demand. */
+    class OverrideTestService extends DefaultPromptFragmentCustomizationService {
+        protected override init(): void { }
+        protected override getTemplatesDirectoryURI(): Promise<URI> {
+            return Promise.resolve(new URI('file:///global/prompt-templates'));
+        }
+        setCustomAgentDirs(paths: string[]): void {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            (this as any).customAgentDirs = new Set(paths);
+        }
+        async loadAgentFolderCustomizations(scope: URI): Promise<void> {
+            await this.processCustomAgentFolders(this.activeCustomizations, new Set(), this.allCustomizations, scope, 2, CustomizationSource.FOLDER);
+        }
+    }
+
+    const agents = new URI('file:///ws/.agents');
+    const prompts = new URI('file:///ws/.prompts');
+    const agentFolder = (scope: URI, id: string): URI => scope.resolve(CUSTOM_AGENTS_DIRECTORY).resolve(id);
+    const header = (name: string): string => `---\nname: ${name}\ndescription: ${name} agent # kept verbatim\ndefaultLLM: default/universal\n---\n`;
+    const agentFile = (name: string): string => `${header(name)}${name} prompt\n`;
+    const fooFolder = agentFolder(agents, 'foo');
+    const fooMd = fooFolder.resolve(CUSTOM_AGENT_FILE_NAME);
+
+    let fileService: FakeFileService;
+    let service: OverrideTestService;
+    let warnings: string[];
+
+    beforeEach(() => {
+        fileService = new FakeFileService();
+        service = new OverrideTestService();
+        warnings = [];
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const internals = service as any;
+        internals.fileService = fileService;
+        internals.logger = { debug(): void { }, info(): void { }, warn(message: string): void { warnings.push(message); }, error(): void { } };
+        service.setCustomAgentDirs(['/ws/.agents', '/ws/.prompts']);
+        fileService.write(fooMd, agentFile('Foo'));
+    });
+
+    describe('detection', () => {
+        it('does not return either override as a prompt variant, but keeps other sibling templates', async () => {
+            fileService.write(fooFolder.resolve('prompt.prompttemplate'), 'override one');
+            fileService.write(fooFolder.resolve('Foo_prompt.prompttemplate'), 'override two');
+            fileService.write(fooFolder.resolve('concise.prompttemplate'), 'concise prompt');
+
+            const [agent] = await service.getCustomAgents();
+
+            expect(agent.promptVariants?.map(v => v.id)).to.deep.equal(['concise']);
+        });
+
+        for (const filename of ['prompt.prompttemplate', 'Foo_prompt.prompttemplate']) {
+            it(`keeps applying ${filename} over the agent prompt until merged`, async () => {
+                fileService.write(fooFolder.resolve(filename), '---\ndescription: override\n---\noverridden prompt');
+
+                await service.loadAgentFolderCustomizations(agents);
+
+                expect(service.getActivePromptFragmentCustomization('Foo_prompt')?.template).to.equal('overridden prompt');
+            });
+
+            it(`reports pending overrides for ${filename}`, async () => {
+                fileService.write(fooFolder.resolve(filename), 'overridden');
+
+                expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.true;
+            });
+        }
+
+        it('reports no pending overrides without override files', async () => {
+            fileService.write(fooFolder.resolve('concise.prompttemplate'), 'concise prompt');
+
+            expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.false;
+        });
+
+        it('does not treat a template named after another agent as an override', async () => {
+            fileService.write(fooFolder.resolve('Bar_prompt.prompttemplate'), 'variant');
+
+            expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.false;
+        });
+
+        it('reports overrides in a lower-precedence scope', async () => {
+            fileService.write(agentFolder(prompts, 'old').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Old'));
+            fileService.write(agentFolder(prompts, 'old').resolve('prompt.prompttemplate'), 'overridden');
+
+            expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.true;
+        });
+    });
+
+    describe('merge', () => {
+        for (const filename of ['prompt.prompttemplate', 'Foo_prompt.prompttemplate']) {
+            it(`replaces the body with ${filename}, keeps the header and backs the override up`, async () => {
+                const override = fooFolder.resolve(filename);
+                const overrideContent = '---\ndescription: override metadata\n---\nmerged prompt\nsecond line';
+                fileService.write(override, overrideContent);
+
+                const reports = await service.mergeCustomAgentPromptOverrides();
+
+                expect(fileService.files.get(fooMd.toString())).to.equal(`${header('Foo')}merged prompt\nsecond line\n`);
+                expect(fileService.files.has(override.toString())).to.be.false;
+                expect(fileService.files.get(override.toString() + '.bak')).to.equal(overrideContent);
+                expect(reports.map(r => ({ scope: r.scope.toString(), merged: r.merged, failed: r.failed })))
+                    .to.deep.equal([{ scope: agents.toString(), merged: 1, failed: 0 }]);
+            });
+        }
+
+        it('reports no pending overrides after merging, and ignores the .bak file', async () => {
+            fileService.write(fooFolder.resolve('prompt.prompttemplate'), 'merged prompt');
+
+            await service.mergeCustomAgentPromptOverrides();
+
+            expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.false;
+            const [agent] = await service.getCustomAgents();
+            expect(agent.prompt).to.equal('merged prompt');
+            expect(agent.promptVariants).to.be.undefined;
+            await service.loadAgentFolderCustomizations(agents);
+            expect(service.getActivePromptFragmentCustomization('Foo_prompt')).to.be.undefined;
+        });
+
+        it('counts a failure and changes nothing when an agent has both overrides, since both apply', async () => {
+            fileService.write(fooFolder.resolve('prompt.prompttemplate'), 'one');
+            fileService.write(fooFolder.resolve('Foo_prompt.prompttemplate'), 'two');
+            const filesBefore = new Map(fileService.files);
+
+            const reports = await service.mergeCustomAgentPromptOverrides();
+
+            expect(reports.map(r => ({ merged: r.merged, failed: r.failed }))).to.deep.equal([{ merged: 0, failed: 1 }]);
+            expect(fileService.files).to.deep.equal(filesBefore);
+            expect(warnings.some(w => w.includes('prompt.prompttemplate') && w.includes('Foo_prompt.prompttemplate'))).to.be.true;
+        });
+
+        it('keeps the line endings of a CRLF agent.md', async () => {
+            fileService.write(fooMd, header('Foo').replace(/\n/g, '\r\n') + 'Foo prompt\r\n');
+            fileService.write(fooFolder.resolve('prompt.prompttemplate'), 'line one\nline two');
+
+            await service.mergeCustomAgentPromptOverrides();
+
+            expect(fileService.files.get(fooMd.toString())).to.equal(header('Foo').replace(/\n/g, '\r\n') + 'line one\r\nline two\r\n');
+        });
+
+        it('does not resolve an agent name containing a slash as a path', async () => {
+            fileService.write(fooMd, agentFile('sub/Foo'));
+            fileService.write(fooFolder.resolve('sub').resolve('Foo_prompt.prompttemplate'), 'not an override');
+
+            expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.false;
+        });
+
+        it('reports one entry per scope with overrides', async () => {
+            fileService.write(fooFolder.resolve('prompt.prompttemplate'), 'foo override');
+            fileService.write(agentFolder(prompts, 'old').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Old'));
+            fileService.write(agentFolder(prompts, 'old').resolve('Old_prompt.prompttemplate'), 'old override');
+            fileService.write(agentFolder(prompts, 'clean').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Clean'));
+
+            const reports = await service.mergeCustomAgentPromptOverrides();
+
+            expect(reports.map(r => ({ scope: r.scope.toString(), merged: r.merged, failed: r.failed }))).to.deep.equal([
+                { scope: agents.toString(), merged: 1, failed: 0 },
+                { scope: prompts.toString(), merged: 1, failed: 0 }
+            ]);
+        });
+
+        it('returns no reports when nothing is pending', async () => {
+            expect(await service.mergeCustomAgentPromptOverrides()).to.be.empty;
+        });
+
+        it('counts a failed write, leaves the override in place and goes on with other agents', async () => {
+            const override = fooFolder.resolve('prompt.prompttemplate');
+            fileService.write(override, 'foo override');
+            fileService.write(agentFolder(agents, 'bar').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Bar'));
+            fileService.write(agentFolder(agents, 'bar').resolve('prompt.prompttemplate'), 'bar override');
+            fileService.failing.add(fooMd.toString());
+
+            const reports = await service.mergeCustomAgentPromptOverrides();
+
+            expect(reports.map(r => ({ merged: r.merged, failed: r.failed }))).to.deep.equal([{ merged: 1, failed: 1 }]);
+            expect(fileService.files.get(fooMd.toString())).to.equal(agentFile('Foo'));
+            expect(fileService.files.get(override.toString())).to.equal('foo override');
+            expect(fileService.files.has(override.toString() + '.bak')).to.be.false;
+            expect(warnings.some(w => w.includes(override.toString()))).to.be.true;
+        });
+
+        it('restores agent.md and counts a failure when the override cannot be renamed', async () => {
+            const override = fooFolder.resolve('prompt.prompttemplate');
+            fileService.write(override, 'foo override');
+            fileService.failing.add(override.toString());
+
+            const reports = await service.mergeCustomAgentPromptOverrides();
+
+            expect(reports.map(r => ({ merged: r.merged, failed: r.failed }))).to.deep.equal([{ merged: 0, failed: 1 }]);
+            expect(fileService.files.get(fooMd.toString())).to.equal(agentFile('Foo'));
+            expect(fileService.files.get(override.toString())).to.equal('foo override');
+        });
+
+        it('counts a failure and writes nothing when a backup already exists', async () => {
+            const override = fooFolder.resolve('prompt.prompttemplate');
+            fileService.write(override, 'new override');
+            fileService.write(fooFolder.resolve('prompt.prompttemplate.bak'), 'older backup');
+
+            const reports = await service.mergeCustomAgentPromptOverrides();
+
+            expect(reports.map(r => ({ merged: r.merged, failed: r.failed }))).to.deep.equal([{ merged: 0, failed: 1 }]);
+            expect(fileService.files.get(fooMd.toString())).to.equal(agentFile('Foo'));
+            expect(fileService.files.get(override.toString())).to.equal('new override');
+            expect(fileService.files.get(fooFolder.resolve('prompt.prompttemplate.bak').toString())).to.equal('older backup');
         });
     });
 });

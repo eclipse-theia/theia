@@ -244,6 +244,18 @@ export interface CustomAgentsLocation {
     exists: boolean;
 }
 
+/**
+ * Result of merging the prompt overrides of the custom agents in one scope into their agent files.
+ */
+export interface CustomAgentPromptOverrideMergeReport {
+    /** The custom-agent scope, i.e. the parent of its `agents/` directory. */
+    scope: URI;
+    /** Number of agents whose prompt override was merged into their `agent.md`. */
+    merged: number;
+    /** Number of agents whose prompt override could not be merged. */
+    failed: number;
+}
+
 /** A loaded customization file, including files hidden by a higher-priority override. */
 export interface PromptFragmentCustomizationSource {
     uri: URI;
@@ -403,6 +415,23 @@ export interface PromptFragmentCustomizationService {
      * @returns The URI of the opened file, or `undefined` if no custom agent has the given id
      */
     openCustomAgentFile(agentId: string): Promise<URI | undefined>;
+
+    /**
+     * Whether any custom agent folder holds a prompt override: `prompt.prompttemplate` or
+     * `<name>_prompt.prompttemplate`, where name is the agent's `name`. A prompt override replaces
+     * the prompt in the agent's `agent.md` until it is merged with {@link mergeCustomAgentPromptOverrides}.
+     */
+    hasPendingCustomAgentPromptOverrides(): Promise<boolean>;
+
+    /**
+     * Merges the prompt overrides of all custom agents into their agent files: the body of each
+     * `agent.md` is replaced with the override's template, its header is kept, and the override is
+     * renamed to `<filename>.bak`. An agent with both overrides, or whose backup already exists, is
+     * left unchanged and counted as failed.
+     *
+     * @returns One report for each scope that holds prompt overrides
+     */
+    mergeCustomAgentPromptOverrides(): Promise<CustomAgentPromptOverrideMergeReport[]>;
 }
 
 /**

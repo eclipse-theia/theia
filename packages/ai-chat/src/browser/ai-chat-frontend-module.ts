@@ -167,6 +167,7 @@ export default new ContainerModule(bind => {
         });
     bind(AICustomAgentsFrontendApplicationContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(AICustomAgentsFrontendApplicationContribution);
+    bind(CommandContribution).toService(AICustomAgentsFrontendApplicationContribution);
 
     bind(ContextVariableLabelProvider).toSelf().inSingletonScope();
     bind(LabelProviderContribution).toService(ContextVariableLabelProvider);
