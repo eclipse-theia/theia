@@ -100,13 +100,13 @@ describe('AgentsConfigurationCategory', () => {
             (new AgentsConfigurationCategory() as any).selectAgentScopeOptions(locations).map((o: { scopeDir: URI }) => o.scopeDir.path.toString());
 
         it('keeps only the default .agents scope when no scope has an agents folder', () => {
-            const locations = [agentsDir('.agents'), agentsDir('.prompts')];
+            const locations = [agentsDir('.agents'), agentsDir('templates')];
             expect(select(locations)).to.deep.equal(['/ws/.agents']);
         });
 
         it('keeps a non-default scope that already contains an agents folder', () => {
-            const locations = [agentsDir('.agents'), existingAgentsDir('.prompts')];
-            expect(select(locations)).to.deep.equal(['/ws/.agents', '/ws/.prompts']);
+            const locations = [agentsDir('.agents'), existingAgentsDir('templates')];
+            expect(select(locations)).to.deep.equal(['/ws/.agents', '/ws/templates']);
         });
     });
 });

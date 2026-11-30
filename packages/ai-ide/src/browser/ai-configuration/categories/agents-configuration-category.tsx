@@ -371,7 +371,8 @@ export class AgentsConfigurationCategory extends CollectionCategoryRenderer impl
      * Selects the candidate creation locations from the reported `agents/` directories. A scope is
      * offered when it already contains an `agents/` folder; the preferred scope (the first one, i.e.
      * `.agents`) is always kept so a fresh workspace defaults to `.agents` without surfacing empty
-     * fallback folders such as `.prompts`.
+     * fallback folders such as a configured prompt-templates directory. Deprecated scopes (`.prompts`)
+     * are never reported as locations.
      */
     protected selectAgentScopeOptions(locations: CustomAgentsLocation[]): CustomAgentScopeOption[] {
         return locations

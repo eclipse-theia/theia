@@ -218,8 +218,12 @@ What changes for adopters:
 
 The [v1.73.0 notes](#custom-agents-reorganized-into-per-agent-folders-17523) implied that the migration turned `<agent-name>_prompt.prompttemplate` files into `prompt.prompttemplate`. It did not: it moved them into the agent folder and kept their filenames.
 
+**The workspace `.prompts/agents/` folder is deprecated.** Custom agents in `.prompts/agents/` still load in this release, and a warning is logged once per `.prompts` folder that contains agents. Move each agent folder to `.agents/agents/` in the same workspace root; `.prompts/agents/` will no longer be scanned from 1.79. The AI Configuration no longer offers `.prompts` as a location for new custom agents. When both folders hold an agent with the same id, the one in `.agents` still wins.
+
 **Adopter-facing:**
 
+- `getCustomAgentsLocations()` no longer returns the `agents/` directory of deprecated scopes (the workspace `.prompts/`), so these are not offered as creation locations.
+- The protected `DefaultPromptFragmentCustomizationService.loadCustomAgentsFromAgentsDirectory` now returns the number of agents found in the scope (`Promise<number>`) instead of `Promise<void>`. Overrides must return that count.
 - Removed from `PromptFragmentCustomizationService` and `DefaultPromptFragmentCustomizationService`: `migrateCustomAgentsYaml`, `hasPendingCustomAgentMigration` and `openCustomAgentYaml`. There is no replacement for the migration; use `createCustomAgentFile` to create agents.
 - `CustomAgentsLocation` no longer has a `kind` field. `getCustomAgentsLocations()` returns only the `agents/` directory of each scope, no `customAgents.yml` entries.
 - Removed from `DefaultPromptFragmentCustomizationService`: the `MigrationReport` type and the protected `loadCustomAgentsFromDirectory`, `warnOnceLegacyYaml`, `parseCustomAgentsYaml`, `unfoldPromptBlockScalars`, `migrateSingleScope`, `computeScopeCorrections`, `cleanupEmptyAgentFolders` and `listScopeRootPromptTemplates` members.

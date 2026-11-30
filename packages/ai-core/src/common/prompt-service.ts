@@ -378,7 +378,8 @@ export interface PromptFragmentCustomizationService {
     getCustomAgents(): Promise<CustomAgentDescription[]>;
 
     /**
-     * Gets the `agents/` directory of each custom-agent scope, in precedence order.
+     * Gets the `agents/` directory of each custom-agent scope in which new agents can be created,
+     * in precedence order. Deprecated scopes, such as the workspace `.prompts/`, are not included.
      * @returns Array of locations with their existence status
      */
     getCustomAgentsLocations(): Promise<CustomAgentsLocation[]>;
@@ -387,7 +388,7 @@ export interface PromptFragmentCustomizationService {
      * Creates a per-agent file at `<parentDirectory>/agents/<agent.id>/agent.md` from the given
      * description, then opens it. Replaces a previously existing `agent.md` for the same id.
      *
-     * @param parentDirectory The prompt-templates scope (e.g. workspace `.prompts/` or the global templates dir)
+     * @param parentDirectory The custom-agent scope (e.g. workspace `.agents/` or the global templates dir)
      * @param agent The agent description to serialize
      * @returns The URI of the created file
      */
