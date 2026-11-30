@@ -429,6 +429,13 @@ export class PreferenceServiceImpl implements PreferenceService {
         if (resolvedScope === PreferenceScope.Folder && !resourceUri) {
             throw new Error('Unable to write to Folder Settings because no resource is provided.');
         }
+        const declaredScope = this.schemaService.getSchemaProperty(preferenceName)?.scope;
+        // Workspace and folder providers omit such a value (`PreferenceScopeExclusionPolicy`), so the write would have no effect.
+        if (value !== undefined && (resolvedScope === PreferenceScope.Workspace || resolvedScope === PreferenceScope.Folder)
+            && declaredScope !== undefined && declaredScope < resolvedScope) {
+            throw new Error(`Unable to write ${preferenceName} to ${PreferenceScope[resolvedScope]} Settings. `
+                + `It can only be written to ${PreferenceScope[declaredScope]} settings.`);
+        }
         const provider = this.getProvider(resolvedScope);
         if (provider && await provider.setPreference(preferenceName, value, resourceUri, overrideIdentifier)) {
             await this.evictSessionOverride(preferenceName, resolvedScope, overrideIdentifier);
