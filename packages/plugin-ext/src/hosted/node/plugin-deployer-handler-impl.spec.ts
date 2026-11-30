@@ -1,5 +1,5 @@
 // *****************************************************************************
-// Copyright (C) 2026 Yash Kakade and others.
+// Copyright (C) 2026 Safi Seid-Ahmad, K2view and others.
 //
 // This program and the accompanying materials are made available under the
 // terms of the Eclipse Public License v. 2.0 which is available at
@@ -78,5 +78,37 @@ describe('PluginDeployerHandlerImpl', () => {
         await Promise.all(uninstall.returnValues);
         expect(uninstall.args).to.deep.equal([['foo.bar@1.0.0']]);
         expect(await fs.pathExists(builtIn)).to.equal(true);
+    });
+
+    describe('getDeployedPluginsById', () => {
+
+        function createHandler(...plugins: DeployedPlugin[]): PluginDeployerHandlerImpl {
+            const result = new PluginDeployerHandlerImpl();
+            for (const plugin of plugins) {
+                result['deployedBackendPlugins'].set(PluginIdentifiers.componentsToVersionedId(plugin.metadata.model), plugin);
+            }
+            return result;
+        }
+
+        function deployedPlugin(publisher: string, name: string, version: string): DeployedPlugin {
+            return { metadata: { model: { publisher, name, version } } } as DeployedPlugin;
+        }
+
+        it('matches the id of a deployed plugin', () => {
+            const plugin = deployedPlugin('redhat', 'java', '1.57.0');
+
+            expect(createHandler(plugin).getDeployedPluginsById('redhat.java')).to.deep.equal([plugin]);
+        });
+
+        it('matches ids case-insensitively, as dependency ids are lower-cased', () => {
+            const plugin = deployedPlugin('Dart-Code', 'dart-code', '3.100.0');
+
+            expect(createHandler(plugin).getDeployedPluginsById('dart-code.dart-code')).to.deep.equal([plugin]);
+            expect(createHandler(plugin).getDeployedPluginsById('Dart-Code.Dart-Code')).to.deep.equal([plugin]);
+        });
+
+        it('does not match other plugins', () => {
+            expect(createHandler(deployedPlugin('redhat', 'java', '1.57.0')).getDeployedPluginsById('redhat.javascript')).to.be.empty;
+        });
     });
 });
