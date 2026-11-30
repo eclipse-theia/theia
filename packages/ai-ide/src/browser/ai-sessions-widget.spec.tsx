@@ -97,8 +97,10 @@ describe('AI Sessions view filters', () => {
             expect(content().textContent).to.contain('WI-456');
             expect(content().querySelector('[data-expanded="true"]')).not.to.exist;
         } finally {
-            await React.act(async () => root.unmount());
-            widget.dispose();
+            await React.act(async () => {
+                root.unmount();
+                widget.dispose();
+            });
             model.dispose();
             container.remove();
             sinon.restore();

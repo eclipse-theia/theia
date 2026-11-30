@@ -90,7 +90,9 @@ describe('ChatSessionListService', () => {
             models = [];
             const chatService = sinon.createStubInstance(ChatServiceImpl);
             chatService.getSession.callsFake(id => sessions.find(session => session.id === id));
-            service = new TestableService(chatService, sinon.createStubInstance(ApplicationShell));
+            const shell = sinon.createStubInstance(ApplicationShell);
+            sinon.stub(shell, 'activeWidget').get(() => undefined);
+            service = new TestableService(chatService, shell);
         });
         afterEach(() => {
             models.forEach(model => model.dispose());
