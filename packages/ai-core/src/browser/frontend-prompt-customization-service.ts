@@ -57,15 +57,22 @@ const LEGACY_CUSTOM_AGENTS_FILE_NAME = 'customAgents.yml';
 export const CUSTOM_AGENT_DEFAULT_PROMPT_STEM = 'prompt';
 
 /**
+ * Workspace-relative parent folder whose `agents/` folder is deprecated as a custom-agent
+ * location. Agents there are still loaded, with a warning, but it is no longer offered as a
+ * creation location. Discovery is removed in 1.79.
+ */
+export const DEPRECATED_CUSTOM_AGENT_WORKSPACE_DIRECTORY = '.prompts';
+
+/**
  * Workspace-relative parent folders scanned for custom agents, independent of the configurable
  * prompt-templates directories. Scanning both folders mirrors the skills convention introduced
  * in #17553, but the duplicate-id precedence is intentionally inverted: here `.agents` is listed
  * first, so it becomes the default location for newly created agents and wins over `.prompts`,
  * whereas for skills `.prompts` wins over `.agents` (see `combineSkillDirectories` in
  * `skill-service.ts`). `.prompts` is retained for backward compatibility with agents authored
- * before the move to `.agents`.
+ * before the move to `.agents`; see {@link DEPRECATED_CUSTOM_AGENT_WORKSPACE_DIRECTORY}.
  */
-export const CUSTOM_AGENT_WORKSPACE_DIRECTORIES = ['.agents', '.prompts'];
+export const CUSTOM_AGENT_WORKSPACE_DIRECTORIES = ['.agents', DEPRECATED_CUSTOM_AGENT_WORKSPACE_DIRECTORY];
 
 interface CustomAgentFrontmatter {
     name: string;
@@ -244,6 +251,9 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
 
     /** `customAgents.yml` files already reported by {@link warnIfLegacyCustomAgentsFile}. */
     protected readonly warnedLegacyCustomAgentsFiles = new Set<string>();
+
+    /** Deprecated `agents/` directories already reported by {@link warnIfDeprecatedCustomAgentScope}. */
+    protected readonly warnedDeprecatedCustomAgentDirectories = new Set<string>();
 
     @postConstruct()
     protected init(): void {
@@ -1456,7 +1466,8 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
         // Process scopes in precedence order (`.agents`/`.prompts` first, global last). The map only
         // keeps the first agent seen per id, so earlier scopes win on conflicts.
         for (const scope of await this.getCustomAgentScopes()) {
-            await this.loadCustomAgentsFromAgentsDirectory(scope, agentsById);
+            const found = await this.loadCustomAgentsFromAgentsDirectory(scope, agentsById);
+            this.warnIfDeprecatedCustomAgentScope(scope, found);
             await this.warnIfLegacyCustomAgentsFile(scope);
         }
         // Note: customAgentFolderByFragmentId is intentionally not cleared here. It grows
@@ -1472,21 +1483,24 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
      * subdirectory under `agents/` defines one custom agent: the folder name is the
      * agent id (single source of truth), the file's YAML frontmatter holds the metadata,
      * and the body is the prompt text. Folders without a readable `agent.md` are skipped.
+     * @returns the number of agents found in the directory, including those whose id is already
+     * taken by an earlier scope
      */
     protected async loadCustomAgentsFromAgentsDirectory(
         parentDirectory: URI,
         agentsById: Map<string, CustomAgentDescription>
-    ): Promise<void> {
+    ): Promise<number> {
         const agentsDirURI = parentDirectory.resolve(CUSTOM_AGENTS_DIRECTORY);
         let directoryStat;
         try {
             directoryStat = await this.fileService.resolve(agentsDirURI);
         } catch {
-            return;
+            return 0;
         }
         if (!directoryStat.isDirectory || !directoryStat.children?.length) {
-            return;
+            return 0;
         }
+        let found = 0;
         for (const child of directoryStat.children) {
             if (!child.isDirectory) {
                 continue;
@@ -1495,10 +1509,12 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
             if (!agent) {
                 continue;
             }
+            found++;
             if (!agentsById.has(agent.id)) {
                 agentsById.set(agent.id, agent);
             }
         }
+        return found;
     }
 
     protected async readCustomAgentFile(agentFolderURI: URI): Promise<CustomAgentDescription | undefined> {
@@ -1600,12 +1616,47 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
     }
 
     /**
-     * Returns the `agents/` directory of every scope, existing or not. Scopes are returned in
-     * precedence order, so the first entry is the default creation target.
+     * Whether the given scope is a built-in workspace scope whose `agents/` folder is deprecated
+     * (see {@link DEPRECATED_CUSTOM_AGENT_WORKSPACE_DIRECTORY}).
+     */
+    protected isDeprecatedCustomAgentScope(scope: URI): boolean {
+        if (scope.path.base !== DEPRECATED_CUSTOM_AGENT_WORKSPACE_DIRECTORY) {
+            return false;
+        }
+        return Array.from(this.customAgentDirs).some(dirPath => URI.fromFilePath(dirPath).isEqual(scope));
+    }
+
+    /**
+     * Logs a warning, once per scope and session, when the given scope is deprecated and holds
+     * custom agents, saying they should be moved to `.agents/agents/`.
+     * @param agentCount the number of agents found in the scope
+     */
+    protected warnIfDeprecatedCustomAgentScope(scope: URI, agentCount: number): void {
+        if (agentCount === 0 || !this.isDeprecatedCustomAgentScope(scope)) {
+            return;
+        }
+        const agentsDir = scope.resolve(CUSTOM_AGENTS_DIRECTORY).toString();
+        if (this.warnedDeprecatedCustomAgentDirectories.has(agentsDir)) {
+            return;
+        }
+        this.warnedDeprecatedCustomAgentDirectories.add(agentsDir);
+        this.logger.warn(
+            `Custom agents in '${agentsDir}' are deprecated and will no longer be loaded in Theia 1.79. ` +
+            `Move each agent folder to '.agents/${CUSTOM_AGENTS_DIRECTORY}/' in the same workspace root.`
+        );
+    }
+
+    /**
+     * Returns the `agents/` directory of every scope in which new custom agents can be created,
+     * existing or not. Deprecated scopes are left out. Scopes are returned in precedence order,
+     * so the first entry is the default creation target.
      */
     async getCustomAgentsLocations(): Promise<CustomAgentsLocation[]> {
         const locations: CustomAgentsLocation[] = [];
         for (const parentDir of await this.getCustomAgentScopes()) {
+            if (this.isDeprecatedCustomAgentScope(parentDir)) {
+                continue;
+            }
             const agentsDirURI = parentDir.resolve(CUSTOM_AGENTS_DIRECTORY);
             locations.push({ uri: agentsDirURI, exists: await this.fileService.exists(agentsDirURI) });
         }
