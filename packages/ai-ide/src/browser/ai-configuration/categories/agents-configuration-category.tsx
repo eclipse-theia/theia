@@ -32,7 +32,7 @@ import {
 import { AGENT_SETTINGS_PREF } from '@theia/ai-core/lib/common/agent-preferences';
 import { LanguageModelAlias, LanguageModelAliasRegistry } from '@theia/ai-core/lib/common/language-model-alias';
 import { DEFAULT_CHAT_AGENT_PREF } from '@theia/ai-chat/lib/common/ai-chat-preferences';
-import { isChatAgent } from '@theia/ai-chat/lib/common';
+import { CustomChatAgent, isChatAgent } from '@theia/ai-chat/lib/common';
 import { GenericCapabilitiesService } from '@theia/ai-chat-ui/lib/browser/generic-capabilities-service';
 import { ChatCapabilitiesService } from '@theia/ai-chat-ui/lib/browser/chat-capabilities-service';
 import { CommandService, DisposableCollection, Emitter, Event, ILogger, MessageService, nls, URI } from '@theia/core';
@@ -307,7 +307,16 @@ export class AgentsConfigurationCategory extends CollectionCategoryRenderer impl
             revision={this.revision}
             onOpenPromptSnippet={fragmentId => ctx.navigate(PromptSnippetsConfiguration.selectionFor(fragmentId))}
             onOpenTool={toolName => ctx.navigate(AiConfigurationTools.selectionFor(toolName))}
+            onOpenAgentFile={agent instanceof CustomChatAgent ? () => this.openCustomAgentFile(agent.id) : undefined}
         />;
+    }
+
+    protected async openCustomAgentFile(agentId: string): Promise<void> {
+        try {
+            await this.promptFragmentCustomizationService.openCustomAgentFile(agentId);
+        } catch (error) {
+            this.logger.error(`Could not open the agent file of custom agent '${agentId}'`, error);
+        }
     }
 
     protected get detailServices(): AgentDetailServices {

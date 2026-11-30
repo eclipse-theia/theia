@@ -393,6 +393,16 @@ export interface PromptFragmentCustomizationService {
      * @returns The URI of the created file
      */
     createCustomAgentFile(parentDirectory: URI, agent: CustomAgentDescription): Promise<URI>;
+
+    /**
+     * Opens the agent file (`agent.md`) of the custom agent with the given id. When several scopes
+     * hold an agent with that id, the file of the agent in effect (the one from the scope with the
+     * highest precedence) is opened.
+     *
+     * @param agentId The id of the custom agent, i.e. the name of its agent folder
+     * @returns The URI of the opened file, or `undefined` if no custom agent has the given id
+     */
+    openCustomAgentFile(agentId: string): Promise<URI | undefined>;
 }
 
 /**
