@@ -109,12 +109,16 @@ export class LocalVSIXFilePluginDeployerResolver extends LocalPluginDeployerReso
     protected async replaceInDeploymentDir(sourcePath: string, extensionId: string, beforeRemove: () => Promise<unknown>): Promise<string> {
         const extensionDeploymentDir = await getExtensionDeploymentDir(this.environment, extensionId);
         const tempDir = await unpackToTempDir(this.environment, sourcePath, extensionId, this.archiveExtractor);
+        let backupParentDir: string | undefined;
         let backupDir: string | undefined;
         try {
             if (await fs.pathExists(extensionDeploymentDir)) {
                 // The backup is in a temp directory of the deployment directory: on the same file system, and not loaded as a plugin at start.
-                backupDir = path.join(await getTempDir(this.environment, TMP_DIR_PREFIX), 'previous');
-                await fs.rename(extensionDeploymentDir, backupDir);
+                backupParentDir = await getTempDir(this.environment, TMP_DIR_PREFIX);
+                const previousDir = path.join(backupParentDir, 'previous');
+                await fs.rename(extensionDeploymentDir, previousDir);
+                // Set only after the rename succeeds: until then, the deployment directory is still the installed copy.
+                backupDir = previousDir;
             }
             await beforeRemove();
             await moveToDeploymentDir(tempDir, extensionDeploymentDir, extensionId);
@@ -123,13 +127,15 @@ export class LocalVSIXFilePluginDeployerResolver extends LocalPluginDeployerReso
             if (backupDir) {
                 await fs.remove(extensionDeploymentDir);
                 await fs.rename(backupDir, extensionDeploymentDir);
-                await fs.remove(path.dirname(backupDir));
+            }
+            if (backupParentDir) {
+                await fs.remove(backupParentDir);
             }
             this.logger.error(`[${extensionId}]: could not replace "${extensionDeploymentDir}"`, e);
             throw e;
         }
-        if (backupDir) {
-            await fs.remove(path.dirname(backupDir));
+        if (backupParentDir) {
+            await fs.remove(backupParentDir);
         }
         return extensionDeploymentDir;
     }

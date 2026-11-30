@@ -216,6 +216,32 @@ describe('LocalVSIXFilePluginDeployerResolver', () => {
             expect((await fs.readdir(deploymentDir)).filter(name => name.startsWith('tmp-'))).to.be.empty;
         });
 
+        it('keeps the installed content if it cannot be moved aside', async () => {
+            await writeVsix(vsix, '1.0.0');
+            const existingFile = path.join(deploymentDirOf('1.0.0'), 'existing.txt');
+            await fs.outputFile(existingFile, 'old');
+            // Once the VSIX file is unpacked, the temp dir of the backup is created inside the installed dir.
+            // A directory cannot be moved into itself, so the rename that moves the installed dir aside fails.
+            Object.assign(resolver, {
+                environment: {
+                    getDeploymentDirUri: async () => {
+                        const unpacked = (await fs.readdir(deploymentDir)).some(name => name.startsWith('tmp-'));
+                        return FileUri.create(unpacked ? path.join(deploymentDirOf('1.0.0'), 'nested') : deploymentDir);
+                    }
+                }
+            });
+            const error = await resolveError();
+            expect(await fs.pathExists(existingFile)).to.equal(true);
+            expect(await fs.readFile(existingFile, 'utf8')).to.equal('old');
+            // The caller sees the error of the failed rename, not an error of the rollback.
+            expect(error).to.be.instanceOf(Error).with.property('syscall', 'rename');
+            expect(error).to.have.property('dest').that.contains('nested');
+            expect(undeployed).to.be.empty;
+            expect(added).to.be.empty;
+            expect((await fs.readdir(deploymentDir)).filter(name => name.startsWith('tmp-'))).to.be.empty;
+            expect(await fs.readdir(path.join(deploymentDirOf('1.0.0'), 'nested'))).to.be.empty;
+        });
+
         it('keeps the installed content if the undeploy fails', async () => {
             await writeVsix(vsix, '1.0.0');
             const existingFile = path.join(deploymentDirOf('1.0.0'), 'existing.txt');
