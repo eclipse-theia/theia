@@ -223,6 +223,19 @@ describe('Preference Service', () => {
         assert.strictEqual(prefService.get('editor.insertSpaces', { override: 'go' }), false, 'get after overridden');
     });
 
+    it('rejects writing a value to workspace or folder settings that its schema scope excludes, and allows removing it', async () => {
+        prefSchema.addSchema({ properties: { 'test.userOnly': { type: 'string', scope: PreferenceScope.User } } });
+
+        for (const [scope, resourceUri] of [[PreferenceScope.Workspace, undefined], [PreferenceScope.Folder, 'file:///folder']] as const) {
+            const error = await prefService.set('test.userOnly', 'value', scope, resourceUri).then(() => undefined, (e: Error) => e);
+            expect(error?.message).to.match(/User settings/, PreferenceScope[scope]);
+            expect(getProvider(scope).get('test.userOnly')).to.be.undefined;
+        }
+        await prefService.set('test.userOnly', undefined, PreferenceScope.Workspace);
+        await prefService.set('test.userOnly', 'value', PreferenceScope.User);
+        expect(prefService.get('test.userOnly')).to.equal('value');
+    });
+
     async function prepareServices(options?: { schema: PreferenceSchema }): Promise<{
         preferences: PreferenceServiceImpl;
         schema: PreferenceSchemaService;
@@ -231,7 +244,7 @@ describe('Preference Service', () => {
             prefService.onPreferenceChanged(event => resolve(event));
         });
         prefSchema.addSchema(options && options.schema || {
-            scope: PreferenceScope.User,
+            scope: PreferenceScope.Folder,
             properties: {
                 'editor.tabSize': {
                     type: 'number',
