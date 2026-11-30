@@ -16,6 +16,7 @@
 
 import { expect } from 'chai';
 import URI from '../uri.js';
+import { corePreferenceSchema } from '../core-preferences.js';
 import { PreferenceScope } from './preference-scope.js';
 import { PreferenceScopeExclusionPolicy } from './preference-scope-exclusion-policy.js';
 
@@ -41,4 +42,9 @@ describe('PreferenceScopeExclusionPolicy', () => {
         expect(isExcluded(PreferenceScope.Default, PreferenceScope.User)).to.be.false;
     });
 
+    it('keeps the window title in folder settings, as VS Code does', () => {
+        for (const name of ['window.title', 'window.titleSeparator']) {
+            expect(policy.isExcluded(name, { scope: PreferenceScope.Folder, configUri, property: corePreferenceSchema.properties[name] }), name).to.be.false;
+        }
+    });
 });
