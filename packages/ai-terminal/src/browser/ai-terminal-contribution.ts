@@ -29,6 +29,7 @@ import { nls } from '@theia/core/lib/common/nls';
 import { TerminalBlock, TerminalWidget } from '@theia/terminal/lib/browser/base/terminal-widget';
 import { AskAITerminalInputFactory, AskAITerminalOverlay } from './ask-ai-terminal-widget.js';
 import { ChatAgentLocation, ChatRequest, ChatService } from '@theia/ai-chat';
+import { TERMINAL_COMMAND_BLOCK, TerminalBlockReference } from './ai-terminal-command-block-variable.js';
 
 const AI_TERMINAL_COMMAND = Command.toLocalizedCommand({
     id: 'ai-terminal:open',
@@ -117,17 +118,17 @@ export class AiTerminalCommandContribution implements CommandContribution, MenuC
                     return;
                 }
                 const commandHistory = terminal.commandHistoryState?.commandHistory;
-                const terminalHistoryIndex = commandHistory?.indexOf(terminalBlock) ?? -1;
-                if (terminalHistoryIndex < 0) {
+                if (!commandHistory?.includes(terminalBlock)) {
                     return;
                 }
-                this.showInputOverlay(terminal, terminalHistoryIndex);
+                this.showInputOverlay(terminal, terminalBlock);
             },
-            isVisible: (terminalBlock?: TerminalBlock) => (!!terminalBlock?.command && !!terminalBlock?.output)
+            isVisible: (terminalBlock?: TerminalBlock, terminal?: TerminalWidget) => !!terminalBlock?.command && !!terminalBlock.output
+                && (terminal?.commandHistoryState?.commandHistory.includes(terminalBlock) ?? false)
         }));
     }
 
-    protected showInputOverlay(terminal: TerminalWidget, terminalHistoryIndex: number): void {
+    protected showInputOverlay(terminal: TerminalWidget, terminalBlock: TerminalBlock): void {
         this.cleanupInputOverlay();
         if (!(terminal instanceof TerminalWidgetImpl)) {
             return;
@@ -139,7 +140,7 @@ export class AiTerminalCommandContribution implements CommandContribution, MenuC
         );
 
         this.askAiInputOverlay.onSubmit(request => {
-            this.createNewChatSession(request, terminal, terminalHistoryIndex)
+            this.createNewChatSession(request, terminal, terminalBlock)
                 .catch(error => this.logger.error('Failed to ask AI about terminal command', error));
             this.cleanupInputOverlay();
         });
@@ -168,7 +169,7 @@ export class AiTerminalCommandContribution implements CommandContribution, MenuC
     protected async createNewChatSession(
         request: ChatRequest,
         currentTerminal: TerminalWidgetImpl,
-        terminalHistoryIndex: number
+        terminalBlock: TerminalBlock
     ): Promise<void> {
         let cwd: string | undefined;
         try {
@@ -177,8 +178,9 @@ export class AiTerminalCommandContribution implements CommandContribution, MenuC
             this.logger.warn('Could not retrieve terminal working directory', error);
         }
         const shell = await this.getTerminalShell(currentTerminal);
+        const blockReference = TerminalBlockReference.createArgString({ terminalId: currentTerminal.id, blockId: terminalBlock.id });
         const text = [
-            `#terminalCommand:${terminalHistoryIndex}`,
+            `#${TERMINAL_COMMAND_BLOCK.name}:${blockReference}`,
             '### Terminal Context',
             ...(cwd ? [`**Cwd:** ${cwd}  `] : []),
             ...(shell ? [`**Shell Type:** ${shell}`] : []),
@@ -186,7 +188,7 @@ export class AiTerminalCommandContribution implements CommandContribution, MenuC
             request.text
         ].join('\n');
         const session = this.chatService.createSession(ChatAgentLocation.Panel, { focus: true });
-        this.chatService.sendRequest(session.id, { ...request, text });
+        await this.chatService.sendRequest(session.id, { ...request, text });
     }
 
 }

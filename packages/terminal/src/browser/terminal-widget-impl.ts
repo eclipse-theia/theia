@@ -223,6 +223,7 @@ export class TerminalWidgetImpl extends TerminalWidget implements StatefulWidget
     protected enableCommandSeparator: boolean;
     protected enableCommandBlockActions: boolean;
     private _commandHistoryState?: TerminalCommandHistoryState;
+    protected nextCommandBlockId = 0;
     override get commandHistoryState(): TerminalCommandHistoryState | undefined {
         return this._commandHistoryState;
     }
@@ -557,6 +558,7 @@ export class TerminalWidgetImpl extends TerminalWidget implements StatefulWidget
         }
 
         const block: TerminalBlock = {
+            id: String(++this.nextCommandBlockId),
             command: this._commandHistoryState.currentCommand,
             output,
         };

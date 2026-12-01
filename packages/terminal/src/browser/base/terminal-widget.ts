@@ -60,6 +60,7 @@ export interface TerminalBuffer {
 }
 
 export interface TerminalBlock {
+    readonly id: string;
     readonly command: string;
     readonly output: string;
 }
