@@ -73,6 +73,7 @@ export class TerminalBlockOverlayController implements Disposable {
         this.container = container;
 
         this.toDispose.push(this.term.onResize(() => this.update()));
+        this.toDispose.push(this.term.buffer.onBufferChange(() => this.update()));
 
         const viewport = this.term.element.querySelector('.xterm-viewport');
         if (viewport) {
@@ -91,7 +92,7 @@ export class TerminalBlockOverlayController implements Disposable {
         }
         this.enabled = enabled;
         if (this.container) {
-            this.container.style.display = enabled ? '' : 'none';
+            this.container.style.display = enabled && !this.isAlternateBufferActive() ? '' : 'none';
         }
         if (!enabled) {
             for (const { element } of this.blockOverlays) {
@@ -217,10 +218,19 @@ export class TerminalBlockOverlayController implements Disposable {
         this.blockOverlays.length = 0;
     }
 
+    protected isAlternateBufferActive(): boolean {
+        return this.term.buffer.active.type === 'alternate';
+    }
+
     protected doUpdate(): void {
         if (this.disposed || !this.enabled || !this.container || !this.term.element) {
             return;
         }
+        if (this.isAlternateBufferActive()) {
+            this.container.style.display = 'none';
+            return;
+        }
+        this.container.style.display = '';
         const screen = this.term.element.querySelector('.xterm-screen') as HTMLElement | null;
         if (!screen || this.term.rows === 0) {
             return;
