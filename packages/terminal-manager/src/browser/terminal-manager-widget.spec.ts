@@ -15,8 +15,6 @@
 // *****************************************************************************
 
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
-// jsdom only provides requestAnimationFrame with pretendToBeVisual, which enableJSDOM does not set
-(globalThis as unknown as Record<string, unknown>)['requestAnimationFrame'] ??= (callback: () => void): number => setTimeout(callback, 0) as unknown as number;
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { MessageLoop, SplitLayout, SplitPanel, Widget } from '@theia/core/lib/browser/widgets/widget';
 import { TerminalCollection, TerminalWidget } from '@theia/terminal/lib/browser/base/terminal-widget';
@@ -33,6 +31,8 @@ describe('TerminalManagerWidget', () => {
     before(async () => {
         // the widget's modules need the DOM when they are loaded
         disableJSDOM = enableJSDOM();
+        // jsdom has no animation frames.
+        globalThis.requestAnimationFrame = callback => setTimeout(() => callback(Date.now())) as unknown as number;
         const { FrontendApplicationConfigProvider } = await import('@theia/core/lib/browser/frontend-application-config-provider');
         FrontendApplicationConfigProvider.set({});
         // The widget imports xterm, which probes the canvas API during module loading.
@@ -46,6 +46,7 @@ describe('TerminalManagerWidget', () => {
     });
 
     after(() => {
+        delete (globalThis as Partial<typeof globalThis>).requestAnimationFrame;
         disableJSDOM();
     });
 
