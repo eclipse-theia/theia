@@ -15,8 +15,6 @@
 // *****************************************************************************
 
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
-// jsdom only provides requestAnimationFrame with pretendToBeVisual, which enableJSDOM does not set
-(globalThis as unknown as Record<string, unknown>)['requestAnimationFrame'] ??= (callback: () => void): number => setTimeout(callback, 0) as unknown as number;
 const disableJSDOM = enableJSDOM();
 
 import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/frontend-application-config-provider';
@@ -34,8 +32,11 @@ describe('TerminalManagerWidget', () => {
     let disable: () => void;
     before(() => {
         disable = enableJSDOM();
+        // jsdom has no animation frames.
+        globalThis.requestAnimationFrame = callback => setTimeout(() => callback(Date.now())) as unknown as number;
     });
     after(() => {
+        delete (globalThis as Partial<typeof globalThis>).requestAnimationFrame;
         disable();
     });
 
