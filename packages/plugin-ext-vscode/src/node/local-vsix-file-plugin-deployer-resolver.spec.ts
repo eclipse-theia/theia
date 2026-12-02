@@ -220,26 +220,25 @@ describe('LocalVSIXFilePluginDeployerResolver', () => {
             await writeVsix(vsix, '1.0.0');
             const existingFile = path.join(deploymentDirOf('1.0.0'), 'existing.txt');
             await fs.outputFile(existingFile, 'old');
-            // Once the VSIX file is unpacked, the temp dir of the backup is created inside the installed dir.
-            // A directory cannot be moved into itself, so the rename that moves the installed dir aside fails.
+            // Fail the move like a locked directory on Windows. A real EPERM rename is not usable here:
+            // graceful-fs retries it on Windows for up to 60 seconds while the target does not exist.
+            const renameError = Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM', syscall: 'rename' });
+            let backupDir: string | undefined;
             Object.assign(resolver, {
-                environment: {
-                    getDeploymentDirUri: async () => {
-                        const unpacked = (await fs.readdir(deploymentDir)).some(name => name.startsWith('tmp-'));
-                        return FileUri.create(unpacked ? path.join(deploymentDirOf('1.0.0'), 'nested') : deploymentDir);
-                    }
+                moveAside: async (_: string, to: string) => {
+                    backupDir = to;
+                    throw renameError;
                 }
             });
             const error = await resolveError();
-            expect(await fs.pathExists(existingFile)).to.equal(true);
             expect(await fs.readFile(existingFile, 'utf8')).to.equal('old');
-            // The caller sees the error of the failed rename, not an error of the rollback.
-            expect(error).to.be.instanceOf(Error).with.property('syscall', 'rename');
-            expect(error).to.have.property('dest').that.contains('nested');
+            // The caller sees the error of the failed move, not an error of the rollback.
+            expect(error).to.equal(renameError);
             expect(undeployed).to.be.empty;
             expect(added).to.be.empty;
+            expect(backupDir).to.not.equal(undefined);
+            expect(await fs.pathExists(path.dirname(backupDir!))).to.equal(false);
             expect((await fs.readdir(deploymentDir)).filter(name => name.startsWith('tmp-'))).to.be.empty;
-            expect(await fs.readdir(path.join(deploymentDirOf('1.0.0'), 'nested'))).to.be.empty;
         });
 
         it('keeps the installed content if the undeploy fails', async () => {

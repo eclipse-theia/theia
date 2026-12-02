@@ -116,7 +116,7 @@ export class LocalVSIXFilePluginDeployerResolver extends LocalPluginDeployerReso
                 // The backup is in a temp directory of the deployment directory: on the same file system, and not loaded as a plugin at start.
                 backupParentDir = await getTempDir(this.environment, TMP_DIR_PREFIX);
                 const previousDir = path.join(backupParentDir, 'previous');
-                await fs.rename(extensionDeploymentDir, previousDir);
+                await this.moveAside(extensionDeploymentDir, previousDir);
                 // Set only after the rename succeeds: until then, the deployment directory is still the installed copy.
                 backupDir = previousDir;
             }
@@ -138,5 +138,13 @@ export class LocalVSIXFilePluginDeployerResolver extends LocalPluginDeployerReso
             await fs.remove(backupParentDir);
         }
         return extensionDeploymentDir;
+    }
+
+    /**
+     * Moves the installed deployment directory of an extension to `backupDir`, before it is replaced.
+     * If this fails, the installed directory stays in place.
+     */
+    protected async moveAside(extensionDeploymentDir: string, backupDir: string): Promise<void> {
+        await fs.rename(extensionDeploymentDir, backupDir);
     }
 }
