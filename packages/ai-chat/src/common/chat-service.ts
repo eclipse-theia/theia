@@ -40,10 +40,12 @@ import {
 import { ChatRequestParser } from './chat-request-parser.js';
 import { ChatSessionNamingService } from './chat-session-naming-service.js';
 import { ParsedChatRequest, ParsedChatRequestAgentPart } from './parsed-chat-request.js';
-import { ChatSessionIndex, ChatSessionStore } from './chat-session-store.js';
+import { ChatModelWithMetadata, ChatSessionIndex, ChatSessionStore } from './chat-session-store.js';
 import { ChatContentDeserializerRegistry } from './chat-content-deserializer.js';
 import { ChangeSetDeserializationContext, ChangeSetElementDeserializerRegistry } from './change-set-element-deserializer.js';
-import { SerializableChangeSetElement, SerializedChatModel, SerializableParsedRequest } from './chat-model-serialization.js';
+import {
+    CHAT_DATA_VERSION, ChatSessionImportInfo, SerializableChangeSetElement, SerializedChatData, SerializedChatModel, SerializableParsedRequest
+} from './chat-model-serialization.js';
 import debounce from '@theia/core/shared/lodash.debounce';
 
 // Re-export for backward compatibility
@@ -94,6 +96,8 @@ export interface ChatSession {
     rootSessionId?: string;
     /** ID of the immediate parent session that delegated this one. Undefined for top-level sessions. */
     parentSessionId?: string;
+    /** Set when the session was imported from an exported archive. */
+    importedFrom?: ChatSessionImportInfo;
 }
 
 export interface ActiveSessionChangedEvent {
@@ -177,6 +181,18 @@ export interface ChatService {
      * Check if there are persisted sessions available.
      */
     hasPersistedSessions(): Promise<boolean>;
+    /**
+     * Serialized data of the given session followed by all sessions below it in the delegation chain.
+     * Loaded sessions are serialized from their current state, others are read from the session store.
+     * Rejects if the session does not exist.
+     */
+    getSerializedSessionTree(sessionId: string): Promise<SerializedChatData[]>;
+    /**
+     * Registers the given sessions as new sessions and stores them. The data must already carry the
+     * session IDs to use; a session ID that is already known is rejected. Either all sessions are
+     * registered or none; rejects if storing fails.
+     */
+    importSessions(sessions: SerializedChatData[]): Promise<ChatSession[]>;
 }
 
 interface ChatSessionInternal extends ChatSession {
@@ -536,7 +552,8 @@ export class ChatServiceImpl implements ChatService {
             lastInteraction: session.lastInteraction?.getTime(),
             hasError,
             rootSessionId: session.rootSessionId,
-            parentSessionId: session.parentSessionId
+            parentSessionId: session.parentSessionId,
+            importedFrom: session.importedFrom
         }).catch(error => {
             this.logger.error('Failed to store chat sessions', error);
         });
@@ -593,8 +610,24 @@ export class ChatServiceImpl implements ChatService {
             version: serialized.version
         });
 
+        const session = await this.registerSerializedSession(serialized);
+
+        this.logger.debug('Session successfully restored and registered', { sessionId, title: session.title });
+
+        return session;
+    }
+
+    /**
+     * Creates a session from serialized data, registers it, sets up auto-save and fires the `created` event.
+     */
+    protected async registerSerializedSession(serialized: SerializedChatData): Promise<ChatSessionInternal> {
         const model = new MutableChatModel(serialized.model);
-        await this.restoreSessionData(model, serialized.model);
+        try {
+            await this.restoreSessionData(model, serialized.model);
+        } catch (error) {
+            model.dispose();
+            throw error;
+        }
 
         // Determine pinned agent (hidden agents included — a restored pin, like a live one,
         // is an explicit choice; see getPinnedAgent)
@@ -602,26 +635,140 @@ export class ChatServiceImpl implements ChatService {
             ? this.chatAgentService.getAgent(serialized.pinnedAgentId, true)
             : undefined;
 
-        // Register as session
         const session: ChatSessionInternal = {
-            id: sessionId,
+            id: serialized.model.sessionId,
             title: serialized.title,
             lastInteraction: new Date(serialized.saveDate),
             model,
             isActive: false,
             pinnedAgent,
             rootSessionId: serialized.rootSessionId,
-            parentSessionId: serialized.parentSessionId
+            parentSessionId: serialized.parentSessionId,
+            importedFrom: serialized.importedFrom
         };
         session.model.rootSessionId = serialized.rootSessionId;
         session.model.parentSessionId = serialized.parentSessionId;
         this._sessions.push(session);
         this.setupAutoSaveForSession(session);
         this.onSessionEventEmitter.fire({ type: 'created', sessionId: session.id });
-
-        this.logger.debug('Session successfully restored and registered', { sessionId, title: session.title });
-
         return session;
+    }
+
+    async getSerializedSessionTree(sessionId: string): Promise<SerializedChatData[]> {
+        const root = await this.getSerializedSession(sessionId);
+        if (!root) {
+            throw new Error(`Chat session '${sessionId}' does not exist.`);
+        }
+        const result: SerializedChatData[] = [root];
+        const visited = new Set<string>([sessionId]);
+        const queue = [sessionId];
+        while (queue.length > 0) {
+            const currentId = queue.shift()!;
+            for (const childId of await this.collectChildSessionIds(currentId)) {
+                if (visited.has(childId)) {
+                    continue;
+                }
+                visited.add(childId);
+                queue.push(childId);
+                const data = await this.getSerializedSession(childId);
+                if (data) {
+                    result.push(data);
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * IDs of the sessions whose parent or root session is the given one, from loaded sessions and the persisted index.
+     */
+    protected async collectChildSessionIds(sessionId: string): Promise<Set<string>> {
+        const childIds = new Set<string>();
+        for (const s of this._sessions) {
+            if (s.parentSessionId === sessionId || s.rootSessionId === sessionId) {
+                childIds.add(s.id);
+            }
+        }
+        if (this.sessionStore) {
+            const index = await this.sessionStore.getSessionIndex();
+            for (const metadata of Object.values(index)) {
+                if (metadata.parentSessionId === sessionId || metadata.rootSessionId === sessionId) {
+                    childIds.add(metadata.sessionId);
+                }
+            }
+        }
+        return childIds;
+    }
+
+    protected async getSerializedSession(sessionId: string): Promise<SerializedChatData | undefined> {
+        const session = this.getSession(sessionId);
+        if (session) {
+            return {
+                version: CHAT_DATA_VERSION,
+                title: session.title,
+                pinnedAgentId: session.pinnedAgent?.id,
+                saveDate: (session.lastInteraction ?? new Date()).getTime(),
+                rootSessionId: session.rootSessionId,
+                parentSessionId: session.parentSessionId,
+                importedFrom: session.importedFrom,
+                model: session.model.toSerializable()
+            };
+        }
+        return this.sessionStore?.readSession(sessionId);
+    }
+
+    async importSessions(sessions: SerializedChatData[]): Promise<ChatSession[]> {
+        if (sessions.length === 0) {
+            return [];
+        }
+        const ids = new Set<string>();
+        const persisted = this.sessionStore ? await this.sessionStore.getSessionIndex() : {};
+        for (const serialized of sessions) {
+            const id = serialized.model.sessionId;
+            if (ids.has(id) || this.getSession(id) || persisted[id]) {
+                throw new Error(`Chat session '${id}' already exists.`);
+            }
+            ids.add(id);
+        }
+
+        const registered: ChatSessionInternal[] = [];
+        let storing = false;
+        try {
+            for (const serialized of sessions) {
+                registered.push(await this.registerSerializedSession(serialized));
+            }
+            if (this.sessionStore) {
+                storing = true;
+                await this.sessionStore.storeSessions(...registered.map((session, i): ChatModelWithMetadata => {
+                    const lastRequest = session.model.getRequests().at(-1);
+                    return {
+                        model: session.model,
+                        title: session.title,
+                        pinnedAgentId: session.pinnedAgent?.id,
+                        lastInteraction: sessions[i].saveDate,
+                        hasError: lastRequest?.response.isComplete === true && lastRequest?.response.isError === true,
+                        rootSessionId: session.rootSessionId,
+                        parentSessionId: session.parentSessionId,
+                        importedFrom: session.importedFrom
+                    };
+                }));
+            }
+        } catch (error) {
+            for (const session of registered) {
+                const index = this._sessions.indexOf(session);
+                if (index !== -1) {
+                    this._sessions.splice(index, 1);
+                }
+                session.model.dispose();
+                this.onSessionEventEmitter.fire({ type: 'deleted', sessionId: session.id });
+            }
+            if (storing) {
+                // The store may have written some of the sessions before it failed.
+                await Promise.all(sessions.map(serialized => this.sessionStore?.deleteSession(serialized.model.sessionId).catch(() => undefined)));
+            }
+            throw error;
+        }
+        return registered;
     }
 
     async getPersistedSessions(): Promise<ChatSessionIndex> {
@@ -745,7 +892,7 @@ export class ChatServiceImpl implements ChatService {
 
         for (const elem of elements) {
             const restoredElement = await this.changeSetElementDeserializerRegistry.deserialize(elem, context);
-            restoredElements.push(restoredElement);
+            restoredElements.push(elem.readOnly === true ? this.enforceReadOnly(restoredElement) : restoredElement);
         }
 
         // Add elements to the request's changeset
@@ -755,5 +902,29 @@ export class ChatServiceImpl implements ChatService {
         } else {
             this.logger.warn('Request has no changeset, cannot restore elements', { requestId: requestModel.id });
         }
+    }
+
+    /**
+     * Makes sure that an element restored from a read-only serialized element can be neither applied nor reverted,
+     * whatever its kind: it reports `readOnly`, exposes no `apply` and no `revert`, and serializes with `readOnly: true`.
+     * All other members are those of the given element.
+     */
+    protected enforceReadOnly(element: ChangeSetElement): ChangeSetElement {
+        return new Proxy(element, {
+            get: (target, property, receiver) => {
+                if (property === 'readOnly') {
+                    return true;
+                }
+                if (property === 'apply' || property === 'revert') {
+                    return undefined;
+                }
+                const value = Reflect.get(target, property, receiver);
+                if (property === 'toSerializable' && typeof value === 'function') {
+                    return (): SerializableChangeSetElement => ({ ...value.call(receiver), readOnly: true });
+                }
+                return value;
+            },
+            has: (target, property) => property !== 'apply' && property !== 'revert' && Reflect.has(target, property)
+        });
     }
 }

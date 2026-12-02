@@ -1306,11 +1306,23 @@ button.agent-chip:focus-visible {
 }
 
 .theia-chat-session-item-subtitle {
+  display: flex;
+  min-width: 0;
   color: var(--theia-descriptionForeground);
   font-size: var(--theia-ui-font-size0);
   white-space: nowrap;
+}
+
+.theia-chat-session-item-subtitle-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Stays visible when the rest of the subtitle is cut off. */
+.theia-chat-session-item-imported {
+  flex-shrink: 0;
+  white-space: pre;
 }
 
 .theia-chat-session-item:focus-within .theia-chat-session-item-subtitle,

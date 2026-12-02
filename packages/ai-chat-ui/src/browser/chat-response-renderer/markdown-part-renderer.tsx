@@ -28,7 +28,7 @@ import * as markdownitemoji from '@theia/core/shared/markdown-it-emoji';
 import * as DOMPurify from '@theia/core/shared/dompurify';
 import { MarkdownString } from '@theia/core/lib/common/markdown-rendering';
 import { OpenerService, open } from '@theia/core/lib/browser';
-import { URI } from '@theia/core';
+import { nls, URI } from '@theia/core';
 import {
     blockExternalResources,
     BLOCKED_RESOURCE_ALLOW_CLASS,
@@ -36,6 +36,22 @@ import {
     BLOCKED_RESOURCE_WRAPPER_CLASS,
     restoreBlockedResource
 } from './block-external-resources.js';
+
+/**
+ * Marks an element that shows the content of an imported chat. Links inside it that would run a command are not opened.
+ */
+export const IMPORTED_CHAT_CONTENT_CLASS = 'theia-imported-chat-content';
+
+const COMMAND_SCHEME = 'command';
+
+/** Whether the link runs a command. A link that cannot be parsed is not opened as a command either. */
+function isCommandLink(href: string): boolean {
+    try {
+        return new URI(href).scheme.toLowerCase() === COMMAND_SCHEME;
+    } catch {
+        return false;
+    }
+}
 
 export interface MarkdownRenderProps {
     text: string | MarkdownString;
@@ -152,6 +168,14 @@ export const useMarkdownRendering = (
             ref.current.removeChild(ref.current.firstChild);
         }
         ref?.current?.appendChild(host);
+        const inImportedChat = !!ref.current?.closest(`.${IMPORTED_CHAT_CONTENT_CLASS}`);
+        if (inImportedChat) {
+            host.querySelectorAll('a[href]').forEach(anchor => {
+                if (isCommandLink(anchor.getAttribute('href')!)) {
+                    anchor.setAttribute('title', nls.localize('theia/ai/chat-ui/command-part-renderer/importedCommandDisabled', 'Commands of imported chats cannot be run.'));
+                }
+            });
+        }
 
         // intercept link clicks to use the Theia OpenerService instead of the default browser behavior
         const handleClick = (event: MouseEvent) => {
@@ -182,6 +206,11 @@ export const useMarkdownRendering = (
             if (target && target.tagName.toUpperCase() === 'A') {
                 const href = target.getAttribute('href') ?? target.getAttribute('xlink:href');
                 if (href) {
+                    // The content of an imported chat comes from a file, so its command links are not run.
+                    if (isCommandLink(href) && ref.current?.closest(`.${IMPORTED_CHAT_CONTENT_CLASS}`)) {
+                        event.preventDefault();
+                        return;
+                    }
                     open(openerService, new URI(href));
                     event.preventDefault();
                 }

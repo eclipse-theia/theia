@@ -508,7 +508,8 @@ export class ReplaceContentInFileFunctionHelper {
 
     private findExistingChangeElement(changeSet: ChangeSet, fileUri: URI): ChangeSetFileElement | undefined {
         const element = changeSet.getElementByURI(fileUri);
-        if (element instanceof ChangeSetFileElement) {
+        // A read-only element (e.g. of an imported chat) is no base for new changes and no pending change.
+        if (element instanceof ChangeSetFileElement && !element.readOnly) {
             return element;
         }
     }

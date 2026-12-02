@@ -3162,8 +3162,8 @@ function toUiElement(element: ChangeSetElement,
         additionalInfo: element.additionalInfo ?? labelProvider.getDetails(element.uri),
         additionalInfoSuffixIcon: decoratorService.getAdditionalInfoSuffixIcon(element),
         openChange: element?.openChange?.bind(element),
-        apply: element.state !== 'applied' ? element?.apply?.bind(element) : undefined,
-        revert: element.state === 'applied' || element.state === 'stale' ? element?.revert?.bind(element) : undefined,
+        apply: !element.readOnly && element.state !== 'applied' ? element?.apply?.bind(element) : undefined,
+        revert: !element.readOnly && (element.state === 'applied' || element.state === 'stale') ? element?.revert?.bind(element) : undefined,
         delete: () => onDeleteChangeSetElement(element.uri)
     } satisfies ChangeSetUIElement);
 }

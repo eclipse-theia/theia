@@ -152,7 +152,10 @@ export class ChangeSetFileElement implements ChangeSetElement {
     }
 
     protected async obtainOriginalContent(): Promise<void> {
-        this._originalContent = this.elementProps.originalState ?? await this.changeSetFileService.read(this.uri);
+        // A read-only element shows only the content it was created with and never takes content from the file on disk.
+        this._originalContent = this.readOnly
+            ? this.elementProps.originalState ?? ''
+            : this.elementProps.originalState ?? await this.changeSetFileService.read(this.uri);
         if (this._readOnlyResource) {
             this.readOnlyResource.update({ contents: this._originalContent ?? '' });
         }
@@ -163,8 +166,9 @@ export class ChangeSetFileElement implements ChangeSetElement {
     }
 
     protected listenForOriginalFileChanges(): void {
-        if (this.elementProps.originalState) {
-            // if we have an original state, we are not interested in the original file on disk but always use `originalState`
+        if (this.elementProps.originalState || this.readOnly) {
+            // if we have an original state, we are not interested in the original file on disk but always use `originalState`;
+            // a read-only element never takes content from the file on disk
             return;
         }
         this.toDispose.push(this.fileService.onDidFilesChange(async event => {
@@ -217,7 +221,8 @@ export class ChangeSetFileElement implements ChangeSetElement {
     protected get changeResource(): ConfigurableMutableReferenceResource {
         if (!this._changeResource) {
             this._changeResource = this.getInMemoryUri(createChangeSetFileUri(this.elementProps.chatSessionId, this.uri));
-            this._changeResource.update({ autosaveable: false, contents: this.targetState });
+            // The resource is shared per session and file, so the flag is always set to reset it after a read-only element.
+            this._changeResource.update({ autosaveable: false, contents: this.targetState, readOnly: this.readOnly ? true : undefined });
             this.applyCodeActionsToTargetState();
             this.toDispose.push(this._changeResource);
         }
@@ -257,6 +262,10 @@ export class ChangeSetFileElement implements ChangeSetElement {
 
     get type(): 'add' | 'modify' | 'delete' | undefined {
         return this.elementProps.type;
+    }
+
+    get readOnly(): boolean {
+        return !!this.elementProps.readOnly;
     }
 
     get data(): { [key: string]: unknown; } | undefined {
@@ -301,6 +310,7 @@ export class ChangeSetFileElement implements ChangeSetElement {
     }
 
     async apply(contents?: string): Promise<void> {
+        if (this.readOnly) { return; }
         await this.ensureInitialized();
         if (!await this.confirm('Apply')) { return; }
 
@@ -316,6 +326,7 @@ export class ChangeSetFileElement implements ChangeSetElement {
     }
 
     async writeChanges(contents?: string): Promise<void> {
+        if (this.readOnly) { return; }
         await this.changeSetFileService.writeFrom(this.changedUri, this.uri, contents ?? this.targetState);
         this.state = 'applied';
     }
@@ -325,6 +336,7 @@ export class ChangeSetFileElement implements ChangeSetElement {
      * applying edits, and running code actions on save.
      */
     protected async applyChangesWithMonaco(contents?: string): Promise<void> {
+        if (this.readOnly) { return; }
         let modelReference: IReference<MonacoEditorModel> | undefined;
         try {
             modelReference = await this.monacoTextModelService.createModelReference(this.uri);
@@ -441,7 +453,8 @@ export class ChangeSetFileElement implements ChangeSetElement {
     onShow(): void {
         this.changeResource.update({
             contents: this.targetState,
-            onSave: async content => {
+            readOnly: this.readOnly ? true : undefined,
+            onSave: this.readOnly ? undefined : async content => {
                 // Use Monaco utilities when saving from the change resource
                 await this.applyChangesWithMonaco(content);
             }
@@ -449,6 +462,7 @@ export class ChangeSetFileElement implements ChangeSetElement {
     }
 
     async revert(): Promise<void> {
+        if (this.readOnly) { return; }
         await this.ensureInitialized();
         if (!await this.confirm('Revert')) { return; }
         this.state = 'pending';
@@ -484,6 +498,7 @@ export class ChangeSetFileElement implements ChangeSetElement {
             additionalInfo: this.additionalInfo,
             state: this.state,
             type: this.type,
+            ...(this.readOnly ? { readOnly: true } : {}),
             data: {
                 ...this.data,
                 targetState: this.elementProps.targetState,

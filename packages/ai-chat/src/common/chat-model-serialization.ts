@@ -15,6 +15,7 @@
 // *****************************************************************************
 
 import { GenericCapabilitySelections } from '@theia/ai-core';
+import { nls } from '@theia/core';
 import { ChatAgentLocation } from './chat-agents.js';
 import { ChatSessionSettings, ResponseTokenUsage } from './chat-model.js';
 
@@ -26,6 +27,8 @@ export interface SerializableChangeSetElement {
     additionalInfo?: string;
     state?: 'pending' | 'applied' | 'stale';
     type?: 'add' | 'modify' | 'delete';
+    /** If true, the element cannot be applied or reverted. */
+    readOnly?: boolean;
     data?: { [key: string]: unknown };
 }
 
@@ -212,6 +215,30 @@ export interface SerializedChatData {
     rootSessionId?: string;
     /** ID of the immediate parent session that delegated this one. */
     parentSessionId?: string;
+    /** Set when the session was imported from an exported archive. */
+    importedFrom?: ChatSessionImportInfo;
+}
+
+/**
+ * Describes where an imported chat session came from.
+ */
+export interface ChatSessionImportInfo {
+    applicationName?: string;
+    applicationVersion?: string;
+    /** ISO 8601 instant at which the archive was exported. */
+    exportDate: string;
+    originalSessionId: string;
+}
+
+export namespace ChatSessionImportInfo {
+    /** User-facing marker text, e.g. "Imported from Source App 1.2.3". */
+    export function label(info: ChatSessionImportInfo): string {
+        if (!info.applicationName) {
+            return nls.localize('theia/ai/chat/imported', 'Imported');
+        }
+        const nameAndVersion = info.applicationVersion ? `${info.applicationName} ${info.applicationVersion}` : info.applicationName;
+        return nls.localize('theia/ai/chat/importedFrom', 'Imported from {0}', nameAndVersion);
+    }
 }
 
 export interface SerializableChatsData {

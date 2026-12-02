@@ -2466,3 +2466,36 @@ details.theia-tool-confirmation-args>summary::marker {
   margin-top: 4px;
   white-space: pre-wrap;
 }
+
+.theia-chat-session-export-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 480px;
+}
+
+.theia-chat-session-export-notice {
+  margin: 0;
+}
+
+.theia-chat-session-export-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.theia-chat-session-import-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.theia-chat-session-import-dialog p {
+  margin: 0;
+}
+
+.theia-chat-session-archive-file-input {
+  display: none;
+}
