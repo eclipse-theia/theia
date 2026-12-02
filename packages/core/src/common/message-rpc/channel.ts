@@ -156,6 +156,8 @@ export enum MessageTypes {
 export class ChannelMultiplexer implements Disposable {
     private pendingOpen: Map<string, { resolve: (channel: ForwardingChannel) => void, reject: (err: Error) => void }> = new Map();
     protected openChannels: Map<string, ForwardingChannel> = new Map();
+    /** The deliveries held for channels that are being announced, by channel id. */
+    protected heldDeliveries: Map<string, (() => void)[]> = new Map();
 
     protected readonly onOpenChannelEmitter = new Emitter<{ id: string, channel: Channel }>();
     get onDidOpenChannel(): Event<{ id: string, channel: Channel }> {
@@ -223,9 +225,38 @@ export class ChannelMultiplexer implements Disposable {
             this.pendingOpen.delete(id);
             this.openChannels.set(id, channel);
             pending.resolve(channel);
-            this.onOpenChannelEmitter.fire({ id, channel });
+            this.fireOpenChannel(id, channel);
         } else {
             console.error(`not expecting ack-open on for ${id}`);
+        }
+    }
+
+    /**
+     * Announces an opened channel, after `beforeAnnouncing` if given. What arrives for the channel meanwhile, such as
+     * the reply to a message that a listener sends on it, is delivered after the listeners, in the order it arrived.
+     */
+    protected fireOpenChannel(id: string, channel: ForwardingChannel, beforeAnnouncing?: () => void): void {
+        const deliveries: (() => void)[] = [];
+        this.heldDeliveries.set(id, deliveries);
+        try {
+            beforeAnnouncing?.();
+            this.onOpenChannelEmitter.fire({ id, channel });
+        } finally {
+            // a delivery that arrives while the held ones run is queued behind them
+            while (deliveries.length) {
+                deliveries.shift()!();
+            }
+            this.heldDeliveries.delete(id);
+        }
+    }
+
+    /** Holds the delivery while the channel's deliveries are held, otherwise runs it. */
+    protected deliver(id: string, delivery: () => void): void {
+        const deliveries = this.heldDeliveries.get(id);
+        if (deliveries) {
+            deliveries.push(delivery);
+        } else {
+            delivery();
         }
     }
 
@@ -238,26 +269,30 @@ export class ChannelMultiplexer implements Disposable {
                 // edge case: both sides try to open a channel at the same time.
                 pending.resolve(channel);
             }
-            this.underlyingChannel.getWriteBuffer().writeUint8(MessageTypes.AckOpen).writeString(id).commit();
-            this.onOpenChannelEmitter.fire({ id, channel });
+            // the other side may write on the channel as soon as it has the acknowledgement, before it is announced here
+            this.fireOpenChannel(id, channel, () => this.underlyingChannel.getWriteBuffer().writeUint8(MessageTypes.AckOpen).writeString(id).commit());
         } else {
             console.error(`channel already open: ${id}`);
         }
     }
 
     protected handleClose(id: string): void {
-        const channel = this.openChannels.get(id);
-        if (channel) {
-            channel.onCloseEmitter.fire({ reason: 'Channel has been closed from the remote side' });
-            this.openChannels.delete(id);
-        }
+        this.deliver(id, () => {
+            const channel = this.openChannels.get(id);
+            if (channel) {
+                channel.onCloseEmitter.fire({ reason: 'Channel has been closed from the remote side' });
+                this.openChannels.delete(id);
+            }
+        });
     }
 
     protected handleData(id: string, data: ReadBuffer): void {
-        const channel = this.openChannels.get(id);
-        if (channel) {
-            channel.onMessageEmitter.fire(() => data.sliceAtReadPosition());
-        }
+        this.deliver(id, () => {
+            const channel = this.openChannels.get(id);
+            if (channel) {
+                channel.onMessageEmitter.fire(() => data.sliceAtReadPosition());
+            }
+        });
     }
 
     protected createChannel(id: string): ForwardingChannel {

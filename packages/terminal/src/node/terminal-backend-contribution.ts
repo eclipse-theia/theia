@@ -43,6 +43,15 @@ export class TerminalBackendContribution implements MessagingService.Contributio
                     termProcess.write(e().readString());
                 });
 
+                // Send the output buffered so far in one message, ahead of the output that follows, so that
+                // the frontend can replay all of it at the size it was produced for before it resizes the terminal.
+                // The message is sent even when nothing is buffered, as the frontend fits the terminal after it.
+                let history = '';
+                for (let chunk = output.read(); typeof chunk === 'string'; chunk = output.read()) {
+                    history += chunk;
+                }
+                channel.getWriteBuffer().writeString(history).commit();
+
                 const buffer = new StringBufferingStream();
                 buffer.onData(chunk => {
                     channel.getWriteBuffer().writeString(chunk).commit();

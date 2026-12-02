@@ -75,6 +75,97 @@ describe('ServiceConnectionProvider', () => {
         expect(opened).to.have.lengthOf(1);
     });
 
+    it('listens to a channel before the message that the backend writes as the channel opens', async () => {
+        const messages: string[] = [];
+        provider.listen('/services/replay', (_, channel) => channel.onMessage(message => messages.push(message().readString())), false);
+
+        // The pipe delivers synchronously, as one Socket.IO polling response delivers the acknowledgement and the message.
+        const connection = new ChannelPipe();
+        new ChannelMultiplexer(connection.right).onDidOpenChannel(({ channel }) => channel.getWriteBuffer().writeString('replay').commit());
+        connections.fire(connection.left);
+        await wait(0);
+
+        expect(messages).to.deep.equal(['replay']);
+    });
+
+    /** Connects to a backend that records what happens on the channels it opens. */
+    const connectRecording = async (): Promise<string[]> => {
+        const events: string[] = [];
+        const connection = new ChannelPipe();
+        new ChannelMultiplexer(connection.right).onDidOpenChannel(({ channel }) => {
+            events.push('open');
+            channel.onMessage(message => events.push(message().readString()));
+            channel.onClose(() => events.push('close'));
+        });
+        connections.fire(connection.left);
+        await wait(0);
+        return events;
+    };
+
+    it('delivers a message that the handler writes as soon as the channel opens', async () => {
+        provider.listen('/services/request', (_, channel) => channel.getWriteBuffer().writeString('request').commit(), false);
+
+        expect(await connectRecording()).to.deep.equal(['open', 'request']);
+    });
+
+    it('delivers the close of a channel that the handler closes as soon as the channel opens', async () => {
+        provider.listen('/services/closed', (_, channel) => channel.close(), false);
+
+        expect(await connectRecording()).to.deep.equal(['open', 'close']);
+    });
+
+    /**
+     * Connects to a backend that writes the given messages as a channel opens, replies 'current' to a 'request'
+     * and closes the channel on a 'close' request.
+     */
+    const connectReplying = async (...messagesOnOpen: string[]): Promise<void> => {
+        const connection = new ChannelPipe();
+        new ChannelMultiplexer(connection.right).onDidOpenChannel(({ channel }) => {
+            channel.onMessage(message => {
+                const request = message().readString();
+                if (request === 'request') {
+                    channel.getWriteBuffer().writeString('current').commit();
+                } else if (request === 'close') {
+                    channel.close();
+                }
+            });
+            messagesOnOpen.forEach(message => channel.getWriteBuffer().writeString(message).commit());
+        });
+        connections.fire(connection.left);
+        await wait(0);
+    };
+
+    it('delivers the reply to a message that the handler writes after what the backend wrote as the channel opened', async () => {
+        const messages: string[] = [];
+        provider.listen('/services/snapshot', (_, channel) => {
+            channel.onMessage(message => messages.push(message().readString()));
+            channel.getWriteBuffer().writeString('request').commit();
+        }, false);
+
+        await connectReplying('snapshot');
+
+        expect(messages).to.deep.equal(['snapshot', 'current']);
+    });
+
+    it('delivers the reply to a message sent while the first of the held messages is handled after the others', async () => {
+        const events: string[] = [];
+        provider.listen('/services/snapshots', (_, channel) => {
+            channel.onMessage(message => {
+                const data = message().readString();
+                events.push(data);
+                if (data === 'snapshot') {
+                    channel.getWriteBuffer().writeString('request').commit();
+                    channel.getWriteBuffer().writeString('close').commit();
+                }
+            });
+            channel.onClose(() => events.push('close'));
+        }, false);
+
+        await connectReplying('snapshot', 'snapshot2');
+
+        expect(events).to.deep.equal(['snapshot', 'snapshot2', 'current', 'close']);
+    });
+
     it('does not announce another open when an interrupted open is not to be repeated', async () => {
         provider.listen('/services/once', (_, channel) => opened.push(channel), false);
 
