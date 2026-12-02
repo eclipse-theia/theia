@@ -20,7 +20,10 @@ export const VSXExtensionsUpdateService = Symbol('VSXExtensionsUpdateService');
 export interface VSXExtensionsUpdateService {
     /** Fires when the result of `getOutdatedIds()` or a latest version changes. */
     readonly onDidChange: Event<void>;
-    /** Queries the registry. Resolves to `false` when the run was aborted. Concurrent calls share one run. Never rejects. */
+    /**
+     * Queries the registry. Resolves to `false` when a lookup failed or the registry could not be reached, so that
+     * not every extension was checked. Concurrent calls share one run. Never rejects.
+     */
     checkForUpdates(): Promise<boolean>;
     getLatestVersion(extensionId: string): string | undefined;
     isOutdated(extensionId: string): boolean;

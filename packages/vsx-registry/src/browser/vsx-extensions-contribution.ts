@@ -523,11 +523,12 @@ export class VSXExtensionsContribution extends AbstractViewContribution<VSXExten
     protected async checkForUpdates(): Promise<void> {
         const completed = await this.progressService.withProgress('', 'extensions', () => this.updateService.checkForUpdates());
         if (!completed) {
-            this.messageService.warn(nls.localize('theia/vsx-registry/updateCheckFailed', 'Could not check for extension updates.'));
-        } else if (this.updateService.getOutdatedIds().length === 0) {
-            this.messageService.info(nls.localizeByDefault('All extensions are up to date.'));
-        } else {
+            this.messageService.warn(nls.localize('theia/vsx-registry/updateCheckFailed', 'Could not check all extensions for updates.'));
+        }
+        if (this.updateService.getOutdatedIds().length > 0) {
             await this.showOutdatedExtensions();
+        } else if (completed) {
+            this.messageService.info(nls.localizeByDefault('All extensions are up to date.'));
         }
     }
 

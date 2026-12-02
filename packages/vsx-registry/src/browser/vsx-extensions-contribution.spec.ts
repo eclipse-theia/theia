@@ -173,12 +173,22 @@ describe('VSXExtensionsContribution: extension updates', () => {
         expect(fixture.search.query).to.equal('');
     });
 
-    it('Check for Extension Updates warns when the check was aborted', async () => {
+    it('Check for Extension Updates warns when not every extension was checked', async () => {
         const fixture = createFixture();
         fixture.checkResult = false;
         await fixture.handler(VSXExtensionsCommands.CHECK_FOR_UPDATES.id).execute();
-        expect(fixture.warnings).to.deep.equal(['Could not check for extension updates.']);
+        expect(fixture.warnings).to.deep.equal(['Could not check all extensions for updates.']);
+        expect(fixture.infos).to.deep.equal([]);
         expect(fixture.search.query).to.equal('');
+    });
+
+    it('Check for Extension Updates shows the updates it found although not every extension was checked', async () => {
+        const fixture = createFixture();
+        fixture.checkResult = false;
+        fixture.outdatedIds = ['a.b'];
+        await fixture.handler(VSXExtensionsCommands.CHECK_FOR_UPDATES.id).execute();
+        expect(fixture.warnings).to.deep.equal(['Could not check all extensions for updates.']);
+        expect(fixture.search.query).to.equal('@outdated');
     });
 
     it('Check for Extension Updates shows the outdated section otherwise', async () => {
@@ -186,6 +196,8 @@ describe('VSXExtensionsContribution: extension updates', () => {
         fixture.outdatedIds = ['a.b'];
         await fixture.handler(VSXExtensionsCommands.CHECK_FOR_UPDATES.id).execute();
         expect(fixture.search.query).to.equal('@outdated');
+        expect(fixture.infos).to.deep.equal([]);
+        expect(fixture.warnings).to.deep.equal([]);
     });
 
     it('Show Outdated Extensions shows the outdated section', async () => {
