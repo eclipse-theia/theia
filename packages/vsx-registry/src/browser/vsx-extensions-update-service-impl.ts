@@ -98,22 +98,28 @@ export class VSXExtensionsUpdateServiceImpl implements VSXExtensionsUpdateServic
     protected async doCheckForUpdates(): Promise<boolean> {
         let completed = false;
         let versionsChanged = false;
-        let aborted = false;
         try {
             await this.model.ready;
             const targetPlatform = await this.applicationServer.getApplicationPlatform() as VSXTargetPlatform;
             const ids = this.getCheckedIds();
             const abortThreshold = Math.min(VSXExtensionsUpdateServiceImpl.MAX_CONSECUTIVE_FAILURES, ids.length);
+            let successes = 0;
+            let failures = 0;
             let consecutiveFailures = 0;
             let next = 0;
+            // A registry that cannot be reached rejects every lookup. Once a lookup was answered, a rejection only
+            // concerns its own extension, e.g. one that the registry answers with an error.
+            const unreachable = (): boolean => successes === 0 && consecutiveFailures >= abortThreshold;
             const worker = async (): Promise<void> => {
-                while (next < ids.length && !aborted) {
+                while (next < ids.length && !unreachable()) {
                     const id = ids[next++];
                     try {
                         const latest = await this.registryService.findLatestCompatibleExtension(
                             { extensionId: id, includeAllVersions: true, targetPlatform },
-                            { includePreRelease: false }
+                            // older versions cannot be an update, so the lookup may stop at the installed one
+                            { includePreRelease: false, newerThan: this.getHighestInstalledVersion(id) }
                         );
+                        successes++;
                         consecutiveFailures = 0;
                         if (latest && !latest.error && latest.version) {
                             if (this.latestVersions.get(id) !== latest.version) {
@@ -125,15 +131,14 @@ export class VSXExtensionsUpdateServiceImpl implements VSXExtensionsUpdateServic
                         }
                     } catch (error) {
                         this.logger.debug(`Could not look up the latest version of '${id}'`, error);
-                        if (++consecutiveFailures >= abortThreshold) {
-                            aborted = true;
-                        }
+                        failures++;
+                        consecutiveFailures++;
                     }
                 }
             };
             const workerCount = Math.min(VSXExtensionsUpdateServiceImpl.MAX_CONCURRENT_LOOKUPS, ids.length);
             await Promise.all(Array.from({ length: workerCount }, worker));
-            completed = !aborted;
+            completed = next >= ids.length && failures === 0;
         } catch (error) {
             this.logger.debug('Checking for extension updates failed', error);
         }
@@ -141,7 +146,10 @@ export class VSXExtensionsUpdateServiceImpl implements VSXExtensionsUpdateServic
         return completed;
     }
 
-    /** Unversioned ids of the installed extensions that are neither built-in nor pending uninstallation. */
+    /**
+     * Unversioned ids of the installed extensions that are neither built-in nor pending uninstallation.
+     * An extension with a version that is not valid semver cannot be compared and is left out as well.
+     */
     protected getCheckedIds(): string[] {
         const ids = new Set<string>();
         for (const versionedId of this.model.installed) {
@@ -150,7 +158,13 @@ export class VSXExtensionsUpdateServiceImpl implements VSXExtensionsUpdateServic
                 ids.add(id);
             }
         }
-        return [...ids].filter(id => this.getInstalledVersions(id, false).length > 0);
+        return [...ids].filter(id => this.getInstalledVersions(id, false).length > 0
+            && this.getInstalledVersions(id, true).every(version => semver.valid(version)));
+    }
+
+    /** The highest installed version of an extension, including versions pending uninstallation. */
+    protected getHighestInstalledVersion(id: string): string | undefined {
+        return semver.rsort(this.getInstalledVersions(id, true).filter(version => semver.valid(version)))[0];
     }
 
     /** The installed versions of an extension, optionally including those pending uninstallation. */

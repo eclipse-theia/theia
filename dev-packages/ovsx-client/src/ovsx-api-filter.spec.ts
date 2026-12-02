@@ -129,6 +129,24 @@ describe('OVSXApiFilterImpl', () => {
             expect(queries.slice(0, 3).map(q => q.offset)).to.deep.equal([0, 5, 15]);
         });
 
+        it('advances by the returned count when a registry caps its page size', async () => {
+            const all = [...[7, 6, 5, 4, 3, 2, 1].map(minor => extension(`2.${minor}.0`, true)), extension('1.0.0', false)];
+            const queries: VSXQueryOptions[] = [];
+            const client: OVSXClient = {
+                search: async () => { throw new Error('not implemented'); },
+                query: async queryOptions => {
+                    queries.push({ ...queryOptions });
+                    const offset = queryOptions?.offset ?? 0;
+                    // the registry never returns more than three entries
+                    return { offset, totalSize: all.length, extensions: all.slice(offset, offset + Math.min(queryOptions?.size ?? 3, 3)) };
+                }
+            };
+            const filter = new OVSXApiFilterImpl(client, '1.100.0');
+            const result = await filter.findLatestCompatibleExtension(query, { includePreRelease: false });
+            expect(result?.version).to.equal('1.0.0');
+            expect(queries.map(q => q.offset)).to.deep.equal([0, 3, 6]);
+        });
+
         it('stops when a page is empty although more are announced', async () => {
             const queries: VSXQueryOptions[] = [];
             const client: OVSXClient = {
@@ -142,6 +160,44 @@ describe('OVSXApiFilterImpl', () => {
             const result = await filter.findLatestCompatibleExtension(query);
             expect(result).to.equal(undefined);
             expect(queries.map(q => q.offset)).to.deep.equal([0]);
+        });
+    });
+
+    describe('newerThan', () => {
+
+        it('returns a version that is newer', async () => {
+            const { filter } = createFilter([extension('2.0.0', false), extension('1.0.0', false)]);
+            const result = await filter.findLatestCompatibleExtension(query, { newerThan: '1.0.0' });
+            expect(result?.version).to.equal('2.0.0');
+        });
+
+        it('returns undefined when the latest compatible version is not newer', async () => {
+            const { filter } = createFilter([extension('2.0.0', false), extension('1.0.0', false)]);
+            expect(await filter.findLatestCompatibleExtension(query, { newerThan: '2.0.0' })).to.equal(undefined);
+            expect(await filter.findLatestCompatibleExtension(query, { newerThan: '3.0.0' })).to.equal(undefined);
+        });
+
+        it('stops paging once it reaches a version that is not newer', async () => {
+            const preReleases = Array.from({ length: 40 }, (_, index) => extension(`2.${40 - index}.0`, true));
+            const { client, filter } = createFilter(preReleases);
+            const result = await filter.findLatestCompatibleExtension(query, { includePreRelease: false, newerThan: '2.38.0' });
+            expect(result).to.equal(undefined);
+            // 2.40.0 - 2.36.0 are on the first page, which already contains 2.38.0
+            expect(client.queries.map(q => q.offset)).to.deep.equal([0]);
+        });
+
+        it('keeps paging while all versions are newer', async () => {
+            const preReleases = Array.from({ length: 12 }, (_, index) => extension(`2.${12 - index}.0`, true));
+            const { client, filter } = createFilter([...preReleases, extension('1.5.0', false)]);
+            const result = await filter.findLatestCompatibleExtension(query, { includePreRelease: false, newerThan: '1.0.0' });
+            expect(result?.version).to.equal('1.5.0');
+            expect(client.queries.map(q => q.offset)).to.deep.equal([0, 5]);
+        });
+
+        it('ignores a bound that is not a valid version', async () => {
+            const { filter } = createFilter([extension('2.0.0', false)]);
+            const result = await filter.findLatestCompatibleExtension(query, { newerThan: 'not-a-version' });
+            expect(result?.version).to.equal('2.0.0');
         });
     });
 });

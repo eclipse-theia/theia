@@ -54,7 +54,7 @@ describe('VSXExtensionsUpdateService', () => {
     let builtIns: Set<string>;
     let uninstalled: Set<string>;
     let results: Map<string, VSXExtensionRaw | Error | undefined>;
-    let lookups: { query: { extensionId?: string; targetPlatform?: string }; options?: { includePreRelease?: boolean } }[];
+    let lookups: { query: { extensionId?: string; targetPlatform?: string }; options?: { includePreRelease?: boolean; newerThan?: string } }[];
     let installCalls: unknown[][];
     let installError: Error | undefined;
     let platformError: Error | undefined;
@@ -95,7 +95,7 @@ describe('VSXExtensionsUpdateService', () => {
             ready: Promise.resolve()
         };
         const registry = {
-            findLatestCompatibleExtension: async (query: { extensionId?: string; targetPlatform?: string }, options?: { includePreRelease?: boolean }) => {
+            findLatestCompatibleExtension: async (query: { extensionId?: string; targetPlatform?: string }, options?: { includePreRelease?: boolean; newerThan?: string }) => {
                 lookups.push({ query, options });
                 const id = query.extensionId!;
                 inFlight++;
@@ -162,12 +162,19 @@ describe('VSXExtensionsUpdateService', () => {
         expect(service.isOutdated('a.b')).to.be.true;
     });
 
-    it('passes includePreRelease: false and the target platform', async () => {
+    it('passes includePreRelease: false, the installed version and the target platform', async () => {
         installed = ['a.b@1.0.0'];
         await service.checkForUpdates();
         expect(lookups).to.have.length(1);
         expect(lookups[0].query).to.deep.equal({ extensionId: 'a.b', includeAllVersions: true, targetPlatform: 'linux-x64' });
-        expect(lookups[0].options).to.deep.equal({ includePreRelease: false });
+        expect(lookups[0].options).to.deep.equal({ includePreRelease: false, newerThan: '1.0.0' });
+    });
+
+    it('limits the lookup to versions newer than the highest installed one', async () => {
+        installed = ['a.b@1.9.0', 'a.b@1.10.0', 'a.b@1.2.0'];
+        uninstalled.add('a.b@1.10.0');
+        await service.checkForUpdates();
+        expect(lookups[0].options?.newerThan).to.equal('1.10.0');
     });
 
     it('does not query built-in extensions', async () => {
@@ -208,6 +215,8 @@ describe('VSXExtensionsUpdateService', () => {
         results.set('c.d', raw('c.d', 'bar'));
         await service.checkForUpdates();
         expect(service.getOutdatedIds()).to.deep.equal([]);
+        // an extension whose installed version cannot be compared is not looked up at all
+        expect(lookups.map(l => l.query.extensionId)).to.deep.equal(['c.d']);
     });
 
     it('is not outdated once the new version is installed next to the old one', async () => {
@@ -228,12 +237,33 @@ describe('VSXExtensionsUpdateService', () => {
         expect(service.getLatestVersion('c.d')).to.be.undefined;
     });
 
-    it('continues after a single rejected lookup', async () => {
+    it('continues after a rejected lookup and reports that not everything was checked', async () => {
         installed = ['a.b@1.0.0', 'c.d@1.0.0'];
         results.set('a.b', new Error('boom'));
         results.set('c.d', raw('c.d', '2.0.0'));
-        expect(await service.checkForUpdates()).to.be.true;
+        expect(await service.checkForUpdates()).to.be.false;
         expect(service.getOutdatedIds()).to.deep.equal(['c.d']);
+    });
+
+    it('reports a rejected lookup that is not followed by another one', async () => {
+        installed = ['a.b@1.0.0', 'c.d@1.0.0', 'e.f@1.0.0', 'g.h@1.0.0', 'i.j@1.0.0'];
+        results.set('c.d', new Error('boom'));
+        results.set('g.h', new Error('boom'));
+        expect(await service.checkForUpdates()).to.be.false;
+        expect(lookups).to.have.length(5);
+    });
+
+    it('keeps checking the other extensions when three of them are always rejected', async () => {
+        const rejected = ['a.b', 'c.d', 'e.f'];
+        const answered = ['g.h', 'i.j', 'k.l', 'm.n', 'o.p', 'q.r'];
+        installed = [...rejected, ...answered].map(id => `${id}@1.0.0`);
+        rejected.forEach(id => results.set(id, new Error('unknown extension')));
+        results.set('g.h', raw('g.h', '2.0.0'));
+        results.set('q.r', raw('q.r', '2.0.0'));
+        expect(await service.checkForUpdates()).to.be.false;
+        // the three rejections come first, while a lookup that gets answered is still running
+        expect(lookups).to.have.length(9);
+        expect(service.getOutdatedIds()).to.deep.equal(['g.h', 'q.r']);
     });
 
     it('resolves false when the only lookup is rejected', async () => {
@@ -249,11 +279,12 @@ describe('VSXExtensionsUpdateService', () => {
         expect(await service.checkForUpdates()).to.be.false;
     });
 
-    it('resolves true when one of two lookups is rejected and the other resolves', async () => {
+    it('resolves false when one of two lookups is rejected and the other resolves', async () => {
         installed = ['a.b@1.0.0', 'c.d@1.0.0'];
         results.set('a.b', new Error('boom'));
         results.set('c.d', raw('c.d', '1.0.0'));
-        expect(await service.checkForUpdates()).to.be.true;
+        expect(await service.checkForUpdates()).to.be.false;
+        expect(lookups).to.have.length(2);
     });
 
     it('resolves false when the application platform cannot be determined', async () => {
@@ -263,7 +294,7 @@ describe('VSXExtensionsUpdateService', () => {
         expect(lookups).to.have.length(0);
     });
 
-    it('aborts after three consecutive rejections and keeps results of earlier runs', async () => {
+    it('stops after three consecutive rejections when no lookup was answered and keeps results of earlier runs', async () => {
         installed = ['a.b@1.0.0'];
         results.set('a.b', raw('a.b', '2.0.0'));
         await service.checkForUpdates();
@@ -279,12 +310,13 @@ describe('VSXExtensionsUpdateService', () => {
         expect(service.getOutdatedIds()).to.deep.equal(['a.b']);
     });
 
-    it('stays aborted when a lookup that was already running succeeds afterwards', async () => {
+    it('goes on when a lookup that was already running is answered after three rejections', async () => {
         const ids = Array.from({ length: 10 }, (_, i) => `p.e${i}`);
         installed = ids.map(id => `${id}@1.0.0`);
         deferred = new Map();
         const flush = () => new Promise(resolve => setTimeout(resolve, 0));
-        const run = service.checkForUpdates();
+        let settled = false;
+        const run = service.checkForUpdates().finally(() => settled = true);
         await flush();
         expect(lookups).to.have.length(4);
         deferred.get('p.e0')!.reject(new Error('boom'));
@@ -293,11 +325,21 @@ describe('VSXExtensionsUpdateService', () => {
         expect(lookups).to.have.length(6);
         deferred.get('p.e2')!.reject(new Error('boom'));
         await flush();
-        deferred.get('p.e3')!.resolve(raw('p.e3', '2.0.0'));
-        deferred.get('p.e4')!.resolve(undefined);
-        deferred.get('p.e5')!.resolve(undefined);
-        expect(await run).to.be.false;
+        // nothing was answered yet: the worker of p.e2 does not start another lookup
         expect(lookups).to.have.length(6);
+        const answered = new Set(['p.e0', 'p.e1', 'p.e2']);
+        while (!settled) {
+            for (const [id, entry] of deferred) {
+                if (!answered.has(id)) {
+                    answered.add(id);
+                    entry.resolve(id === 'p.e3' ? raw(id, '2.0.0') : undefined);
+                }
+            }
+            await flush();
+        }
+        expect(await run).to.be.false;
+        expect(lookups).to.have.length(10);
+        expect(service.getOutdatedIds()).to.deep.equal(['p.e3']);
     });
 
     it('removes a cached entry when the registry no longer offers the extension', async () => {
@@ -322,7 +364,7 @@ describe('VSXExtensionsUpdateService', () => {
         results.set('c.d', raw('c.d', '1.0.0'));
         await service.checkForUpdates();
         results.set('a.b', new Error('boom'));
-        expect(await service.checkForUpdates()).to.be.true;
+        expect(await service.checkForUpdates()).to.be.false;
         expect(service.getLatestVersion('a.b')).to.equal('1.1.0');
         expect(service.getOutdatedIds()).to.deep.equal(['a.b']);
     });

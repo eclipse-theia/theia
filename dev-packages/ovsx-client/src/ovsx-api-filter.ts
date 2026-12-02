@@ -27,6 +27,11 @@ export type OVSXApiFilterProvider = () => Promise<OVSXApiFilter>;
 export interface OVSXFindOptions {
     /** Whether pre-release versions may be returned. Defaults to `true`. */
     includePreRelease?: boolean;
+    /**
+     * Only a version newer than this one is of interest. An equal or older version is not returned,
+     * and paging stops as soon as such a version is reached, since versions are listed newest first.
+     */
+    newerThan?: string;
 }
 
 export const OVSXApiFilter = Symbol('OVSXApiFilter');
@@ -87,11 +92,15 @@ export class OVSXApiFilterImpl implements OVSXApiFilter {
             const results = await this.client.query(queryOptions);
             const compatibleExtension = this.getLatestCompatibleExtension(results.extensions, options);
             if (compatibleExtension) {
-                return compatibleExtension;
+                return this.isNewerThan(compatibleExtension.version, options?.newerThan) ? compatibleExtension : undefined;
             }
-            // Advance by the requested page size: a router client merges several registries into up to
-            // `registries x size` entries, so counting the returned entries would skip entries in each registry
-            offset += size;
+            if (results.extensions.some(extension => !this.isNewerThan(extension.version, options?.newerThan))) {
+                // the remaining versions are older still
+                return undefined;
+            }
+            // Advance by the entries of this page, but by no more than the requested size: a router client merges
+            // several registries into up to `registries x size` entries, while a registry may cap its page size
+            offset += Math.min(results.extensions.length, size);
             // Continue querying if there are more extensions available
             loop = results.extensions.length > 0 && results.totalSize > offset;
             // Adjust the size to fetch more extensions next time
@@ -145,6 +154,21 @@ export class OVSXApiFilterImpl implements OVSXApiFilter {
             return false;
         }
         return semver.gte(versionA, versionB);
+    }
+
+    /**
+     * @returns whether `version` is newer than `bound`. Without a bound, or when either of them is not a valid version, `true`.
+     */
+    protected isNewerThan(version: string, bound: string | undefined): boolean {
+        if (bound === undefined) {
+            return true;
+        }
+        const cleanVersion = semver.clean(version);
+        const cleanBound = semver.clean(bound);
+        if (!cleanVersion || !cleanBound) {
+            return true;
+        }
+        return semver.gt(cleanVersion, cleanBound);
     }
 
     protected supportedVscodeApiSatisfies(vscodeApiRange: string): boolean {
