@@ -313,8 +313,23 @@ export class DebugVariable extends ExpressionContainer {
         this.namedVariables = response.body.namedVariables;
         this.indexedVariables = response.body.indexedVariables;
         this.elements = undefined;
-        this.session.currentFrame?.forgetScopes();
+        if (this.belongsToExpression) {
+            // The Variables view shows other instances of this variable, so it has to fetch them again to show the new value.
+            this.session.currentFrame?.forgetScopes();
+        }
         this.session['fireDidChange']();
+    }
+
+    /**
+     * Whether this variable is a child of an evaluated expression, e.g. a watch expression,
+     * rather than of a scope of the current stack frame.
+     */
+    protected get belongsToExpression(): boolean {
+        let container: ExpressionContainer = this.parent;
+        while (container instanceof DebugVariable) {
+            container = container.parent;
+        }
+        return container instanceof ExpressionItem;
     }
 
     get supportCopyValue(): boolean {
