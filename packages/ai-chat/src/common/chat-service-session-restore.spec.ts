@@ -147,6 +147,18 @@ describe('ChatService Session Restore', () => {
         chatService = createChatService(store);
     });
 
+    it('should register a session under the id it was restored by, also if the stored data names another id', async () => {
+        const storedUnder = 'stored-under-another-id';
+
+        const first = await chatService.getOrRestoreSession(storedUnder);
+        const second = await chatService.getOrRestoreSession(storedUnder);
+
+        expect(first?.id).to.equal(storedUnder);
+        expect(second).to.equal(first);
+        expect(chatService.getSessions()).to.have.lengthOf(1);
+        expect(store.readCount).to.equal(1);
+    });
+
     it('should register a session only once when restored concurrently', async () => {
         const [first, second] = await Promise.all([
             chatService.getOrRestoreSession(restoredId),

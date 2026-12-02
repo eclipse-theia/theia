@@ -14,6 +14,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { CHAT_SESSION_ARCHIVE_MAX_BYTES, ChatSessionArchiveError } from '@theia/ai-chat';
 import { environment, nls } from '@theia/core';
 import { BinaryBuffer } from '@theia/core/lib/common/buffer';
 import { inject, injectable } from '@theia/core/shared/inversify';
@@ -73,10 +74,27 @@ export class ChatSessionArchiveFileAccessImpl implements ChatSessionArchiveFileA
             if (!uri) {
                 return undefined;
             }
+            const stat = await this.fileService.resolve(uri, { resolveMetadata: true });
+            this.checkSize(stat.size);
             const file = await this.fileService.readFile(uri);
             return file.value.buffer;
         }
         return this.pickInBrowser();
+    }
+
+    /** Upper limit for the size of a file that is read for import. */
+    protected get maxBytes(): number {
+        return CHAT_SESSION_ARCHIVE_MAX_BYTES;
+    }
+
+    /**
+     * Rejects a file that is too large to be an archive, before its content is read into memory.
+     * @throws ChatSessionArchiveError
+     */
+    protected checkSize(size: number): void {
+        if (size > this.maxBytes) {
+            throw new ChatSessionArchiveError('tooLarge', 'The archive is too large.');
+        }
     }
 
     protected download(fileName: string, content: Uint8Array): void {
@@ -105,6 +123,12 @@ export class ChatSessionArchiveFileAccessImpl implements ChatSessionArchiveFileA
                 const file = input.files?.[0];
                 if (!file) {
                     resolve(undefined);
+                    return;
+                }
+                try {
+                    this.checkSize(file.size);
+                } catch (error) {
+                    reject(error);
                     return;
                 }
                 file.arrayBuffer().then(buffer => resolve(new Uint8Array(buffer)), reject);

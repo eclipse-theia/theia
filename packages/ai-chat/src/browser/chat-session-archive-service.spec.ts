@@ -249,6 +249,23 @@ describe('ChatSessionArchiveService', () => {
             expectReason(() => service.readArchive(zipSync(files)), 'invalidContent');
         });
 
+        it('reports another format version before it reads the archive by the known layout', async () => {
+            const files = unzipSync((await service.exportSession(A, { includeModelLog: false })).content);
+            // A later format may list and place the sessions differently.
+            const manifest = { formatVersion: 2, chatDataVersion: CHAT_DATA_VERSION, chats: [{ id: A, path: `chats/${A}.json` }] };
+            expectReason(() => service.readArchive(zipSync({ 'manifest.json': strToU8(JSON.stringify(manifest)), [`chats/${A}.json`]: files[`sessions/${A}.json`] })),
+                'unsupportedFormat');
+        });
+
+        it('reports a newer chat data version before it reads the sessions', async () => {
+            const files = unzipSync((await service.exportSession(A, { includeModelLog: false })).content);
+            const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json']));
+            manifest.chatDataVersion = CHAT_DATA_VERSION + 1;
+            files['manifest.json'] = strToU8(JSON.stringify(manifest));
+            delete files[`sessions/${B}.json`];
+            expectReason(() => service.readArchive(zipSync(files)), 'newerDataVersion');
+        });
+
         it('rejects a manifest file reference outside the known layout', async () => {
             const files = unzipSync((await service.exportSession(A, { includeModelLog: false })).content);
             const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json']));

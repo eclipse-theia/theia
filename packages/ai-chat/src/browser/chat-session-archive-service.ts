@@ -194,6 +194,8 @@ export class ChatSessionArchiveServiceImpl implements ChatSessionArchiveService 
             throw new ChatSessionArchiveError('notAnArchive', 'The file is not a chat session archive: manifest.json is missing.');
         }
         const manifest = this.parseJson(manifestContent, CHAT_SESSION_ARCHIVE_MANIFEST_FILE);
+        // The layout depends on the versions, so an archive of another version is reported as such, not as damaged.
+        this.validateManifestVersions(manifest);
         if (!isRecord(manifest) || !Array.isArray(manifest.sessions)) {
             throw new ChatSessionArchiveError('invalidContent', 'The manifest is malformed.');
         }
@@ -285,6 +287,14 @@ export class ChatSessionArchiveServiceImpl implements ChatSessionArchiveService 
         } catch (error) {
             throw error instanceof ChatSessionArchiveError ? error : new ChatSessionArchiveError('invalidContent', 'The archive content is invalid.');
         }
+    }
+
+    /**
+     * Checks the versions of a manifest read from an untrusted file, before the archive is read by its layout.
+     * @throws ChatSessionArchiveError
+     */
+    protected validateManifestVersions(manifest: unknown): void {
+        ChatSessionArchive.validateVersions(manifest);
     }
 
     /**
