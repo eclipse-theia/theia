@@ -307,7 +307,9 @@ export class DebugFrontendApplicationContribution extends AbstractViewContributi
             DebugCommands.EDIT_WATCH_EXPRESSION,
             DebugCommands.SET_WATCH_VALUE,
             DebugCommands.SET_VARIABLE_VALUE,
-            DebugCommands.COPY_WATCH_EXPRESSION_VALUE
+            DebugCommands.COPY_WATCH_EXPRESSION_VALUE,
+            DebugCommands.COPY_VARIABLE_VALUE,
+            DebugCommands.COPY_VARIABLE_AS_EXPRESSION
         );
         registerMenuActions(DebugWatchWidget.REMOVE_MENU,
             DebugCommands.REMOVE_WATCH_EXPRESSION,
