@@ -197,7 +197,8 @@ export class ChatSessionListService implements UnreadStateProvider {
                 pinnedAgentId: session.pinnedAgent?.id,
                 hasError: session.model.status === 'failed',
                 rootSessionId: session.rootSessionId,
-                parentSessionId: session.parentSessionId
+                parentSessionId: session.parentSessionId,
+                importedFrom: session.importedFrom
             }));
         const restored = this._persistedSessions.filter(metadata => !activeIds.has(metadata.sessionId));
         return { active, restored };

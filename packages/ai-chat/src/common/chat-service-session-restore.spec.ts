@@ -187,4 +187,11 @@ describe('ChatService Session Restore', () => {
         expect(session).to.not.be.undefined;
         expect(session!.id).to.equal(restoredId);
     });
+
+    it('should restore the import information of an imported session', async () => {
+        const importedFrom = { applicationName: 'Source App', applicationVersion: '1.2.3', exportDate: '2026-12-02T12:15:30.000Z', originalSessionId: 'old-id' };
+        store.serialized = { ...store.serialized!, importedFrom };
+        const session = await chatService.getOrRestoreSession(restoredId);
+        expect(session!.importedFrom).to.deep.equal(importedFrom);
+    });
 });

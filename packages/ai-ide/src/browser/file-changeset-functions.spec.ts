@@ -329,6 +329,50 @@ describe('File Changeset Functions Cancellation Tests', () => {
         });
     });
 
+    describe('existing read-only change set elements', () => {
+        const createExistingElement = (readOnly: boolean): ChangeSetFileElement => Object.assign(Object.create(ChangeSetFileElement.prototype), {
+            elementProps: {
+                uri: new URI('file:///workspace/test.txt'),
+                chatSessionId: 'test-session-id',
+                requestId: 'imported-request',
+                targetState: 'archived content',
+                readOnly
+            }
+        });
+        const useExistingElement = (element: ChangeSetFileElement): void => {
+            mockCtx.request.session.changeSet.getElementByURI = () => element;
+        };
+
+        it('builds new replacements on the file, not on a read-only element', async () => {
+            useExistingElement(createExistingElement(true));
+            const result = await container.get(ReplaceContentInFileFunctionHelper).createChangesetFromToolCall(
+                JSON.stringify({ path: 'test.txt', replacements: [{ oldContent: 'test', newContent: 'changed' }] }), mockCtx);
+            expect(result).to.not.contain('error');
+            expect(createdElements).to.have.length(1);
+            expect(createdElements[0].targetState).to.equal('changed content');
+        });
+
+        it('still builds new replacements on an element that is not read-only', async () => {
+            useExistingElement(createExistingElement(false));
+            await container.get(ReplaceContentInFileFunctionHelper).createChangesetFromToolCall(
+                JSON.stringify({ path: 'test.txt', replacements: [{ oldContent: 'archived', newContent: 'changed' }] }), mockCtx);
+            expect(createdElements).to.have.length(1);
+            expect(createdElements[0].targetState).to.equal('changed content');
+        });
+
+        it('does not report a read-only element as pending changes', async () => {
+            useExistingElement(createExistingElement(true));
+            const result = await container.get(GetProposedFileState).getTool().handler(JSON.stringify({ path: 'test.txt' }), mockCtx);
+            expect(result).to.equal('File test.txt has no pending changes. Original content:\n\ntest content');
+        });
+
+        it('reports an element that is not read-only as pending changes', async () => {
+            useExistingElement(createExistingElement(false));
+            const result = await container.get(GetProposedFileState).getTool().handler(JSON.stringify({ path: 'test.txt' }), mockCtx);
+            expect(result).to.equal('File test.txt has pending changes. Proposed content:\n\narchived content');
+        });
+    });
+
     describe('write content size guard', () => {
         it('WriteFileContent rejects content exceeding the maximum write size', async () => {
             preferenceValues[WRITE_CONTENT_MAX_SIZE_KB_PREF] = 1;

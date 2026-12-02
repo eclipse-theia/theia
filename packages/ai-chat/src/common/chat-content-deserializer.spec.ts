@@ -24,6 +24,7 @@ import {
 } from './chat-content-deserializer.js';
 import {
     CodeChatResponseContentImpl,
+    CommandChatResponseContent,
     ErrorChatResponseContentImpl,
     HorizontalLayoutChatResponseContentImpl,
     InformationalChatResponseContentImpl,
@@ -459,6 +460,20 @@ describe('Chat Content Serialization', () => {
             expect(deserialized.kind).to.equal('question');
             expect(deserialized.asString?.()).to.include('Question: What is your choice?');
             expect(deserialized.asString?.()).to.include('No answer');
+        });
+    });
+
+    describe('CommandChatResponseContentImpl', () => {
+        it('should restore and re-serialize the disabled flag of command content', async () => {
+            const content = await registry.deserialize({ kind: 'command', data: { commandId: 'some.command', arguments: [1], disabled: true } });
+            expect((content as CommandChatResponseContent).disabled).to.be.true;
+            expect(content.toSerializable!().data).to.deep.include({ commandId: 'some.command', disabled: true });
+        });
+
+        it('should leave command content enabled when the flag is absent', async () => {
+            const content = await registry.deserialize({ kind: 'command', data: { commandId: 'some.command' } });
+            expect((content as CommandChatResponseContent).disabled).to.not.be.true;
+            expect(content.toSerializable!().data).to.not.have.property('disabled');
         });
     });
 

@@ -20,7 +20,7 @@ import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/front
 FrontendApplicationConfigProvider.set({});
 import { expect } from 'chai';
 import { Emitter } from '@theia/core';
-import { ChatAgentLocation, ChatService, ChatSession, ChatSessionMetadata, ChatSessionStatus } from '@theia/ai-chat';
+import { ChatAgentLocation, ChatService, ChatSession, ChatSessionImportInfo, ChatSessionMetadata, ChatSessionStatus } from '@theia/ai-chat';
 import { ChatViewWidget } from '@theia/ai-chat-ui/lib/browser/chat-view-widget';
 import { ApplicationShell, Widget } from '@theia/core/lib/browser';
 import { ChatSessionListService } from './chat-session-list-service.js';
@@ -257,6 +257,7 @@ describe('ChatSessionListService', () => {
             pinnedAgentId?: string;
             location?: ChatAgentLocation;
             status?: ChatSessionStatus;
+            importedFrom?: ChatSessionImportInfo;
         }): ChatSession {
             return {
                 id,
@@ -264,6 +265,7 @@ describe('ChatSessionListService', () => {
                 isActive: false,
                 lastInteraction: opts?.lastInteraction,
                 pinnedAgent: opts?.pinnedAgentId ? { id: opts.pinnedAgentId } : undefined,
+                importedFrom: opts?.importedFrom,
                 model: {
                     location: opts?.location ?? ChatAgentLocation.Panel,
                     status: opts?.status ?? 'idle',
@@ -324,6 +326,19 @@ describe('ChatSessionListService', () => {
             ], []);
             expect(sections.active[0].pinnedAgentId).to.equal('Coder');
             expect(sections.active[0].location).to.equal(ChatAgentLocation.Panel);
+        });
+
+        it('carries over the import info of an active session', () => {
+            const importedFrom: ChatSessionImportInfo = {
+                applicationName: 'Source App', applicationVersion: '1.2.3', exportDate: '2026-01-01T00:00:00.000Z', originalSessionId: 'orig'
+            };
+            const sections = getSections([
+                makeSession('imp', 'Imported', { importedFrom }),
+                makeSession('plain', 'Plain')
+            ], []);
+            const byId = new Map(sections.active.map(s => [s.sessionId, s.importedFrom]));
+            expect(byId.get('imp')).to.deep.equal(importedFrom);
+            expect(byId.get('plain')).to.equal(undefined);
         });
     });
 

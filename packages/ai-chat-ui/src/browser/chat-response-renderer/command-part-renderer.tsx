@@ -50,9 +50,16 @@ export class CommandPartRenderer implements ChatResponsePartRenderer<CommandChat
 
             }
         }
+        if (response.disabled) {
+            return <button className='theia-button main' disabled={true}
+                title={nls.localize('theia/ai/chat-ui/command-part-renderer/importedCommandDisabled', 'Commands of imported chats cannot be run.')}>{label}</button>;
+        }
         return <button className='theia-button main' onClick={this.onCommand.bind(this, response)}>{label}</button>;
     }
     private onCommand(arg: CommandChatResponseContent): void {
+        if (arg.disabled) {
+            return;
+        }
         if (arg.customCallback) {
             arg.customCallback.callback().catch(e => { this.logger.error(e); });
         } else if (arg.command) {

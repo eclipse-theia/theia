@@ -79,6 +79,20 @@ export namespace ChatCommands {
         label: 'Delete Chat',
         category: CHAT_CATEGORY
     }, 'theia/ai-chat-ui/deleteChat', CHAT_CATEGORY_KEY);
+
+    export const AI_CHAT_EXPORT_SESSION = Command.toLocalizedCommand({
+        id: 'ai-chat-ui.export-session',
+        iconClass: codicon('export'),
+        label: 'Export Chat...',
+        category: CHAT_CATEGORY
+    }, 'theia/ai-chat-ui/exportChat', CHAT_CATEGORY_KEY);
+
+    export const AI_CHAT_IMPORT_SESSION = Command.toLocalizedCommand({
+        id: 'ai-chat-ui.import-session',
+        iconClass: codicon('desktop-download'),
+        label: 'Import Chat...',
+        category: CHAT_CATEGORY
+    }, 'theia/ai-chat-ui/importChat', CHAT_CATEGORY_KEY);
 }
 
 /**

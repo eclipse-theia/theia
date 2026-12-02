@@ -16,7 +16,7 @@
 
 import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
 import {
-    CommandRegistry, Disposable, Emitter, Event, isOSX, MessageService, nls, PreferenceService,
+    CommandRegistry, CommandService, Disposable, Emitter, Event, isOSX, MessageService, nls, PreferenceService,
     QuickInputButton, QuickInputService, QuickPickItem, QuickPickSeparator
 } from '@theia/core';
 import { ILogger } from '@theia/core/lib/common/logger';
@@ -29,7 +29,7 @@ import {
     AI_CHAT_SHOW_CHATS_COMMAND,
     ChatCommands
 } from './chat-view-commands.js';
-import { ChatAgent, ChatAgentLocation, ChatService, ChatSessionMetadata, isActiveSessionChangedEvent } from '@theia/ai-chat';
+import { ChatAgent, ChatAgentLocation, ChatService, ChatSessionImportInfo, ChatSessionMetadata, isActiveSessionChangedEvent } from '@theia/ai-chat';
 import { ChatAgentService } from '@theia/ai-chat/lib/common/chat-agent-service';
 import { EditorManager } from '@theia/editor/lib/browser/editor-manager';
 import { AbstractViewContribution } from '@theia/core/lib/browser/shell/view-contribution';
@@ -107,10 +107,17 @@ export class AIChatContribution extends AbstractViewContribution<ChatViewWidget>
         iconClass: 'codicon-edit',
         tooltip: nls.localizeByDefault('Rename chat'),
     };
+    protected static readonly EXPORT_CHAT_BUTTON: QuickInputButton = {
+        iconClass: 'codicon-export',
+        tooltip: ChatCommands.AI_CHAT_EXPORT_SESSION.label,
+    };
     protected static readonly REMOVE_CHAT_BUTTON: QuickInputButton = {
         iconClass: 'codicon-remove-close',
         tooltip: nls.localize('theia/ai/chat-ui/removeChat', 'Remove Chat'),
     };
+
+    @inject(CommandService)
+    protected readonly commandService: CommandService;
 
     @inject(SecondaryWindowHandler)
     protected readonly secondaryWindowHandler: SecondaryWindowHandler;
@@ -474,6 +481,7 @@ export class AIChatContribution extends AbstractViewContribution<ChatViewWidget>
                 firstRequestText: undefined;
                 agentIconClass: string | undefined;
                 agentName: string | undefined;
+                importedFrom: ChatSessionImportInfo | undefined;
             }
             let persistedIndex: Record<string, ChatSessionMetadata> = {};
             try {
@@ -495,7 +503,8 @@ export class AIChatContribution extends AbstractViewContribution<ChatViewWidget>
                     lastDate: session.lastInteraction ? session.lastInteraction.getTime() : 0,
                     firstRequestText: session.model.getRequests().at(0)?.request.text,
                     agentIconClass: session.pinnedAgent?.iconClass,
-                    agentName: session.pinnedAgent?.name
+                    agentName: session.pinnedAgent?.name,
+                    importedFrom: session.importedFrom
                 }))
                 .sort((a, b) => b.lastDate - a.lastDate);
 
@@ -512,7 +521,8 @@ export class AIChatContribution extends AbstractViewContribution<ChatViewWidget>
                         lastDate: metadata.saveDate,
                         firstRequestText: undefined,
                         agentIconClass: agent?.iconClass,
-                        agentName: agent?.name
+                        agentName: agent?.name,
+                        importedFrom: metadata.importedFrom
                     };
                 })
                 .sort((a, b) => b.lastDate - a.lastDate);
@@ -526,6 +536,7 @@ export class AIChatContribution extends AbstractViewContribution<ChatViewWidget>
                 firstRequestText: string | undefined;
                 agentIconClass: string | undefined;
                 agentName: string | undefined;
+                importedFrom: ChatSessionImportInfo | undefined;
             }
             const toItem = (session: SessionPickItem): QuickPickItem => {
                 // Mark restored sessions with an archive icon; active sessions get the pinned agent's icon
@@ -543,15 +554,18 @@ export class AIChatContribution extends AbstractViewContribution<ChatViewWidget>
                 // flat here (the home view nests them), so tag them as delegated to keep them distinct.
                 const timeAgo = formatTimeAgo(session.lastDate);
                 const subtitle = session.agentName ? `@${session.agentName} · ${timeAgo}` : timeAgo;
-                const description = session.isChild
+                let description = session.isChild
                     ? `${subtitle} · ${nls.localize('theia/ai/chat-ui/delegatedSession', 'Delegated')}`
                     : subtitle;
+                if (session.importedFrom) {
+                    description += ` · ${ChatSessionImportInfo.label(session.importedFrom)}`;
+                }
                 return {
                     label,
                     description,
                     detail: session.firstRequestText || (session.isActive ? undefined : nls.localize('theia/ai/chat-ui/persistedSession', 'Persisted session (click to restore)')),
                     id: session.id,
-                    buttons: [AIChatContribution.RENAME_CHAT_BUTTON, AIChatContribution.REMOVE_CHAT_BUTTON]
+                    buttons: [AIChatContribution.EXPORT_CHAT_BUTTON, AIChatContribution.RENAME_CHAT_BUTTON, AIChatContribution.REMOVE_CHAT_BUTTON]
                 };
             };
 
@@ -585,7 +599,9 @@ export class AIChatContribution extends AbstractViewContribution<ChatViewWidget>
         });
 
         quickPick.onDidTriggerItemButton(async context => {
-            if (context.button === AIChatContribution.RENAME_CHAT_BUTTON) {
+            if (context.button === AIChatContribution.EXPORT_CHAT_BUTTON) {
+                await this.commandService.executeCommand(ChatCommands.AI_CHAT_EXPORT_SESSION.id, context.item.id!);
+            } else if (context.button === AIChatContribution.RENAME_CHAT_BUTTON) {
                 quickPick.hide();
                 await this.renameSession(context.item.id!);
             } else if (context.button === AIChatContribution.REMOVE_CHAT_BUTTON) {
