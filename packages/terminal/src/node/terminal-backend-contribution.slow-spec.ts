@@ -20,21 +20,28 @@ import { BackendApplication } from '@theia/core/lib/node/backend-application';
 import { IShellTerminalServer } from '../common/shell-terminal-protocol.js';
 import * as http from 'http';
 import * as https from 'https';
-import { terminalsPath } from '../common/terminal-protocol.js';
+import { ITerminalServer, terminalsPath } from '../common/terminal-protocol.js';
 import { TestWebSocketChannelSetup } from '@theia/core/lib/node/messaging/test/test-web-socket-channel';
 import { Channel } from '@theia/core';
-import { Process, ProcessManager, TaskTerminalProcess, TaskTerminalProcessFactory, TerminalProcessOptions } from '@theia/process/lib/node';
+import { Process, ProcessManager, TaskTerminalProcess, TaskTerminalProcessFactory, TerminalProcess, TerminalProcessOptions } from '@theia/process/lib/node';
+import { MessagingService } from '@theia/core/lib/node/messaging/messaging-service';
+import { BasicChannel } from '@theia/core/lib/common/message-rpc/channel';
+import { Uint8ArrayReadBuffer, Uint8ArrayWriteBuffer } from '@theia/core/lib/common/message-rpc/uint8-array-message-buffer';
+import { isWindows } from '@theia/core/lib/common/os';
+import { Container } from '@theia/core/shared/inversify';
+import { TerminalBackendContribution } from './terminal-backend-contribution.js';
 
 describe('Terminal Backend Contribution', function (): void {
 
     this.timeout(10000);
     let server: http.Server | https.Server;
     let shellTerminalServer: IShellTerminalServer;
+    let container: Container;
     let taskTerminalProcessFactory: TaskTerminalProcessFactory;
     let processManager: ProcessManager;
 
     beforeEach(async () => {
-        const container = createTerminalTestContainer();
+        container = createTerminalTestContainer();
         const application = container.get(BackendApplication);
         shellTerminalServer = container.get(IShellTerminalServer);
         taskTerminalProcessFactory = container.get(TaskTerminalProcessFactory);
@@ -67,6 +74,81 @@ describe('Terminal Backend Contribution', function (): void {
             }, false);
 
         });
+    });
+
+    /**
+     * Opens a channel to the terminal with the handler that the terminal contribution registers and returns the
+     * messages written to it so far. The handler is called directly, so that the messages it writes as the channel
+     * opens are recorded without a transport in between.
+     */
+    const callTerminalChannelHandler = (terminalId: number): { messages: string[], channel: BasicChannel } => {
+        let channelHandler: ((params: MessagingService.PathParams, channel: Channel) => void) | undefined;
+        const contribution = container.getAll<MessagingService.Contribution>(MessagingService.Contribution)
+            .find(candidate => candidate instanceof TerminalBackendContribution)!;
+        contribution.configure({
+            registerChannelHandler: (path, handler) => {
+                channelHandler = handler;
+            },
+            registerConnectionHandler: () => { }
+        });
+        const messages: string[] = [];
+        const channel = new BasicChannel(() => {
+            const writeBuffer = new Uint8ArrayWriteBuffer();
+            writeBuffer.onCommit(data => messages.push(new Uint8ArrayReadBuffer(data).readString()));
+            return writeBuffer;
+        });
+        channelHandler!({ id: String(terminalId) }, channel);
+        return { messages, channel };
+    };
+
+    // ConPTY on Windows writes control sequences and a window title of its own around the output, so only the written
+    // characters are counted. They are characters that a path on Windows cannot contain.
+    const countWritten = (output: string): number => output.split('*').length - 1;
+
+    it('sends the output buffered before the connection in one message', async () => {
+        const outputLength = 300000;
+        const terminalServer = container.get<ITerminalServer>(ITerminalServer);
+        const terminalId = await terminalServer.create({
+            command: process.execPath,
+            args: ['-e', `process.stdout.write('*'.repeat(${outputLength})); setTimeout(() => { }, 10000);`]
+        });
+        try {
+            const terminal = container.get(ProcessManager).get(terminalId) as TerminalProcess;
+            await new Promise<void>(resolve => {
+                let written = 0;
+                terminal.outputStream.on('data', (chunk: string) => {
+                    written += countWritten(chunk);
+                    if (written >= outputLength) {
+                        resolve();
+                    }
+                });
+            });
+            const { messages, channel } = callTerminalChannelHandler(terminalId);
+            channel.onCloseEmitter.fire({ reason: 'test finished' });
+            expect(messages).to.have.lengthOf(1);
+            expect(countWritten(messages[0])).to.equal(outputLength);
+        } finally {
+            await terminalServer.close(terminalId);
+        }
+    });
+
+    it('sends an empty first message when no output is buffered before the connection', async function (): Promise<void> {
+        if (isWindows) {
+            // ConPTY writes the output that sets up the screen as soon as the terminal starts.
+            this.skip();
+        }
+        const terminalServer = container.get<ITerminalServer>(ITerminalServer);
+        const terminalId = await terminalServer.create({
+            command: process.execPath,
+            args: ['-e', 'setTimeout(() => { }, 10000);']
+        });
+        try {
+            const { messages, channel } = callTerminalChannelHandler(terminalId);
+            channel.onCloseEmitter.fire({ reason: 'test finished' });
+            expect(messages).to.deep.equal(['']);
+        } finally {
+            await terminalServer.close(terminalId);
+        }
     });
 
     it('preserves the terminal output when the channel is opened after the process is closed but before it is unregistered', async () => {
