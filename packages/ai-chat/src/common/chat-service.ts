@@ -610,7 +610,8 @@ export class ChatServiceImpl implements ChatService {
             version: serialized.version
         });
 
-        const session = await this.registerSerializedSession(serialized);
+        // The session is registered under the id it was asked for, so that it is found by this id from now on.
+        const session = await this.registerSerializedSession(serialized, sessionId);
 
         this.logger.debug('Session successfully restored and registered', { sessionId, title: session.title });
 
@@ -619,8 +620,9 @@ export class ChatServiceImpl implements ChatService {
 
     /**
      * Creates a session from serialized data, registers it, sets up auto-save and fires the `created` event.
+     * @param sessionId the id to register the session under, by default the one of the serialized model.
      */
-    protected async registerSerializedSession(serialized: SerializedChatData): Promise<ChatSessionInternal> {
+    protected async registerSerializedSession(serialized: SerializedChatData, sessionId: string = serialized.model.sessionId): Promise<ChatSessionInternal> {
         const model = new MutableChatModel(serialized.model);
         try {
             await this.restoreSessionData(model, serialized.model);
@@ -636,7 +638,7 @@ export class ChatServiceImpl implements ChatService {
             : undefined;
 
         const session: ChatSessionInternal = {
-            id: serialized.model.sessionId,
+            id: sessionId,
             title: serialized.title,
             lastInteraction: new Date(serialized.saveDate),
             model,

@@ -144,14 +144,7 @@ export namespace ChatSessionArchive {
      */
     export function validate(archive: ChatSessionArchive): void {
         const manifest = archive?.manifest;
-        if (!isRecord(manifest)) {
-            throw invalid('The manifest is missing.');
-        }
-        if (manifest.formatVersion !== CHAT_SESSION_ARCHIVE_FORMAT_VERSION) {
-            throw new ChatSessionArchiveError('unsupportedFormat', `Unsupported archive format version: ${String(manifest.formatVersion)}`,
-                { archive: Number(manifest.formatVersion), supported: CHAT_SESSION_ARCHIVE_FORMAT_VERSION });
-        }
-        assertNotNewer(manifest.chatDataVersion);
+        validateVersions(manifest);
         if (typeof manifest.exportDate !== 'string' || Number.isNaN(Date.parse(manifest.exportDate))) {
             throw invalid('The export date is missing or invalid.');
         }
@@ -206,6 +199,22 @@ export namespace ChatSessionArchive {
                 throw invalid(`The session ${id} is listed in the manifest but missing.`);
             }
         }
+    }
+
+    /**
+     * Checks the versions of a manifest read from an untrusted file. The layout of an archive depends on them,
+     * so they are checked before anything else of the archive is read.
+     * @throws ChatSessionArchiveError
+     */
+    export function validateVersions(manifest: unknown): asserts manifest is Record<string, unknown> {
+        if (!isRecord(manifest)) {
+            throw invalid('The manifest is missing.');
+        }
+        if (manifest.formatVersion !== CHAT_SESSION_ARCHIVE_FORMAT_VERSION) {
+            throw new ChatSessionArchiveError('unsupportedFormat', `Unsupported archive format version: ${String(manifest.formatVersion)}`,
+                { archive: Number(manifest.formatVersion), supported: CHAT_SESSION_ARCHIVE_FORMAT_VERSION });
+        }
+        assertNotNewer(manifest.chatDataVersion);
     }
 
     function assertNotNewer(version: unknown): void {
