@@ -17,21 +17,21 @@
 import { expect } from 'chai';
 import { LaunchArguments } from '@theia/core/lib/common/launch-arguments';
 import { CliPreference } from '../common/cli-preferences.js';
-import { PreferenceFrontendContribution } from './preference-frontend-contribution.js';
+import { CliPreferencesResolver } from './cli-preferences-resolver.js';
 
 const launchArgs = (values: Record<string, string[]>): LaunchArguments => ({ values, negated: [] });
 
-class TestPreferenceFrontendContribution extends PreferenceFrontendContribution {
+class TestCliPreferencesResolver extends CliPreferencesResolver {
 
     forwardedArgs: LaunchArguments | undefined;
     sessionBackendCalls = 0;
     persistentBackendCalls = 0;
 
-    resolve(): Promise<{ session: CliPreference[], persistent: CliPreference[] }> {
+    resolveWithStubs(): Promise<{ session: CliPreference[], persistent: CliPreference[] }> {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (this as any).launchArgs = { getLaunchArgs: () => this.forwardedArgs };
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (this as any).CliPreferences = {
+        (this as any).cliPreferences = {
             getSessionPreferences: async () => {
                 this.sessionBackendCalls++;
                 return [{ preferenceName: 'backend.session', value: 1 }] as CliPreference[];
@@ -45,28 +45,28 @@ class TestPreferenceFrontendContribution extends PreferenceFrontendContribution 
     }
 }
 
-describe('PreferenceFrontendContribution#resolveCliPreferences', () => {
+describe('CliPreferencesResolver#resolveCliPreferences', () => {
 
-    let contribution: TestPreferenceFrontendContribution;
+    let resolver: TestCliPreferencesResolver;
 
     beforeEach(() => {
-        contribution = new TestPreferenceFrontendContribution();
+        resolver = new TestCliPreferencesResolver();
     });
 
     it('reads preferences from the backend on a cold-start window (no forwarded options)', async () => {
-        contribution.forwardedArgs = undefined;
+        resolver.forwardedArgs = undefined;
 
-        const result = await contribution.resolve();
+        const result = await resolver.resolveWithStubs();
 
         expect(result.session).to.deep.equal([{ preferenceName: 'backend.session', value: 1 }]);
         expect(result.persistent).to.deep.equal([{ preferenceName: 'backend.persistent', value: 2 }]);
-        expect(contribution.sessionBackendCalls).to.equal(1);
+        expect(resolver.sessionBackendCalls).to.equal(1);
     });
 
     it('layers --session-preference from the forwarded options on top of the backend values', async () => {
-        contribution.forwardedArgs = launchArgs({ 'session-preference': ['editor.fontSize=20'], 'attach-container': ['B'] });
+        resolver.forwardedArgs = launchArgs({ 'session-preference': ['editor.fontSize=20'], 'attach-container': ['B'] });
 
-        const result = await contribution.resolve();
+        const result = await resolver.resolveWithStubs();
 
         // Process-wide backend values are kept (base) and the forwarded value is added on top.
         expect(result.session).to.deep.equal([
@@ -74,13 +74,13 @@ describe('PreferenceFrontendContribution#resolveCliPreferences', () => {
             { preferenceName: 'editor.fontSize', value: 20 }
         ]);
         expect(result.persistent).to.deep.equal([{ preferenceName: 'backend.persistent', value: 2 }]);
-        expect(contribution.sessionBackendCalls).to.equal(1);
+        expect(resolver.sessionBackendCalls).to.equal(1);
     });
 
     it('layers --set-preference from the forwarded options on top of the backend values', async () => {
-        contribution.forwardedArgs = launchArgs({ 'set-preference': ['editor.tabSize=2'] });
+        resolver.forwardedArgs = launchArgs({ 'set-preference': ['editor.tabSize=2'] });
 
-        const result = await contribution.resolve();
+        const result = await resolver.resolveWithStubs();
 
         expect(result.persistent).to.deep.equal([
             { preferenceName: 'backend.persistent', value: 2 },
@@ -90,19 +90,19 @@ describe('PreferenceFrontendContribution#resolveCliPreferences', () => {
     });
 
     it('lets a forwarded value override a same-key backend value', async () => {
-        contribution.forwardedArgs = launchArgs({ 'session-preference': ['backend.session=99'] });
+        resolver.forwardedArgs = launchArgs({ 'session-preference': ['backend.session=99'] });
 
-        const result = await contribution.resolve();
+        const result = await resolver.resolveWithStubs();
 
         expect(result.session).to.deep.equal([{ preferenceName: 'backend.session', value: 99 }]);
     });
 
     it('merges language overrides without colliding with the base preference name', async () => {
-        contribution.forwardedArgs = launchArgs({
+        resolver.forwardedArgs = launchArgs({
             'session-preference': ['[typescript].backend.session=4']
         });
 
-        const result = await contribution.resolve();
+        const result = await resolver.resolveWithStubs();
 
         expect(result.session).to.deep.equal([
             { preferenceName: 'backend.session', value: 1 },
