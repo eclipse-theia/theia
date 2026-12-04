@@ -15,40 +15,60 @@
 // *****************************************************************************
 
 import { Container, interfaces } from '@theia/core/shared/inversify';
-import { URI } from '@theia/core';
-import { DiffUris, LabelProvider } from '@theia/core/lib/browser';
-import { EditorManager, EditorWidget } from '@theia/editor/lib/browser';
+import { Disposable, ILogger, URI } from '@theia/core';
 import * as monaco from '@theia/monaco-editor-core';
-import { MonacoEditor } from '@theia/monaco/lib/browser/monaco-editor';
-import { MonacoDiffEditor } from '@theia/monaco/lib/browser/monaco-diff-editor';
-import { DiffEntryHeaderWidget, MultiDiffEditor, MultiDiffEditorData, MultiDiffEditorUri } from './multi-diff-editor.js';
+import { MonacoTextModelService } from '@theia/monaco/lib/browser/monaco-text-model-service';
+import { Emitter as MonacoEmitter, IValueWithChangeEvent } from '@theia/monaco-editor-core/esm/vs/base/common/event.js';
+import { DisposableStore } from '@theia/monaco-editor-core/esm/vs/base/common/lifecycle.js';
+import { IDocumentDiffItem, IMultiDiffEditorModel } from '@theia/monaco-editor-core/esm/vs/editor/browser/widget/multiDiffEditor/model.js';
+import { RefCounted } from '@theia/monaco-editor-core/esm/vs/editor/browser/widget/diffEditor/utils.js';
+import { MultiDiffEditor, MultiDiffEditorData, MultiDiffEditorUri } from './multi-diff-editor.js';
 import { MultiDiffEditorResourcePair, MultiDiffEditorUriData } from './multi-diff-editor-uri.js';
-
-/** Options shared by embedded diff and code editors. */
-const EMBEDDED_EDITOR_OPTIONS: monaco.editor.IEditorOptions = {
-    folding: false,
-    codeLens: false,
-    scrollBeyondLastLine: false,
-    stickyScroll: { enabled: false },
-    minimap: { enabled: false }
-};
 
 export class MultiDiffEditorWidgetFactory {
 
     constructor(
         protected readonly container: interfaces.Container,
-        protected readonly editorManager = container.get(EditorManager),
-        protected readonly labelProvider = container.get(LabelProvider),
+        protected readonly textModelService = container.get(MonacoTextModelService),
+        protected readonly logger = container.get<ILogger>(ILogger),
     ) { }
 
-    /** Create placeholders immediately; embedded editors load as entries approach the viewport. */
     createMultiDiffEditor(uri: URI): MultiDiffEditor {
         const data = MultiDiffEditorUri.decode(uri);
         const editor = this.instantiateMultiDiffEditor(data);
-        for (const resource of data.resources) {
-            const headerWidget = new DiffEntryHeaderWidget(resource, this.labelProvider);
-            editor.addDiffEntry(resource, headerWidget, () => this.createEmbeddedEditorWidget(resource));
-        }
+
+        const modelStore = new DisposableStore();
+        const documentsChangeEmitter = modelStore.add(new MonacoEmitter<void>());
+        let currentDocuments: readonly RefCounted<IDocumentDiffItem>[] | 'loading' = 'loading';
+
+        const documents: IValueWithChangeEvent<readonly RefCounted<IDocumentDiffItem>[] | 'loading'> = {
+            get value(): readonly RefCounted<IDocumentDiffItem>[] | 'loading' {
+                return currentDocuments;
+            },
+            onDidChange: documentsChangeEmitter.event
+        };
+
+        const model: IMultiDiffEditorModel = { documents };
+        let disposed = false;
+        const modelDisposable = Disposable.create(() => {
+            disposed = true;
+            modelStore.dispose();
+        });
+        editor.setModel(model, modelDisposable);
+
+        this.resolveDiffItems(data.resources, modelStore).then(items => {
+            if (!disposed) {
+                currentDocuments = items;
+                documentsChangeEmitter.fire();
+            }
+        }, error => {
+            this.logger.error('Failed to load multi-diff editor models', error);
+            if (!disposed) {
+                currentDocuments = [];
+                documentsChangeEmitter.fire();
+            }
+        });
+
         return editor;
     }
 
@@ -60,22 +80,37 @@ export class MultiDiffEditorWidgetFactory {
         return child.get(MultiDiffEditor);
     }
 
-    protected async createEmbeddedEditorWidget(resource: MultiDiffEditorResourcePair): Promise<EditorWidget> {
-        const diffUri = DiffUris.encode(resource.originalUri, resource.modifiedUri);
-        const editorWidget = await this.editorManager.createByUri(diffUri);
-        this.configureEmbeddedEditor(editorWidget);
-        return editorWidget;
+    protected async resolveDiffItems(
+        resources: readonly MultiDiffEditorResourcePair[],
+        store: DisposableStore
+    ): Promise<readonly RefCounted<IDocumentDiffItem>[]> {
+        return Promise.all(resources.map(async resource => {
+            const itemStore = new DisposableStore();
+            store.add(itemStore);
+
+            const [originalRef, modifiedRef] = await Promise.all([
+                this.tryCreateModelReference(resource.originalUri, itemStore),
+                this.tryCreateModelReference(resource.modifiedUri, itemStore)
+            ]);
+
+            const diffItem: IDocumentDiffItem = {
+                original: originalRef?.object.textEditorModel as unknown as IDocumentDiffItem['original'],
+                modified: modifiedRef?.object.textEditorModel as unknown as IDocumentDiffItem['modified']
+            };
+            return RefCounted.createOfNonDisposable(diffItem, itemStore);
+        }));
     }
 
-    protected configureEmbeddedEditor(editorWidget: EditorWidget): void {
-        const monacoEditor = MonacoEditor.get(editorWidget);
-        if (monacoEditor) {
-            monacoEditor.detachModelOnHide = false;
-        }
-        if (monacoEditor instanceof MonacoDiffEditor) {
-            monacoEditor.diffEditor.updateOptions({ ...EMBEDDED_EDITOR_OPTIONS, hideUnchangedRegions: { enabled: true } });
-        } else if (monacoEditor) {
-            monacoEditor.getControl().updateOptions(EMBEDDED_EDITOR_OPTIONS);
+    protected async tryCreateModelReference(
+        uri: URI,
+        store: DisposableStore
+    ): Promise<Awaited<ReturnType<MonacoTextModelService['createModelReference']>> | undefined> {
+        try {
+            const ref = await this.textModelService.createModelReference(monaco.Uri.parse(uri.toString()));
+            store.add(ref);
+            return ref;
+        } catch {
+            return undefined;
         }
     }
 }
