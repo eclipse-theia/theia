@@ -14,12 +14,12 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { DisposableCollection, URI, Event, Emitter, nls, ILogger } from '@theia/core';
+import { DisposableCollection, URI, Event, Emitter, ILogger } from '@theia/core';
 import { OpenerService } from '@theia/core/lib/browser';
 import { inject, injectable, postConstruct, named } from '@theia/core/shared/inversify';
 import {
     PromptFragmentCustomizationService, CustomAgentDescription, CustomAgentPromptVariant, CustomizedPromptFragment, CommandPromptFragmentMetadata, CustomAgentsLocation,
-    PromptFragmentCustomizationSource
+    PromptFragmentCustomizationSource, CustomAgentPromptOverrideMergeReport
 } from '../common/index.js';
 import { ConfigurableInMemoryResources } from '../common/configurable-in-memory-resources.js';
 import { parseFrontmatter, serializeFrontmatter } from '../common/frontmatter.js';
@@ -28,7 +28,6 @@ import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { FileChangesEvent } from '@theia/filesystem/lib/common/files';
 import { AICorePreferences, PREFERENCE_NAME_PROMPT_TEMPLATES } from '../common/ai-core-preferences.js';
 import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
-import { dump, load } from 'js-yaml';
 import { PROMPT_TEMPLATE_EXTENSION } from './prompttemplate-contribution.js';
 import { parseTemplateWithMetadata, ParsedTemplate } from './prompttemplate-parser.js';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
@@ -44,12 +43,34 @@ export const CUSTOM_AGENTS_DIRECTORY = 'agents';
 export const CUSTOM_AGENT_FILE_NAME = 'agent.md';
 
 /**
- * Filename stem (without extension) reserved for the customization of a custom agent's
- * default prompt. Lives at `<scope>/agents/<id>/prompt.prompttemplate` and maps to
- * fragment id `<agent-name>_prompt`. Excluded from the variant loader so it doesn't double
- * as an extra variant.
+ * Filename of the legacy single-file custom-agent format (pre-1.73). No longer loaded; a scope
+ * that still holds one only triggers a warning.
+ */
+const LEGACY_CUSTOM_AGENTS_FILE_NAME = 'customAgents.yml';
+
+/**
+ * Filename stem (without extension) of the prompt override created by the old "Edit prompt"
+ * action. Lives at `<scope>/agents/<id>/prompt.prompttemplate` and maps to the agent's prompt id
+ * `<id>_prompt`. Like `<agent-name>_prompt.prompttemplate`, it is excluded from the variant
+ * loader, applies over the agent prompt until merged, and is never created anymore.
  */
 export const CUSTOM_AGENT_DEFAULT_PROMPT_STEM = 'prompt';
+
+/** The prompt overrides of the custom agents in one scope. */
+interface CustomAgentScopePromptOverrides {
+    scope: URI;
+    agents: { folder: URI, overrides: URI[] }[];
+}
+
+/** Suffix appended to a prompt override's filename when it is merged into its agent file. */
+const CUSTOM_AGENT_PROMPT_OVERRIDE_BACKUP_SUFFIX = '.bak';
+
+/**
+ * Workspace-relative parent folder whose `agents/` folder is deprecated as a custom-agent
+ * location. Agents there are still loaded, with a warning, but it is no longer offered as a
+ * creation location. Discovery is removed in 1.79.
+ */
+export const DEPRECATED_CUSTOM_AGENT_WORKSPACE_DIRECTORY = '.prompts';
 
 /**
  * Workspace-relative parent folders scanned for custom agents, independent of the configurable
@@ -58,9 +79,9 @@ export const CUSTOM_AGENT_DEFAULT_PROMPT_STEM = 'prompt';
  * first, so it becomes the default location for newly created agents and wins over `.prompts`,
  * whereas for skills `.prompts` wins over `.agents` (see `combineSkillDirectories` in
  * `skill-service.ts`). `.prompts` is retained for backward compatibility with agents authored
- * before the move to `.agents`.
+ * before the move to `.agents`; see {@link DEPRECATED_CUSTOM_AGENT_WORKSPACE_DIRECTORY}.
  */
-export const CUSTOM_AGENT_WORKSPACE_DIRECTORIES = ['.agents', '.prompts'];
+export const CUSTOM_AGENT_WORKSPACE_DIRECTORIES = ['.agents', DEPRECATED_CUSTOM_AGENT_WORKSPACE_DIRECTORY];
 
 interface CustomAgentFrontmatter {
     name: string;
@@ -89,28 +110,6 @@ namespace CustomAgentFrontmatter {
         return true;
     }
 }
-
-/**
- * Default template entry for creating custom agents
- */
-const newCustomAgentEntry = {
-    id: 'my_agent',
-    name: 'My Agent',
-    description: nls.localize('theia/ai/core/customAgentTemplate/description', 'This is an example agent. Please adapt the properties to fit your needs.'),
-    prompt: `{{!-- Note: The context section below will resolve all context elements (e.g. files) to their full content
-in the system prompt. Context elements can be added by the user in the default chat view (e.g. via DnD or the "+" button).
-If you want a more fine-grained, on demand resolvement of context elements, you can also resolve files to their paths only
-and equip the agent with functions so that the LLM can retrieve files on demand. See the Coder Agent prompt for an example.--}}
-
-# Role
-You are an example agent. Be nice and helpful to the user.
-
-## Current Context
-Some files and other pieces of data may have been added by the user to the context of the chat. If any have, the details can be found below.
-{{contextDetails}}`,
-    defaultLLM: 'default/universal',
-    showInChat: true
-};
 
 export enum CustomizationSource {
     CUSTOMIZED = 1,
@@ -143,8 +142,8 @@ export interface PromptFragmentCustomizationProperties {
     extensions?: string[];
 
     /**
-     * Absolute parent directories scanned for custom agents (their `agents/` and legacy
-     * `customAgents.yml`), independent of {@link directoryPaths}. Resolved from
+     * Absolute parent directories scanned for custom agents (their `agents/` folder),
+     * independent of {@link directoryPaths}. Resolved from
      * {@link CUSTOM_AGENT_WORKSPACE_DIRECTORIES} against the workspace roots.
      */
     agentDirectoryPaths?: string[];
@@ -242,13 +241,6 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
     /** Maps URI strings to WatchedFileInfo objects for individually watched template files. */
     protected watchedFiles = new Map<string, WatchedFileInfo>();
 
-    /**
-     * For each known custom-agent prompt fragment id (i.e. `<name>_prompt`), the URI of the
-     * agent's folder (`<scope>/agents/<id>/`). Populated as agents are loaded and used to
-     * route customization writes/reads into the agent folder.
-     */
-    protected customAgentFolderByFragmentId = new Map<string, URI>();
-
     /** Collection of disposable resources for cleanup when the service updates or is disposed. */
     protected toDispose = new DisposableCollection();
 
@@ -257,15 +249,13 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
 
     protected readonly onDidChangeCustomAgentsEmitter = new Emitter<void>();
 
-    /**
-     * In-flight migration promise used to serialize {@link migrateCustomAgentsYaml} calls.
-     * Multiple sources (initial onStart, onDidChangeCustomAgents events from async template-dir
-     * population) can request migration before the first run finishes; without serialization
-     * they race on the same `customAgents.yml`, causing one rename to succeed and the others
-     * to fail with ENOENT while concurrently moving fragment files clobber each other.
-     */
-    protected migrationInFlight: Promise<MigrationReport[]> | undefined;
     readonly onDidChangeCustomAgents: Event<void> = this.onDidChangeCustomAgentsEmitter.event;
+
+    /** `customAgents.yml` files already reported by {@link warnIfLegacyCustomAgentsFile}. */
+    protected readonly warnedLegacyCustomAgentsFiles = new Set<string>();
+
+    /** Deprecated `agents/` directories already reported by {@link warnIfDeprecatedCustomAgentScope}. */
+    protected readonly warnedDeprecatedCustomAgentDirectories = new Set<string>();
 
     @postConstruct()
     protected init(): void {
@@ -724,8 +714,8 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
      * `editPromptFragmentCustomization` / `removePromptFragmentCustomization` can find their
      * source URIs.
      *
-     * The reserved filename `prompt.prompttemplate` maps to the agent's default-variant
-     * fragment id (`<agent-name>_prompt` read from the sibling `agent.md`'s frontmatter).
+     * Prompt overrides (`prompt.prompttemplate` and `<agent-name>_prompt.prompttemplate`, with the
+     * name read from the sibling `agent.md`) map to the agent's prompt id `<id>_prompt`.
      * Any other `.prompttemplate` file uses its filename stem as the fragment id (matching
      * how variants are registered via {@link readCustomAgentPromptVariants}).
      */
@@ -751,10 +741,7 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
             if (!agentChild.isDirectory) {
                 continue;
             }
-            const defaultFragmentId = await this.readCustomAgentDefaultFragmentId(agentChild.resource);
-            if (defaultFragmentId) {
-                this.customAgentFolderByFragmentId.set(defaultFragmentId, agentChild.resource);
-            }
+            const agentName = (await this.readCustomAgentFrontmatter(agentChild.resource))?.name;
             const folderStat = await this.fileService.resolve(agentChild.resource).catch(() => undefined);
             if (!folderStat?.children?.length) {
                 continue;
@@ -763,30 +750,98 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
                 if (!file.isFile || !this.isPromptTemplateExtension(file.resource.path.ext)) {
                     continue;
                 }
-                const stem = this.removePromptTemplateSuffix(file.resource.path.name);
-                const fragmentId = stem === CUSTOM_AGENT_DEFAULT_PROMPT_STEM ? defaultFragmentId : stem;
+                const fragmentId = this.getCustomAgentFolderFragmentId(agentChild.resource, file.resource, agentName);
                 if (!fragmentId) {
                     continue;
                 }
-                trackedTemplateURIsCopy.add(file.resource.toString());
-                try {
-                    const fileContent = await this.fileService.read(file.resource);
-                    const parsed = this.parseTemplateWithMetadata(fileContent.value);
-                    this.addTemplate(
-                        activeCustomizationsCopy,
-                        fragmentId,
-                        parsed.template,
-                        file.resource.toString(),
-                        allCustomizationsCopy,
-                        priority,
-                        customizationSource,
-                        parsed.metadata
-                    );
-                } catch (e) {
-                    this.logger.debug(`Failed to load custom-agent customization ${file.resource.toString()}: ${e?.message ?? e}`);
-                }
+                await this.addCustomAgentFolderTemplate(
+                    activeCustomizationsCopy, trackedTemplateURIsCopy, allCustomizationsCopy, file.resource, fragmentId, priority, customizationSource
+                );
             }
         }
+    }
+
+    /**
+     * Reads a `.prompttemplate` file of an agent folder and registers it under the given fragment id.
+     */
+    protected async addCustomAgentFolderTemplate(
+        activeCustomizationsCopy: Map<string, PromptFragmentCustomization>,
+        trackedTemplateURIsCopy: Set<string>,
+        allCustomizationsCopy: Map<string, PromptFragmentCustomization>,
+        fileURI: URI,
+        fragmentId: string,
+        priority: number,
+        customizationSource: CustomizationSource
+    ): Promise<void> {
+        trackedTemplateURIsCopy.add(fileURI.toString());
+        try {
+            const fileContent = await this.fileService.read(fileURI);
+            const parsed = this.parseTemplateWithMetadata(fileContent.value);
+            this.addTemplate(
+                activeCustomizationsCopy,
+                fragmentId,
+                parsed.template,
+                fileURI.toString(),
+                allCustomizationsCopy,
+                priority,
+                customizationSource,
+                parsed.metadata
+            );
+        } catch (e) {
+            this.logger.debug(`Failed to load custom-agent customization ${fileURI.toString()}: ${e?.message ?? e}`);
+        }
+    }
+
+    /**
+     * Re-registers the `.prompttemplate` files of an agent folder whose fragment id depends on the
+     * agent file, e.g. after the agent was renamed: `<old name>_prompt.prompttemplate` stops being the
+     * prompt override and becomes a variant, and `prompt.prompttemplate` only applies while the agent
+     * file is valid.
+     * @returns The ids of the fragments whose customization changed
+     */
+    protected async reloadCustomAgentFolder(
+        agentFolderURI: URI,
+        priority: number,
+        customizationSource: CustomizationSource
+    ): Promise<string[]> {
+        const agentName = (await this.readCustomAgentFrontmatter(agentFolderURI))?.name;
+        const folderStat = await this.fileService.resolve(agentFolderURI).catch(() => undefined);
+        const existingTemplates = new Set<string>();
+        const templateURIs = new Map<string, URI>();
+        for (const file of folderStat?.children ?? []) {
+            if (file.isFile && this.isPromptTemplateExtension(file.resource.path.ext)) {
+                existingTemplates.add(file.resource.toString());
+                templateURIs.set(file.resource.toString(), file.resource);
+            }
+        }
+        // Also visit tracked templates that no longer exist, so that they are unregistered
+        for (const uriString of this.trackedTemplateURIs) {
+            const fileURI = new URI(uriString);
+            if (fileURI.parent.isEqual(agentFolderURI)) {
+                templateURIs.set(uriString, fileURI);
+            }
+        }
+        const changedFragmentIds = new Set<string>();
+        for (const [uriString, fileURI] of templateURIs) {
+            const previousFragmentId = this.allCustomizations.get(uriString)?.id;
+            const fragmentId = existingTemplates.has(uriString)
+                ? this.getCustomAgentFolderFragmentId(agentFolderURI, fileURI, agentName)
+                : undefined;
+            if (fragmentId === previousFragmentId) {
+                continue;
+            }
+            if (previousFragmentId) {
+                this.removeCustomizationFromMaps(uriString, this.allCustomizations, this.activeCustomizations, this.trackedTemplateURIs);
+                changedFragmentIds.add(previousFragmentId);
+            }
+            if (fragmentId) {
+                await this.addCustomAgentFolderTemplate(
+                    this.activeCustomizations, this.trackedTemplateURIs, this.allCustomizations, fileURI, fragmentId, priority, customizationSource
+                );
+                changedFragmentIds.add(fragmentId);
+            }
+        }
+        return Array.from(changedFragmentIds);
     }
 
     /**
@@ -810,17 +865,26 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
     }
 
     /**
-     * Read `<agentFolderURI>/agent.md`'s frontmatter and return the implied default
-     * fragment id (`<name>_prompt`). Returns undefined if the file is missing or invalid.
+     * Returns the prompt id of the custom agent with the given id, i.e. the id of its default prompt
+     * and of its prompt variant set. It is derived from the id (the agent folder name) rather than the
+     * name, so that renaming an agent keeps its prompt variants and the selected variant.
      */
-    protected async readCustomAgentDefaultFragmentId(agentFolderURI: URI): Promise<string | undefined> {
-        try {
-            const content = (await this.fileService.read(agentFolderURI.resolve(CUSTOM_AGENT_FILE_NAME), { encoding: 'utf-8' })).value;
-            const { metadata } = parseFrontmatter<CustomAgentFrontmatter>(content, { isValid: CustomAgentFrontmatter.is });
-            return metadata ? `${metadata.name}_prompt` : undefined;
-        } catch {
-            return undefined;
+    protected getCustomAgentPromptId(agentId: string): string {
+        return `${agentId}_prompt`;
+    }
+
+    /**
+     * Returns the fragment id under which a `.prompttemplate` file in an agent folder is registered:
+     * the agent's prompt id for a prompt override, otherwise the filename stem. Returns undefined for
+     * `prompt.prompttemplate` when the agent file is missing or invalid.
+     * @param agentName The `name` from the agent file, used to recognize `<agentName>_prompt.prompttemplate`
+     */
+    protected getCustomAgentFolderFragmentId(agentFolderURI: URI, fileURI: URI, agentName: string | undefined): string | undefined {
+        const stem = this.removePromptTemplateSuffix(fileURI.path.name);
+        if (!this.isCustomAgentPromptOverrideStem(stem, agentName)) {
+            return stem;
         }
+        return agentName === undefined ? undefined : this.getCustomAgentPromptId(agentFolderURI.path.base);
     }
 
     /**
@@ -866,12 +930,13 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
 
     /**
      * Whether a changed resource path affects custom agents, i.e. it is (or is inside) an `agents/`
-     * directory, or a legacy `customAgents.yml`. Matches the `agents` directory itself (e.g. when the
-     * whole folder is deleted), not only files within it, so removing `agents/` triggers a reload.
+     * directory, or a legacy `customAgents.yml` (so that adding one is reported). Matches the `agents`
+     * directory itself (e.g. when the whole folder is deleted), not only files within it, so
+     * removing `agents/` triggers a reload.
      * @param path The string form of the changed resource URI
      */
     protected isCustomAgentChange(path: string): boolean {
-        return path.endsWith('customAgents.yml')
+        return path.endsWith(`/${LEGACY_CUSTOM_AGENTS_FILE_NAME}`)
             || path.includes(`/${CUSTOM_AGENTS_DIRECTORY}/`)
             || path.endsWith(`/${CUSTOM_AGENTS_DIRECTORY}`);
     }
@@ -892,94 +957,72 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
         agentsOnly = false
     ): void {
         this.toDispose.push(this.fileService.watch(dirURI, { recursive: true, excludes: [] }));
-        this.toDispose.push(this.fileService.onDidFilesChange(async (event: FileChangesEvent) => {
-            // Filter for changes within the watched directory
-            if (!event.changes.some(change => change.resource.toString().startsWith(dirURI.toString()))) {
-                return;
-            }
+        this.toDispose.push(this.fileService.onDidFilesChange(event =>
+            this.handleTemplateDirectoryChanges(event, dirURI, priority, customizationSource, agentsOnly)
+        ));
+    }
 
-            // Handle directory creation or deletion (when watching a previously non-existent directory)
-            if (event.getAdded().some(addedFile => addedFile.resource.toString() === dirURI.toString()) ||
-                event.getDeleted().some(deletedFile => deletedFile.resource.toString() === dirURI.toString())) {
-                // Directory was created or deleted, restart the update process to handle the change
-                await this.update();
-                return;
-            }
+    /**
+     * Applies the file changes in a watched template directory or custom-agent scope to the customizations.
+     * @param dirURI URI of the watched directory
+     * @param priority Priority level for customizations in this directory
+     * @param customizationSource Source type of the customization
+     * @param agentsOnly When true, only `agents/<id>/` prompt files are registered on add
+     */
+    protected async handleTemplateDirectoryChanges(
+        event: FileChangesEvent,
+        dirURI: URI,
+        priority: number,
+        customizationSource: CustomizationSource,
+        agentsOnly = false
+    ): Promise<void> {
+        // Filter for changes within the watched directory
+        if (!event.changes.some(change => change.resource.toString().startsWith(dirURI.toString()))) {
+            return;
+        }
 
-            if (event.changes.some(change => this.isCustomAgentChange(change.resource.toString()))) {
-                this.onDidChangeCustomAgentsEmitter.fire();
-            }
+        // Handle directory creation or deletion (when watching a previously non-existent directory)
+        if (event.getAdded().some(addedFile => addedFile.resource.toString() === dirURI.toString()) ||
+            event.getDeleted().some(deletedFile => deletedFile.resource.toString() === dirURI.toString())) {
+            // Directory was created or deleted, restart the update process to handle the change
+            await this.update();
+            return;
+        }
 
-            // Track changes for batched notification
-            const changedFragmentIds = new Set<string>();
+        if (event.changes.some(change => this.isCustomAgentChange(change.resource.toString()))) {
+            this.onDidChangeCustomAgentsEmitter.fire();
+        }
 
-            // Handle deleted templates
-            for (const deletedFile of event.getDeleted()) {
-                const uriString = deletedFile.resource.toString();
-                if (this.trackedTemplateURIs.has(uriString)) {
-                    const removedFragmentId = this.removeCustomizationFromMaps(
-                        uriString,
-                        this.allCustomizations,
-                        this.activeCustomizations,
-                        this.trackedTemplateURIs
-                    );
-                    if (removedFragmentId) {
-                        changedFragmentIds.add(removedFragmentId);
-                    }
+        // Track changes for batched notification
+        const changedFragmentIds = new Set<string>();
+
+        // Handle deleted templates
+        for (const deletedFile of event.getDeleted()) {
+            const uriString = deletedFile.resource.toString();
+            if (this.trackedTemplateURIs.has(uriString)) {
+                const removedFragmentId = this.removeCustomizationFromMaps(
+                    uriString,
+                    this.allCustomizations,
+                    this.activeCustomizations,
+                    this.trackedTemplateURIs
+                );
+                if (removedFragmentId) {
+                    changedFragmentIds.add(removedFragmentId);
                 }
             }
+        }
 
-            // Handle updated templates
-            for (const updatedFile of event.getUpdated()) {
-                const uriString = updatedFile.resource.toString();
-                if (this.trackedTemplateURIs.has(uriString)) {
-                    const fileContent = await this.fileService.read(updatedFile.resource);
-                    const parsed = this.parseTemplateWithMetadata(fileContent.value);
-                    // Prefer the already-tracked fragment id over the filename stem so that
-                    // `<scope>/agents/<id>/prompt.prompttemplate` keeps mapping to `<name>_prompt`
-                    // instead of becoming a fragment called `prompt`.
-                    const fragmentId = this.allCustomizations.get(uriString)?.id
-                        ?? this.removePromptTemplateSuffix(updatedFile.resource.path.name);
-                    this.addTemplate(
-                        this.activeCustomizations,
-                        fragmentId,
-                        parsed.template,
-                        uriString,
-                        this.allCustomizations,
-                        priority,
-                        customizationSource,
-                        parsed.metadata
-                    );
-                    changedFragmentIds.add(fragmentId);
-                }
-            }
-
-            // Handle new templates
-            for (const addedFile of event.getAdded()) {
-                if (!this.isPromptTemplateExtension(addedFile.resource.path.ext)) {
-                    continue;
-                }
-                const isScopeRoot = !agentsOnly && addedFile.resource.parent.toString() === dirURI.toString();
-                const agentFolderURI = this.matchesCustomAgentFolder(addedFile.resource, dirURI);
-                if (!isScopeRoot && !agentFolderURI) {
-                    continue;
-                }
-                const uriString = addedFile.resource.toString();
-                this.trackedTemplateURIs.add(uriString);
-                const fileContent = await this.fileService.read(addedFile.resource);
+        // Handle updated templates
+        for (const updatedFile of event.getUpdated()) {
+            const uriString = updatedFile.resource.toString();
+            if (this.trackedTemplateURIs.has(uriString)) {
+                const fileContent = await this.fileService.read(updatedFile.resource);
                 const parsed = this.parseTemplateWithMetadata(fileContent.value);
-                let fragmentId: string | undefined;
-                if (agentFolderURI) {
-                    const stem = this.removePromptTemplateSuffix(addedFile.resource.path.name);
-                    fragmentId = stem === CUSTOM_AGENT_DEFAULT_PROMPT_STEM
-                        ? await this.readCustomAgentDefaultFragmentId(agentFolderURI)
-                        : stem;
-                } else {
-                    fragmentId = this.removePromptTemplateSuffix(addedFile.resource.path.name);
-                }
-                if (!fragmentId) {
-                    continue;
-                }
+                // Prefer the already-tracked fragment id over the filename stem so that
+                // a prompt override in `<scope>/agents/<id>/` keeps mapping to `<id>_prompt`
+                // instead of becoming a fragment named after the file.
+                const fragmentId = this.allCustomizations.get(uriString)?.id
+                    ?? this.removePromptTemplateSuffix(updatedFile.resource.path.name);
                 this.addTemplate(
                     this.activeCustomizations,
                     fragmentId,
@@ -992,12 +1035,61 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
                 );
                 changedFragmentIds.add(fragmentId);
             }
+        }
 
-            const changedFragmentIdsArray = Array.from(changedFragmentIds);
-            if (changedFragmentIdsArray.length > 0) {
-                this.onDidChangePromptFragmentCustomizationEmitter.fire(changedFragmentIdsArray);
+        // Handle new templates
+        for (const addedFile of event.getAdded()) {
+            if (!this.isPromptTemplateExtension(addedFile.resource.path.ext)) {
+                continue;
             }
-        }));
+            const isScopeRoot = !agentsOnly && addedFile.resource.parent.toString() === dirURI.toString();
+            const agentFolderURI = this.matchesCustomAgentFolder(addedFile.resource, dirURI);
+            if (!isScopeRoot && !agentFolderURI) {
+                continue;
+            }
+            const uriString = addedFile.resource.toString();
+            this.trackedTemplateURIs.add(uriString);
+            const fileContent = await this.fileService.read(addedFile.resource);
+            const parsed = this.parseTemplateWithMetadata(fileContent.value);
+            let fragmentId: string | undefined;
+            if (agentFolderURI) {
+                const agentName = (await this.readCustomAgentFrontmatter(agentFolderURI))?.name;
+                fragmentId = this.getCustomAgentFolderFragmentId(agentFolderURI, addedFile.resource, agentName);
+            } else {
+                fragmentId = this.removePromptTemplateSuffix(addedFile.resource.path.name);
+            }
+            if (!fragmentId) {
+                continue;
+            }
+            this.addTemplate(
+                this.activeCustomizations,
+                fragmentId,
+                parsed.template,
+                uriString,
+                this.allCustomizations,
+                priority,
+                customizationSource,
+                parsed.metadata
+            );
+            changedFragmentIds.add(fragmentId);
+        }
+
+        // A changed agent file can change which of its folder's templates is the prompt override
+        for (const change of event.changes) {
+            const agentFolderURI = change.resource.path.base === CUSTOM_AGENT_FILE_NAME
+                ? this.matchesCustomAgentFolder(change.resource, dirURI)
+                : undefined;
+            if (agentFolderURI) {
+                for (const fragmentId of await this.reloadCustomAgentFolder(agentFolderURI, priority, customizationSource)) {
+                    changedFragmentIds.add(fragmentId);
+                }
+            }
+        }
+
+        const changedFragmentIdsArray = Array.from(changedFragmentIds);
+        if (changedFragmentIdsArray.length > 0) {
+            this.onDidChangePromptFragmentCustomizationEmitter.fire(changedFragmentIdsArray);
+        }
     }
 
     /**
@@ -1137,13 +1229,6 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
      * @returns URI for the template file
      */
     protected async getTemplateURI(fragmentId: string): Promise<URI> {
-        // Custom-agent default prompts live inside their own folder under the reserved filename
-        // `prompt.prompttemplate`. Variants and other fragments fall back to scope-root behavior
-        // (where filename = fragment id), matching how Theia tracks all other customizations.
-        const agentFolder = this.customAgentFolderByFragmentId.get(fragmentId);
-        if (agentFolder) {
-            return agentFolder.resolve(`${CUSTOM_AGENT_DEFAULT_PROMPT_STEM}${PROMPT_TEMPLATE_EXTENSION}`);
-        }
         return (await this.getTemplatesDirectoryURI()).resolve(`${fragmentId}${PROMPT_TEMPLATE_EXTENSION}`);
     }
 
@@ -1261,6 +1346,9 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
      * @param defaultContent Optional default content for new templates
      */
     protected async editTemplate(id: string, defaultContent?: string): Promise<void> {
+        if (await this.openCustomAgentPrompt(id)) {
+            return;
+        }
         const editorUri = await this.getTemplateURI(id);
         if (await this.fileService.exists(editorUri)) {
             const openHandler = await this.openerService.getOpener(editorUri);
@@ -1414,7 +1502,7 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
             const uri = new URI(builtInCustomization.sourceUri);
             const openHandler = await this.openerService.getOpener(uri);
             openHandler.open(uri);
-        } else {
+        } else if (!(await this.openCustomAgentPrompt(id))) {
             // Open the built-in content without creating a file on disk.
             // The file will only be created when the user saves.
             const templateUri = await this.getTemplateURI(id);
@@ -1477,14 +1565,10 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
         // Process scopes in precedence order (`.agents`/`.prompts` first, global last). The map only
         // keeps the first agent seen per id, so earlier scopes win on conflicts.
         for (const scope of await this.getCustomAgentScopes()) {
-            await this.loadCustomAgentsFromAgentsDirectory(scope, agentsById);
-            await this.loadCustomAgentsFromDirectory(scope, agentsById);
+            const found = await this.loadCustomAgentsFromAgentsDirectory(scope, agentsById);
+            this.warnIfDeprecatedCustomAgentScope(scope, found);
+            await this.warnIfLegacyCustomAgentsFile(scope);
         }
-        // Note: customAgentFolderByFragmentId is intentionally not cleared here. It grows
-        // monotonically — stale entries (renamed/removed agents) at worst point at a folder
-        // that no longer exists, which the file-create path mkdirps if needed. Clearing it
-        // up front would create a race where a concurrent `getTemplateURI` call sees an empty
-        // map and falls back to the scope root.
         return Array.from(agentsById.values());
     }
 
@@ -1493,21 +1577,24 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
      * subdirectory under `agents/` defines one custom agent: the folder name is the
      * agent id (single source of truth), the file's YAML frontmatter holds the metadata,
      * and the body is the prompt text. Folders without a readable `agent.md` are skipped.
+     * @returns the number of agents found in the directory, including those whose id is already
+     * taken by an earlier scope
      */
     protected async loadCustomAgentsFromAgentsDirectory(
         parentDirectory: URI,
         agentsById: Map<string, CustomAgentDescription>
-    ): Promise<void> {
+    ): Promise<number> {
         const agentsDirURI = parentDirectory.resolve(CUSTOM_AGENTS_DIRECTORY);
         let directoryStat;
         try {
             directoryStat = await this.fileService.resolve(agentsDirURI);
         } catch {
-            return;
+            return 0;
         }
         if (!directoryStat.isDirectory || !directoryStat.children?.length) {
-            return;
+            return 0;
         }
+        let found = 0;
         for (const child of directoryStat.children) {
             if (!child.isDirectory) {
                 continue;
@@ -1516,10 +1603,12 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
             if (!agent) {
                 continue;
             }
+            found++;
             if (!agentsById.has(agent.id)) {
                 agentsById.set(agent.id, agent);
             }
         }
+        return found;
     }
 
     protected async readCustomAgentFile(agentFolderURI: URI): Promise<CustomAgentDescription | undefined> {
@@ -1540,9 +1629,7 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
             this.logger.debug(`Frontmatter id '${metadata.id}' in ${fileURI.toString()} does not match folder name '${id}'. Skipping.`);
             return undefined;
         }
-        const promptVariants = await this.readCustomAgentPromptVariants(agentFolderURI);
-        const fragmentId = `${metadata.name}_prompt`;
-        this.customAgentFolderByFragmentId.set(fragmentId, agentFolderURI);
+        const promptVariants = await this.readCustomAgentPromptVariants(agentFolderURI, metadata.name);
         return {
             id,
             name: metadata.name,
@@ -1555,80 +1642,16 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
     }
 
     /**
-     * Remove `<scopeDir>/agents/<id>/` directories that contain no `agent.md`. They are usually
-     * the leftover side effect of a previous migration whose `agent.md` write failed after the
-     * parent directory had already been created. Removing them lets the next run re-attempt.
-     */
-    protected async cleanupEmptyAgentFolders(scopeDir: URI): Promise<void> {
-        const agentsDirURI = scopeDir.resolve(CUSTOM_AGENTS_DIRECTORY);
-        let stat;
-        try {
-            stat = await this.fileService.resolve(agentsDirURI);
-        } catch {
-            return;
-        }
-        if (!stat.children?.length) {
-            return;
-        }
-        for (const child of stat.children) {
-            if (!child.isDirectory) {
-                continue;
-            }
-            const agentMdURI = child.resource.resolve(CUSTOM_AGENT_FILE_NAME);
-            if (await this.fileService.exists(agentMdURI)) {
-                continue;
-            }
-            const childStat = await this.fileService.resolve(child.resource).catch(() => undefined);
-            if (childStat?.children?.length) {
-                continue;
-            }
-            try {
-                await this.fileService.delete(child.resource, { recursive: true });
-                this.logger.info(`Removed empty agent folder ${child.resource.toString()} left behind by a previous run.`);
-            } catch (e) {
-                this.logger.warn(`Failed to remove empty agent folder ${child.resource.toString()}: ${e?.message ?? e}`);
-            }
-        }
-    }
-
-    /**
-     * List `.prompttemplate` files directly inside the given scope directory (one level only).
-     * Returns each file's URI along with its filename stem to enable cheap prefix matching
-     * during migration.
-     */
-    protected async listScopeRootPromptTemplates(scopeDir: URI): Promise<Array<{ uri: URI, stem: string }>> {
-        let stat;
-        try {
-            stat = await this.fileService.resolve(scopeDir);
-        } catch {
-            return [];
-        }
-        if (!stat.children?.length) {
-            return [];
-        }
-        const result: Array<{ uri: URI, stem: string }> = [];
-        for (const child of stat.children) {
-            if (!child.isFile) {
-                continue;
-            }
-            if (!this.isPromptTemplateExtension(child.resource.path.ext)) {
-                continue;
-            }
-            result.push({ uri: child.resource, stem: this.removePromptTemplateSuffix(child.resource.path.name) });
-        }
-        return result;
-    }
-
-    /**
      * Scan an agent folder for sibling `.prompttemplate` files; each becomes a variant
      * of the agent's prompt. Variant id = filename stem (e.g. `concise.prompttemplate`
      * yields a variant with id `concise`). Files inside subdirectories are ignored.
      *
-     * The reserved filename `prompt.prompttemplate` is excluded: it represents the
-     * default-variant customization (overrides `agent.md`'s body), not an extra variant,
-     * and is registered by the prompt-fragment customization scan instead.
+     * Prompt overrides (`prompt.prompttemplate` and `<agentName>_prompt.prompttemplate`) are
+     * excluded: they replace `agent.md`'s body rather than being extra variants, and are
+     * registered by the prompt-fragment customization scan instead.
+     * @param agentName The `name` of the agent, used to recognize `<agentName>_prompt.prompttemplate`
      */
-    protected async readCustomAgentPromptVariants(agentFolderURI: URI): Promise<CustomAgentPromptVariant[]> {
+    protected async readCustomAgentPromptVariants(agentFolderURI: URI, agentName?: string): Promise<CustomAgentPromptVariant[]> {
         let folderStat;
         try {
             folderStat = await this.fileService.resolve(agentFolderURI);
@@ -1647,7 +1670,7 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
                 continue;
             }
             const variantId = this.removePromptTemplateSuffix(child.resource.path.name);
-            if (variantId === CUSTOM_AGENT_DEFAULT_PROMPT_STEM) {
+            if (this.isCustomAgentPromptOverrideStem(variantId, agentName)) {
                 continue;
             }
             try {
@@ -1664,71 +1687,284 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
     }
 
     /**
-     * @deprecated Reads legacy `customAgents.yml` files. New agents should live under
-     * `<scope>/agents/<id>/agent.md`. Kept as a fallback until existing files have been
-     * auto-migrated; loader logs a one-time warning per scope when it finds one.
+     * Logs a warning, once per file and session, when the given scope still holds a legacy
+     * `customAgents.yml`. The format is no longer loaded; nothing is written.
      */
-    protected async loadCustomAgentsFromDirectory(
-        directoryURI: URI,
-        agentsById: Map<string, CustomAgentDescription>
-    ): Promise<void> {
-        const customAgentYamlUri = directoryURI.resolve('customAgents.yml');
-        const yamlExists = await this.fileService.exists(customAgentYamlUri);
-        if (!yamlExists) {
-            return;
-        }
-        this.warnOnceLegacyYaml(customAgentYamlUri);
-
-        try {
-            const fileContent = await this.fileService.read(customAgentYamlUri, { encoding: 'utf-8' });
-            const doc = this.parseCustomAgentsYaml(fileContent.value);
-
-            if (!Array.isArray(doc) || !doc.every(entry => CustomAgentDescription.is(entry))) {
-                this.logger.debug(`Invalid customAgents.yml file content in ${directoryURI.toString()}`);
-                return;
-            }
-
-            const readAgents = doc as CustomAgentDescription[];
-
-            // Add agents to the map if they don't already exist
-            for (const agent of readAgents) {
-                if (!agentsById.has(agent.id)) {
-                    agentsById.set(agent.id, agent);
-                }
-            }
-        } catch (e) {
-            this.logger.debug(`Error loading customAgents.yml from ${directoryURI.toString()}: ${e.message}`, e);
-        }
-    }
-
-    private readonly warnedLegacyYamlUris = new Set<string>();
-    protected warnOnceLegacyYaml(uri: URI): void {
+    protected async warnIfLegacyCustomAgentsFile(scope: URI): Promise<void> {
+        const uri = scope.resolve(LEGACY_CUSTOM_AGENTS_FILE_NAME);
         const key = uri.toString();
-        if (this.warnedLegacyYamlUris.has(key)) {
+        if (this.warnedLegacyCustomAgentsFiles.has(key)) {
             return;
         }
-        this.warnedLegacyYamlUris.add(key);
+        // Record before awaiting so that concurrent loads don't both warn.
+        this.warnedLegacyCustomAgentsFiles.add(key);
+        if (!(await this.fileService.exists(uri))) {
+            this.warnedLegacyCustomAgentsFiles.delete(key);
+            return;
+        }
         this.logger.warn(
-            `Loading custom agents from legacy '${key}'. ` +
-            `Files in this format are auto-migrated to the '${CUSTOM_AGENTS_DIRECTORY}/' folder on startup. ` +
-            'If migration did not run, invoke the command \'AI: Re-run custom-agent migration\'.'
+            `Ignoring '${key}': the ${LEGACY_CUSTOM_AGENTS_FILE_NAME} format is no longer supported. ` +
+            `Migrate it to '${CUSTOM_AGENTS_DIRECTORY}/<id>/${CUSTOM_AGENT_FILE_NAME}' with Theia 1.77 or earlier, or by hand.`
         );
     }
 
     /**
-     * Returns all locations of existing customAgents.yml files and `agents/` directories,
-     * plus the canonical locations where new agents would be created (one per scope). Scopes are
-     * returned in precedence order, so the first `agents-dir` entry is the default creation target.
+     * Whether the given scope is a built-in workspace scope whose `agents/` folder is deprecated
+     * (see {@link DEPRECATED_CUSTOM_AGENT_WORKSPACE_DIRECTORY}).
+     */
+    protected isDeprecatedCustomAgentScope(scope: URI): boolean {
+        if (scope.path.base !== DEPRECATED_CUSTOM_AGENT_WORKSPACE_DIRECTORY) {
+            return false;
+        }
+        return Array.from(this.customAgentDirs).some(dirPath => URI.fromFilePath(dirPath).isEqual(scope));
+    }
+
+    /**
+     * Logs a warning, once per scope and session, when the given scope is deprecated and holds
+     * custom agents, saying they should be moved to `.agents/agents/`.
+     * @param agentCount the number of agents found in the scope
+     */
+    protected warnIfDeprecatedCustomAgentScope(scope: URI, agentCount: number): void {
+        if (agentCount === 0 || !this.isDeprecatedCustomAgentScope(scope)) {
+            return;
+        }
+        const agentsDir = scope.resolve(CUSTOM_AGENTS_DIRECTORY).toString();
+        if (this.warnedDeprecatedCustomAgentDirectories.has(agentsDir)) {
+            return;
+        }
+        this.warnedDeprecatedCustomAgentDirectories.add(agentsDir);
+        this.logger.warn(
+            `Custom agents in '${agentsDir}' are deprecated and will no longer be loaded in Theia 1.79. ` +
+            `Move each agent folder to '.agents/${CUSTOM_AGENTS_DIRECTORY}/' in the same workspace root.`
+        );
+    }
+
+    /**
+     * Returns the `agents/` directory of every scope in which new custom agents can be created,
+     * existing or not. Deprecated scopes are left out. Scopes are returned in precedence order,
+     * so the first entry is the default creation target.
      */
     async getCustomAgentsLocations(): Promise<CustomAgentsLocation[]> {
         const locations: CustomAgentsLocation[] = [];
         for (const parentDir of await this.getCustomAgentScopes()) {
+            if (this.isDeprecatedCustomAgentScope(parentDir)) {
+                continue;
+            }
             const agentsDirURI = parentDir.resolve(CUSTOM_AGENTS_DIRECTORY);
-            locations.push({ uri: agentsDirURI, exists: await this.fileService.exists(agentsDirURI), kind: 'agents-dir' });
-            const yamlURI = parentDir.resolve('customAgents.yml');
-            locations.push({ uri: yamlURI, exists: await this.fileService.exists(yamlURI), kind: 'legacy-yaml' });
+            locations.push({ uri: agentsDirURI, exists: await this.fileService.exists(agentsDirURI) });
         }
         return locations;
+    }
+
+    async openCustomAgentFile(agentId: string): Promise<URI | undefined> {
+        const agentFolder = await this.findCustomAgentFolder(id => id === agentId);
+        if (!agentFolder) {
+            return undefined;
+        }
+        const fileURI = agentFolder.resolve(CUSTOM_AGENT_FILE_NAME);
+        await this.openFile(fileURI);
+        return fileURI;
+    }
+
+    /**
+     * Opens the file in effect for the default prompt of a custom agent: its prompt override
+     * (`prompt.prompttemplate` or `<name>_prompt.prompttemplate` in the agent folder) if one exists,
+     * otherwise its agent file. Never opens an in-memory template, so no new prompt override is created.
+     * @param fragmentId The prompt fragment id to edit
+     * @returns `true` if the fragment is the default prompt of a custom agent and a file was opened
+     */
+    protected async openCustomAgentPrompt(fragmentId: string): Promise<boolean> {
+        let agentName: string | undefined;
+        const agentFolder = await this.findCustomAgentFolder((id, metadata) => {
+            agentName = metadata.name;
+            return this.getCustomAgentPromptId(id) === fragmentId;
+        });
+        if (!agentFolder || agentName === undefined) {
+            return false;
+        }
+        const [override] = await this.findCustomAgentPromptOverrides(agentFolder, agentName);
+        await this.openFile(override ?? agentFolder.resolve(CUSTOM_AGENT_FILE_NAME));
+        return true;
+    }
+
+    /**
+     * Whether a `.prompttemplate` filename stem in the folder of the agent named `agentName` is a prompt
+     * override, i.e. `prompt` or `<agentName>_prompt`.
+     */
+    protected isCustomAgentPromptOverrideStem(stem: string, agentName: string | undefined): boolean {
+        return stem === CUSTOM_AGENT_DEFAULT_PROMPT_STEM || (agentName !== undefined && stem === `${agentName}_prompt`);
+    }
+
+    /**
+     * Returns the prompt overrides in the folder of the agent named `agentName`, `prompt.prompttemplate` first.
+     * The folder's files are listed and their stems compared, so that a name is never resolved as a path.
+     */
+    protected async findCustomAgentPromptOverrides(agentFolder: URI, agentName: string): Promise<URI[]> {
+        let folderStat;
+        try {
+            folderStat = await this.fileService.resolve(agentFolder);
+        } catch {
+            return [];
+        }
+        const overrides = (folderStat.children ?? [])
+            .filter(child => child.isFile && this.isPromptTemplateExtension(child.resource.path.ext)
+                && this.isCustomAgentPromptOverrideStem(this.removePromptTemplateSuffix(child.resource.path.name), agentName))
+            .map(child => child.resource);
+        return overrides.sort((a, b) =>
+            Number(b.path.name === CUSTOM_AGENT_DEFAULT_PROMPT_STEM) - Number(a.path.name === CUSTOM_AGENT_DEFAULT_PROMPT_STEM));
+    }
+
+    /**
+     * Returns the agent folders that hold prompt overrides, grouped by scope in precedence order. Unlike
+     * {@link findCustomAgentFolder}, agents shadowed by one with the same id in an earlier scope are included,
+     * so that their overrides can be merged as well.
+     */
+    protected async findPendingCustomAgentPromptOverrides(): Promise<CustomAgentScopePromptOverrides[]> {
+        const result: CustomAgentScopePromptOverrides[] = [];
+        for (const scope of await this.getCustomAgentScopes()) {
+            let agentsStat;
+            try {
+                agentsStat = await this.fileService.resolve(scope.resolve(CUSTOM_AGENTS_DIRECTORY));
+            } catch {
+                continue;
+            }
+            const agents: CustomAgentScopePromptOverrides['agents'] = [];
+            for (const child of agentsStat.children ?? []) {
+                if (!child.isDirectory) {
+                    continue;
+                }
+                const metadata = await this.readCustomAgentFrontmatter(child.resource);
+                const overrides = metadata ? await this.findCustomAgentPromptOverrides(child.resource, metadata.name) : [];
+                if (overrides.length > 0) {
+                    agents.push({ folder: child.resource, overrides });
+                }
+            }
+            if (agents.length > 0) {
+                result.push({ scope, agents });
+            }
+        }
+        return result;
+    }
+
+    async hasPendingCustomAgentPromptOverrides(): Promise<boolean> {
+        return (await this.findPendingCustomAgentPromptOverrides()).length > 0;
+    }
+
+    async mergeCustomAgentPromptOverrides(): Promise<CustomAgentPromptOverrideMergeReport[]> {
+        const reports: CustomAgentPromptOverrideMergeReport[] = [];
+        for (const { scope, agents } of await this.findPendingCustomAgentPromptOverrides()) {
+            const report: CustomAgentPromptOverrideMergeReport = { scope, merged: 0, failed: 0 };
+            for (const { folder, overrides } of agents) {
+                if (await this.mergePromptOverrideIntoAgentFile(folder, overrides)) {
+                    report.merged++;
+                } else {
+                    report.failed++;
+                }
+            }
+            reports.push(report);
+        }
+        return reports;
+    }
+
+    /**
+     * Replaces the body of the agent file in `agentFolder` with the template of its single prompt override, keeping
+     * the agent file's header verbatim, then renames the override to `<filename>.bak`. Nothing is changed when the
+     * agent has both overrides (both apply, so neither alone is the prompt in effect) or when the backup exists.
+     * If the rename fails, the agent file is restored.
+     * @returns `true` if the override was merged
+     */
+    protected async mergePromptOverrideIntoAgentFile(agentFolder: URI, overrides: URI[]): Promise<boolean> {
+        const agentFileURI = agentFolder.resolve(CUSTOM_AGENT_FILE_NAME);
+        if (overrides.length !== 1) {
+            this.logger.warn(`Not merging the prompt overrides of '${agentFileURI.toString()}': ` +
+                `${overrides.map(o => `'${o.path.base}'`).join(' and ')} both apply. Delete one of them and merge again.`);
+            return false;
+        }
+        const [override] = overrides;
+        const backup = override.withPath(override.path.toString() + CUSTOM_AGENT_PROMPT_OVERRIDE_BACKUP_SUFFIX);
+        let originalContent: string | undefined;
+        try {
+            if (await this.fileService.exists(backup)) {
+                throw new Error(`'${backup.toString()}' already exists`);
+            }
+            originalContent = (await this.fileService.read(agentFileURI, { encoding: 'utf-8' })).value;
+            const { template } = this.parseTemplateWithMetadata((await this.fileService.read(override, { encoding: 'utf-8' })).value);
+            // Write first, so that the agent runs the override's prompt throughout: from the override, then from agent.md.
+            await this.fileService.writeFile(agentFileURI, BinaryBuffer.fromString(this.replaceCustomAgentFileBody(originalContent, template)));
+            await this.fileService.move(override, backup, { overwrite: false });
+            return true;
+        } catch (e) {
+            this.logger.warn(`Failed to merge the prompt override '${override.toString()}' into '${agentFileURI.toString()}': ${e?.message ?? e}`);
+            if (originalContent !== undefined && await this.fileService.exists(override)) {
+                await this.fileService.writeFile(agentFileURI, BinaryBuffer.fromString(originalContent)).catch(restoreError =>
+                    this.logger.error(`Failed to restore '${agentFileURI.toString()}'`, restoreError));
+            }
+            return false;
+        }
+    }
+
+    /**
+     * Returns `agentFileContent` with its body replaced by `body`. The header, i.e. everything before the body as
+     * parsed by `parseFrontmatter`, is kept verbatim, and the agent file's line endings are kept.
+     */
+    protected replaceCustomAgentFileBody(agentFileContent: string, body: string): string {
+        const eol = agentFileContent.includes('\r\n') ? '\r\n' : '\n';
+        const { body: oldBody } = parseFrontmatter<CustomAgentFrontmatter>(agentFileContent, { isValid: CustomAgentFrontmatter.is });
+        const header = oldBody ? agentFileContent.slice(0, agentFileContent.lastIndexOf(oldBody)) : agentFileContent.trimEnd() + eol;
+        const trimmedBody = body.trim().replace(/\r?\n/g, eol);
+        return trimmedBody ? `${header}${trimmedBody}${eol}` : header;
+    }
+
+    /**
+     * Returns the folder of the first custom agent in effect that satisfies `matches`. Scopes are visited in
+     * precedence order, and an agent shadowed by one with the same id in an earlier scope is skipped, as in
+     * {@link getCustomAgents}.
+     */
+    protected async findCustomAgentFolder(matches: (id: string, metadata: CustomAgentFrontmatter) => boolean): Promise<URI | undefined> {
+        const seenIds = new Set<string>();
+        for (const scope of await this.getCustomAgentScopes()) {
+            let agentsStat;
+            try {
+                agentsStat = await this.fileService.resolve(scope.resolve(CUSTOM_AGENTS_DIRECTORY));
+            } catch {
+                continue;
+            }
+            for (const child of agentsStat.children ?? []) {
+                const id = child.resource.path.base;
+                if (!child.isDirectory || seenIds.has(id)) {
+                    continue;
+                }
+                const metadata = await this.readCustomAgentFrontmatter(child.resource);
+                if (!metadata) {
+                    continue;
+                }
+                seenIds.add(id);
+                if (matches(id, metadata)) {
+                    return child.resource;
+                }
+            }
+        }
+        return undefined;
+    }
+
+    /**
+     * Reads the header of the agent file in `agentFolderURI`. Returns `undefined` if the file is missing or
+     * invalid, or if its `id` does not match the folder name, i.e. whenever {@link readCustomAgentFile} skips the agent.
+     */
+    protected async readCustomAgentFrontmatter(agentFolderURI: URI): Promise<CustomAgentFrontmatter | undefined> {
+        try {
+            const content = (await this.fileService.read(agentFolderURI.resolve(CUSTOM_AGENT_FILE_NAME), { encoding: 'utf-8' })).value;
+            const { metadata } = parseFrontmatter<CustomAgentFrontmatter>(content, { isValid: CustomAgentFrontmatter.is });
+            return metadata && (metadata.id === undefined || metadata.id === agentFolderURI.path.base) ? metadata : undefined;
+        } catch {
+            return undefined;
+        }
+    }
+
+    /** Opens the given file with its preferred opener. */
+    protected async openFile(uri: URI): Promise<void> {
+        const openHandler = await this.openerService.getOpener(uri);
+        await openHandler.open(uri);
     }
 
     /**
@@ -1747,330 +1983,6 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
         openHandler.open(fileURI);
         return fileURI;
     }
-
-    /**
-     * Parse a `customAgents.yml` document, preserving newlines in folded-block-scalar prompts.
-     *
-     * `js-yaml` folds the single newlines of a folded scalar (`>` / `>-`) into spaces, which merges
-     * a markdown heading (`## Task`) into the paragraph below it. Markdown is newline-sensitive, so
-     * we re-interpret folded `prompt:` scalars as literal (`|`) before parsing. Only the block-scalar
-     * header is rewritten; quoted, plain and already-literal values are left untouched.
-     *
-     * Known limitation: prompts stored as a plain or quoted multi-line scalar (rare) still fold.
-     */
-    protected parseCustomAgentsYaml(content: string): unknown {
-        return load(this.unfoldPromptBlockScalars(content));
-    }
-
-    /**
-     * Rewrite a folded `prompt:` block-scalar header (`>`, `>-`, `>+`, `>2-`, ...) to its literal
-     * equivalent (`|`...). The lookahead ensures only a block-scalar header is matched (indentation
-     * and chomping indicators plus an optional trailing comment), so plain/quoted prompt values and
-     * any `>` inside the prompt body are never touched.
-     */
-    protected unfoldPromptBlockScalars(content: string): string {
-        return content.replace(/^([ \t]*prompt:[ \t]*)>(?=[-+0-9]*[ \t]*(?:#.*)?$)/mg, '$1|');
-    }
-
-    /**
-     * Returns `true` if migration would write anything: a scope still holds a legacy
-     * `customAgents.yml`, or a previously migrated scope has `agent.md` files that can be corrected
-     * (see {@link computeScopeCorrections}). Read-only; used to decide whether to prompt the user.
-     */
-    async hasPendingCustomAgentMigration(): Promise<boolean> {
-        for (const scope of await this.getCustomAgentScopes()) {
-            if (await this.fileService.exists(scope.resolve('customAgents.yml'))) {
-                return true;
-            }
-            if ((await this.computeScopeCorrections(scope)).length > 0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Auto-migrate every legacy `customAgents.yml` reachable from the configured scopes to the new
-     * `agents/<id>/agent.md` layout. The original content is never deleted:
-     * - on full success the YAML is renamed to `customAgents.yml.bak`, replacing any previous backup;
-     * - on partial failure the YAML is renamed to `customAgents.yml.bak` only if no backup exists yet;
-     *   if one already exists the YAML is left in place, so the loader keeps serving it and the next
-     *   startup retries the migration.
-     *
-     * Idempotent: rerunning never overwrites an already-migrated agent file.
-     */
-    async migrateCustomAgentsYaml(): Promise<MigrationReport[]> {
-        // Coalesce concurrent calls. refreshCustomAgents() can re-fire during startup when
-        // additionalTemplateDirs is populated asynchronously; without this guard each call
-        // launches a parallel migration that races on the same `customAgents.yml` and on
-        // sibling `*_prompt*.prompttemplate` files.
-        if (this.migrationInFlight) {
-            return this.migrationInFlight;
-        }
-        this.migrationInFlight = this.doMigrateCustomAgentsYaml().finally(() => {
-            this.migrationInFlight = undefined;
-        });
-        return this.migrationInFlight;
-    }
-
-    protected async doMigrateCustomAgentsYaml(): Promise<MigrationReport[]> {
-        const scopes = await this.getCustomAgentScopes();
-        const reports: MigrationReport[] = [];
-        for (const scope of scopes) {
-            const report = await this.migrateSingleScope(scope);
-            if (report) {
-                reports.push(report);
-            }
-        }
-        if (reports.some(r => r.migrated > 0 || r.corrected > 0)) {
-            this.onDidChangeCustomAgentsEmitter.fire();
-        }
-        return reports;
-    }
-
-    protected async migrateSingleScope(scopeDir: URI): Promise<MigrationReport | undefined> {
-        const yamlURI = scopeDir.resolve('customAgents.yml');
-        const backupURI = scopeDir.resolve('customAgents.yml.bak');
-        const yamlExists = await this.fileService.exists(yamlURI);
-
-        let migrated = 0;
-        let alreadyPresent = 0;
-        let failed = 0;
-        let promptOverridesMigrated = 0;
-        let yamlBackedUp = false;
-
-        const emptyReport = (): MigrationReport => ({
-            scope: scopeDir, yamlURI, migrated: 0, alreadyPresent: 0, failed: 0,
-            yamlBackedUp: false, promptOverridesMigrated: 0, corrected: 0
-        });
-
-        if (yamlExists) {
-            this.logger.info(`Migrating custom agents from ${yamlURI.toString()}`);
-            let entries: CustomAgentDescription[];
-            try {
-                const fileContent = await this.fileService.read(yamlURI, { encoding: 'utf-8' });
-                const doc = this.parseCustomAgentsYaml(fileContent.value);
-                if (!Array.isArray(doc) || !doc.every(CustomAgentDescription.is)) {
-                    this.logger.warn(`Skipping migration of ${yamlURI.toString()}: file content is not a valid CustomAgentDescription[]`);
-                    return emptyReport();
-                }
-                entries = doc;
-            } catch (e) {
-                this.logger.warn(`Skipping migration of ${yamlURI.toString()}: ${e.message}`);
-                return emptyReport();
-            }
-
-            // A previous failed migration may have created `agents/<id>/` directories without an
-            // `agent.md` inside. Remove those empty placeholders so this run can recreate them cleanly.
-            await this.cleanupEmptyAgentFolders(scopeDir);
-
-            // Snapshot scope-root template files once so we can match per agent without re-listing.
-            const scopeRootTemplateFiles = await this.listScopeRootPromptTemplates(scopeDir);
-
-            // Prompt-fragment files are matched by agent *name* (the fragment id is `<name>_prompt`)
-            // while folders are keyed by the unique *id*. When two entries share a name, only the first
-            // can own the name-based files, so track seen names and skip the move for the duplicates.
-            const seenNames = new Set<string>();
-
-            for (const entry of entries) {
-                const agentFolderURI = scopeDir.resolve(CUSTOM_AGENTS_DIRECTORY).resolve(entry.id);
-                const targetURI = agentFolderURI.resolve(CUSTOM_AGENT_FILE_NAME);
-                if (await this.fileService.exists(targetURI)) {
-                    alreadyPresent++;
-                } else {
-                    try {
-                        await this.fileService.createFile(
-                            targetURI,
-                            BinaryBuffer.fromString(serializeCustomAgentFile(entry)),
-                            { overwrite: true }
-                        );
-                        migrated++;
-                    } catch (e) {
-                        this.logger.warn(`Failed to migrate agent '${entry.id}' from ${yamlURI.toString()}: ${e?.message ?? e}`, e);
-                        failed++;
-                        continue;
-                    }
-                }
-
-                if (seenNames.has(entry.name)) {
-                    this.logger.warn(
-                        `Multiple custom agents in ${yamlURI.toString()} share the name '${entry.name}'; ` +
-                        'prompt fragment files were migrated to the first matching agent only.'
-                    );
-                    continue;
-                }
-                seenNames.add(entry.name);
-
-                // Move any scope-root .prompttemplate files that look like they belong to this agent
-                // (filename stem starts with `<name>_prompt`, followed by EOF or a separator).
-                // They become variants under `<scope>/agents/<id>/`.
-                for (const file of scopeRootTemplateFiles) {
-                    if (!matchesAgentPromptPrefix(file.stem, entry.name)) {
-                        continue;
-                    }
-                    const destURI = agentFolderURI.resolve(file.uri.path.base);
-                    if (await this.fileService.exists(destURI)) {
-                        continue;
-                    }
-                    try {
-                        await this.fileService.move(file.uri, destURI);
-                        promptOverridesMigrated++;
-                    } catch (e) {
-                        this.logger.warn(`Failed to move prompt fragment ${file.uri.toString()} into ${destURI.toString()}: ${e?.message ?? e}`);
-                    }
-                }
-            }
-
-            if (failed === 0) {
-                try {
-                    await this.fileService.move(yamlURI, backupURI, { overwrite: true });
-                    yamlBackedUp = true;
-                } catch (e) {
-                    this.logger.warn(`Migrated ${migrated} agents but failed to back up ${yamlURI.toString()}: ${e.message}`);
-                }
-            } else {
-                try {
-                    if (!(await this.fileService.exists(backupURI))) {
-                        await this.fileService.move(yamlURI, backupURI);
-                        yamlBackedUp = true;
-                    }
-                } catch (e) {
-                    this.logger.warn(`Failed to back up ${yamlURI.toString()} to ${backupURI.toString()}: ${e.message}`);
-                }
-            }
-        }
-
-        // Correct any `agent.md` left with merged headings by an earlier (v1.73.0) migration. Anything
-        // just migrated above is already correct, so only stale files from a previous run are rewritten.
-        let corrected = 0;
-        for (const { uri, content } of await this.computeScopeCorrections(scopeDir)) {
-            try {
-                await this.fileService.createFile(uri, BinaryBuffer.fromString(content), { overwrite: true });
-                corrected++;
-            } catch (e) {
-                this.logger.warn(`Failed to correct migrated agent file ${uri.toString()}: ${e?.message ?? e}`);
-            }
-        }
-
-        if (!yamlExists && corrected === 0) {
-            return undefined; // nothing to migrate and nothing to correct in this scope
-        }
-
-        this.logger.info(
-            `Migration done for ${scopeDir.toString()}: migrated=${migrated}, alreadyPresent=${alreadyPresent}, ` +
-            `failed=${failed}, yamlBackedUp=${yamlBackedUp}, promptOverridesMigrated=${promptOverridesMigrated}, corrected=${corrected}`
-        );
-        return { scope: scopeDir, yamlURI, migrated, alreadyPresent, failed, yamlBackedUp, promptOverridesMigrated, corrected };
-    }
-
-    /**
-     * Compute the `agent.md` rewrites needed to recover headings folded by an earlier (v1.73.0)
-     * migration. The backup (`customAgents.yml.bak`) is the source that migration used: parsing it
-     * the old (folded) way reproduces the exact bytes it wrote, and parsing it the new (literal) way
-     * produces the corrected content. Only files still byte-identical to the buggy output are eligible,
-     * so files the user edited (and already-correct files) are left untouched. Read-only; used both to
-     * detect pending work and to perform the rewrite.
-     */
-    protected async computeScopeCorrections(scopeDir: URI): Promise<Array<{ uri: URI; content: string }>> {
-        const backupURI = scopeDir.resolve('customAgents.yml.bak');
-        if (!(await this.fileService.exists(backupURI))) {
-            return [];
-        }
-        let oldEntries: unknown;
-        let newEntries: unknown;
-        try {
-            const raw = (await this.fileService.read(backupURI, { encoding: 'utf-8' })).value;
-            oldEntries = load(raw);                       // reproduces the folded (buggy) output
-            newEntries = this.parseCustomAgentsYaml(raw); // produces the heading-preserving fix
-        } catch {
-            return [];
-        }
-        if (!Array.isArray(oldEntries) || !oldEntries.every(CustomAgentDescription.is)
-            || !Array.isArray(newEntries) || !newEntries.every(CustomAgentDescription.is)) {
-            return [];
-        }
-        const fixedById = new Map((newEntries as CustomAgentDescription[]).map(e => [e.id, e] as const));
-        const corrections: Array<{ uri: URI; content: string }> = [];
-        for (const oldEntry of oldEntries as CustomAgentDescription[]) {
-            const fixed = fixedById.get(oldEntry.id);
-            if (!fixed) {
-                continue;
-            }
-            const buggyContent = serializeCustomAgentFile(oldEntry);
-            const fixedContent = serializeCustomAgentFile(fixed);
-            if (buggyContent === fixedContent) {
-                continue; // prompt had no folded headings to recover
-            }
-            const agentMdURI = scopeDir.resolve(CUSTOM_AGENTS_DIRECTORY).resolve(oldEntry.id).resolve(CUSTOM_AGENT_FILE_NAME);
-            if (!(await this.fileService.exists(agentMdURI))) {
-                continue;
-            }
-            let current: string;
-            try {
-                current = (await this.fileService.read(agentMdURI, { encoding: 'utf-8' })).value;
-            } catch {
-                continue;
-            }
-            // Only rewrite files untouched since migration; current bytes still matching the buggy output.
-            if (current === buggyContent) {
-                corrections.push({ uri: agentMdURI, content: fixedContent });
-            }
-        }
-        return corrections;
-    }
-
-    /**
-     * @deprecated Use {@link createCustomAgentFile} to author agents in the new
-     * `<scope>/agents/<id>/agent.md` layout. Retained so existing UI affordances keep
-     * working until they are migrated.
-     */
-    async openCustomAgentYaml(uri: URI): Promise<void> {
-        const content = dump([newCustomAgentEntry]);
-        if (! await this.fileService.exists(uri)) {
-            await this.fileService.createFile(uri, BinaryBuffer.fromString(content));
-        } else {
-            const fileContent = (await this.fileService.readFile(uri)).value;
-            await this.fileService.writeFile(uri, BinaryBuffer.concat([fileContent, BinaryBuffer.fromString(content)]));
-        }
-        const openHandler = await this.openerService.getOpener(uri);
-        openHandler.open(uri);
-    }
-}
-
-/**
- * Outcome of attempting to migrate one scope's `customAgents.yml`.
- */
-export interface MigrationReport {
-    scope: URI;
-    yamlURI: URI;
-    /** Number of agents written to `agents/<id>/agent.md`. */
-    migrated: number;
-    /** Number of agents skipped because an `agent.md` already existed (idempotency). */
-    alreadyPresent: number;
-    /** Number of agents whose new file failed to write. */
-    failed: number;
-    /** Whether the original YAML was renamed to `customAgents.yml.bak` during this run. */
-    yamlBackedUp: boolean;
-    /** Number of scope-root prompt customization files (`<name>_prompt.prompttemplate`) folded into agent.md and deleted. */
-    promptOverridesMigrated: number;
-    /** Number of already-migrated `agent.md` files rewritten to recover folded headings. */
-    corrected: number;
-}
-
-/**
- * Returns true when a filename stem looks like a prompt fragment owned by the named agent —
- * i.e. it begins with `<name>_prompt` followed by end-of-string or a separator
- * (`-`, `_`, ` `, `.`). Used to scoop variant files like `Foo_prompt_old.prompttemplate` into
- * the agent's folder during migration without grabbing unrelated fragments such as
- * `FooBar_prompt.prompttemplate` for a different agent.
- */
-function matchesAgentPromptPrefix(stem: string, agentName: string): boolean {
-    const prefix = `${agentName}_prompt`;
-    if (!stem.startsWith(prefix)) {
-        return false;
-    }
-    const next = stem.charAt(prefix.length);
-    return next === '' || next === '-' || next === '_' || next === ' ' || next === '.';
 }
 
 function serializeCustomAgentFile(agent: CustomAgentDescription): string {

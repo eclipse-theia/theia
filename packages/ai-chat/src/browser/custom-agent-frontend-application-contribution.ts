@@ -14,26 +14,23 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { AgentService, CustomAgentDescription, PromptFragmentCustomizationService } from '@theia/ai-core';
+import { AgentService, CustomAgentDescription, CustomAgentPromptOverrideMergeReport, PromptFragmentCustomizationService } from '@theia/ai-core';
 import { Command, CommandContribution, CommandRegistry, ILogger, MessageService, nls } from '@theia/core';
 import { FrontendApplicationContribution, LocalStorageService } from '@theia/core/lib/browser';
-import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/frontend-application-config-provider';
 import { inject, injectable, optional, named } from '@theia/core/shared/inversify';
 import { ChatAgentService } from '../common/index.js';
 import { CustomAgentFactory } from './custom-agent-factory.js';
 
-type CustomAgentMigrationReports = Awaited<ReturnType<PromptFragmentCustomizationService['migrateCustomAgentsYaml']>>;
+/** Local-storage key recording that the user dismissed the prompt-override merge offer for good. */
+const PROMPT_OVERRIDE_MERGE_DONT_SHOW_AGAIN_KEY = 'ai-chat.customAgents.promptOverrideMerge.dontShowAgain';
 
-/** Local-storage key recording that the user dismissed the custom-agent migration prompt for good. */
-const MIGRATION_DONT_SHOW_AGAIN_KEY = 'ai-chat.customAgents.migration.dontShowAgain';
-
-export const RERUN_CUSTOM_AGENT_MIGRATION_COMMAND: Command = Command.toLocalizedCommand(
+export const MERGE_CUSTOM_AGENT_PROMPT_OVERRIDES_COMMAND: Command = Command.toLocalizedCommand(
     {
-        id: 'ai-chat.customAgents.rerunMigration',
-        label: 'Re-run custom-agent migration',
+        id: 'ai-chat.customAgents.mergePromptOverrides',
+        label: 'Merge custom-agent prompt overrides into agent.md',
         category: 'AI'
     },
-    'theia/ai/chat/customAgents/rerunMigration',
+    'theia/ai/chat/customAgents/mergePromptOverrides',
     'theia/ai/chat/category'
 );
 
@@ -62,19 +59,15 @@ export class AICustomAgentsFrontendApplicationContribution implements FrontendAp
 
     private knownCustomAgents: Map<string, CustomAgentDescription> = new Map();
 
-    /** Ensures the migration consent prompt is shown at most once per session. */
-    protected migrationPromptShown = false;
-    /** Guards against concurrent pending-migration checks from re-entrant refreshes. */
-    protected migrationCheckInFlight = false;
+    /** Ensures the merge offer is shown at most once per session. */
+    protected promptOverrideMergeOffered = false;
+    /** The merge offer in progress, from the pending check until the user's choice is handled. */
+    protected promptOverrideMergeOfferInProgress: Promise<void> | undefined;
 
     registerCommands(commands: CommandRegistry): void {
-        commands.registerCommand(RERUN_CUSTOM_AGENT_MIGRATION_COMMAND, {
+        commands.registerCommand(MERGE_CUSTOM_AGENT_PROMPT_OVERRIDES_COMMAND, {
             isEnabled: () => !!this.customizationService,
-            execute: async () => {
-                if (!this.customizationService) { return; }
-                const reports = await this.customizationService.migrateCustomAgentsYaml();
-                this.showMigrationSummary(reports);
-            }
+            execute: () => this.mergePromptOverrides()
         });
     }
 
@@ -87,10 +80,9 @@ export class AICustomAgentsFrontendApplicationContribution implements FrontendAp
         if (!this.customizationService) {
             return;
         }
-        // Migration must run on the refresh path (not just at onStart) because the workspace's
-        // additional template directories are populated asynchronously by TemplatePreferenceContribution
-        // after preferences/workspace/trust are ready.
-        await this.maybeMigrate();
+        // Checked on every refresh, not only at start, because the workspace's additional template directories
+        // are populated asynchronously. Not awaited: overrides keep applying, so loading the agents needn't wait.
+        this.offerPromptOverrideMerge();
 
         const customAgents = await this.customizationService.getCustomAgents();
         const customAgentsToAdd = customAgents.filter(agent =>
@@ -111,90 +103,77 @@ export class AICustomAgentsFrontendApplicationContribution implements FrontendAp
     }
 
     /**
-     * Prompts the user once per session before migrating legacy `customAgents.yml` files (and before
-     * correcting agents migrated with merged headings by an earlier Theia version). Nothing is written
-     * until the user confirms. Declining is safe: legacy `customAgents.yml` files keep being loaded, so
-     * agents continue to work unmigrated, and the prompt reappears next session until they migrate or
-     * pick "Don't Show Again".
-     *
-     * This is intentionally not backed by a preference: the whole migration path is transitional and
-     * will be removed once the legacy format is no longer supported. The "don't show again" choice is
-     * persisted in local storage (like the dev-container suggestion), so there is no setting to retire.
+     * Offers, at most once per session, to merge the custom agents' prompt overrides into their `agent.md`.
+     * Nothing is written unless the user chooses "Merge". "Don't Show Again" is persisted in local storage rather
+     * than a preference, because prompt-override support is transitional and removed in 1.79.
      */
-    protected async maybeMigrate(): Promise<void> {
-        if (!this.customizationService || !this.messageService) {
+    protected offerPromptOverrideMerge(): void {
+        if (!this.customizationService || !this.messageService || this.promptOverrideMergeOffered || this.promptOverrideMergeOfferInProgress) {
             return;
         }
-        if (this.migrationPromptShown || this.migrationCheckInFlight) {
-            return;
-        }
-        this.migrationCheckInFlight = true;
-        try {
-            if (await this.storageService.getData<boolean>(MIGRATION_DONT_SHOW_AGAIN_KEY)) {
-                this.migrationPromptShown = true; // suppress further checks for this session too
-                return;
-            }
-            if (!(await this.customizationService.hasPendingCustomAgentMigration())) {
-                return;
-            }
-            this.migrationPromptShown = true;
-            await this.promptAndMigrate();
-        } catch (e) {
-            this.logger.warn('Custom-agent migration check failed; continuing without migration', e);
-        } finally {
-            this.migrationCheckInFlight = false;
-        }
+        this.promptOverrideMergeOfferInProgress = this.doOfferPromptOverrideMerge()
+            .catch(e => this.logger.warn('Failed to offer merging custom-agent prompt overrides', e))
+            .finally(() => this.promptOverrideMergeOfferInProgress = undefined);
     }
 
-    protected async promptAndMigrate(): Promise<void> {
+    protected async doOfferPromptOverrideMerge(): Promise<void> {
         if (!this.customizationService || !this.messageService) {
             return;
         }
-        const migrate = nls.localizeByDefault('Migrate');
+        if (await this.storageService.getData<boolean>(PROMPT_OVERRIDE_MERGE_DONT_SHOW_AGAIN_KEY)) {
+            this.promptOverrideMergeOffered = true;
+            return;
+        }
+        if (!(await this.customizationService.hasPendingCustomAgentPromptOverrides())) {
+            return;
+        }
+        this.promptOverrideMergeOffered = true;
+        const merge = nls.localizeByDefault('Merge');
         const notNow = nls.localizeByDefault('Not Now');
         const dontShowAgain = nls.localizeByDefault("Don't Show Again");
         const message = nls.localize(
-            'theia/ai/chat/customAgents/migratePrompt/message',
-            'Your custom agents still use the older `customAgents.yml` format. '
-            + 'We recommend migrating them to the new per-agent format (`agents/<id>/agent.md`), which {0} uses going forward. '
-            + 'Each agent gets its own file next to your `customAgents.yml`, and the original is kept as a `customAgents.yml.bak` backup.',
-            FrontendApplicationConfigProvider.get().applicationName
+            'theia/ai/chat/customAgents/mergePromptOverrides/message',
+            'Some custom agents have a deprecated prompt override (`prompt.prompttemplate` or `<name>_prompt.prompttemplate`) '
+            + 'that replaces the prompt in their `agent.md`. Merge the overrides into `agent.md`? Each override is kept as a `.bak` backup.'
         );
-        const choice = await this.messageService.info(message, migrate, notNow, dontShowAgain);
-        if (choice === migrate) {
-            try {
-                const reports = await this.customizationService.migrateCustomAgentsYaml();
-                this.showMigrationSummary(reports);
-            } catch (e) {
-                this.logger.warn('Custom-agent migration failed', e);
-            }
+        const choice = await this.messageService.info(message, merge, notNow, dontShowAgain);
+        if (choice === merge) {
+            await this.mergePromptOverrides();
         } else if (choice === dontShowAgain) {
-            try {
-                await this.storageService.setData(MIGRATION_DONT_SHOW_AGAIN_KEY, true);
-            } catch (e) {
-                this.logger.warn('Failed to persist custom-agent migration prompt state', e);
-            }
+            await this.storageService.setData(PROMPT_OVERRIDE_MERGE_DONT_SHOW_AGAIN_KEY, true);
         }
-        // 'Not Now' or dismissal: do nothing; the prompt reappears next session until migrated or dismissed for good.
+        // "Not Now" or dismissal: the offer reappears next session.
     }
 
-    protected showMigrationSummary(reports: CustomAgentMigrationReports): void {
-        if (reports.length === 0) {
-            this.messageService?.info(nls.localize('theia/ai/chat/customAgents/migrationResult/empty', 'Custom-agent migration: nothing to migrate.'));
+    protected async mergePromptOverrides(): Promise<void> {
+        if (!this.customizationService) {
             return;
         }
-        const migrated = reports.reduce((sum, r) => sum + r.migrated, 0);
-        const corrected = reports.reduce((sum, r) => sum + r.corrected, 0);
+        try {
+            this.showPromptOverrideMergeSummary(await this.customizationService.mergeCustomAgentPromptOverrides());
+        } catch (e) {
+            this.logger.warn('Failed to merge custom-agent prompt overrides', e);
+        }
+    }
+
+    protected showPromptOverrideMergeSummary(reports: CustomAgentPromptOverrideMergeReport[]): void {
+        if (reports.length === 0) {
+            this.messageService?.info(nls.localize('theia/ai/chat/customAgents/mergePromptOverrides/empty', 'No custom-agent prompt overrides to merge.'));
+            return;
+        }
+        const merged = reports.reduce((sum, r) => sum + r.merged, 0);
         const failed = reports.reduce((sum, r) => sum + r.failed, 0);
-        const backedUp = reports.filter(r => r.yamlBackedUp).length;
-        const overrides = reports.reduce((sum, r) => sum + r.promptOverridesMigrated, 0);
         const message = nls.localize(
-            'theia/ai/chat/customAgents/migrationResult',
-            'Custom-agent migration: {0} migrated, {1} corrected, {2} failed, {3} legacy customAgents.yml backed up to .bak, {4} prompt overrides folded into agent.md.',
-            migrated, corrected, failed, backedUp, overrides
+            'theia/ai/chat/customAgents/mergePromptOverrides/result',
+            'Custom-agent prompt overrides: {0} merged into agent.md, {1} failed.',
+            merged, failed
         );
-        // Keep the result visible until the user dismisses it (no auto-hide timeout).
-        this.messageService?.info(message, { timeout: 0 });
+        // Keep the result visible until the user dismisses it.
+        if (failed > 0) {
+            this.messageService?.warn(message, { timeout: 0 });
+        } else {
+            this.messageService?.info(message, { timeout: 0 });
+        }
     }
 
     onStop(): void {

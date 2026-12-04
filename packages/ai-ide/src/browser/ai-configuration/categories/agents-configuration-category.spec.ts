@@ -22,8 +22,9 @@ FrontendApplicationConfigProvider.set({});
 
 import { expect } from 'chai';
 import { URI } from '@theia/core';
-import { Agent, AgentService, CustomAgentsLocation } from '@theia/ai-core/lib/common';
-import { AiConfigurationCategoryId } from '@theia/ai-core-ui/lib/browser/ai-configuration/ai-configuration-category';
+import { Agent, AgentService, CustomAgentsLocation, PromptFragmentCustomizationService } from '@theia/ai-core/lib/common';
+import { CustomChatAgent } from '@theia/ai-chat/lib/common';
+import { AiConfigurationCategoryId, AiConfigurationRenderContext } from '@theia/ai-core-ui/lib/browser/ai-configuration/ai-configuration-category';
 import { AgentsConfigurationCategory } from './agents-configuration-category.js';
 
 disableJSDOM();
@@ -89,31 +90,54 @@ describe('AgentsConfigurationCategory', () => {
         });
     });
 
+    describe('renderItemSections', () => {
+        /** The `onOpenAgentFile` prop handed to the agent detail view of the given agent. */
+        const openAgentFileProp = (category: AgentsConfigurationCategory, agentId: string): (() => void) | undefined => {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const element = (category as any).renderItemSections({ id: agentId, label: agentId }, {} as AiConfigurationRenderContext);
+            return element.props.onOpenAgentFile;
+        };
+
+        it('offers to open agent.md for a custom agent', () => {
+            const custom = Object.assign(Object.create(CustomChatAgent.prototype), { id: 'custom', name: 'Custom' }) as CustomChatAgent;
+            const category = createCategory([custom], new Set());
+            const openedIds: string[] = [];
+            const customizationService: Partial<PromptFragmentCustomizationService> = {
+                openCustomAgentFile: async (agentId: string) => { openedIds.push(agentId); return undefined; }
+            };
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            (category as any).promptFragmentCustomizationService = customizationService;
+
+            openAgentFileProp(category, 'custom')?.();
+
+            expect(openedIds).to.deep.equal(['custom']);
+        });
+
+        it('does not offer to open agent.md for a built-in agent', () => {
+            const category = createCategory([agent('builtin', 'Built-in')], new Set());
+
+            expect(openAgentFileProp(category, 'builtin')).to.be.undefined;
+        });
+    });
+
     describe('selectAgentScopeOptions', () => {
         const agentsDir = (scope: string): CustomAgentsLocation =>
-            ({ uri: new URI(`file:///ws/${scope}`).resolve('agents'), exists: false, kind: 'agents-dir' });
+            ({ uri: new URI(`file:///ws/${scope}`).resolve('agents'), exists: false });
         const existingAgentsDir = (scope: string): CustomAgentsLocation =>
-            ({ uri: new URI(`file:///ws/${scope}`).resolve('agents'), exists: true, kind: 'agents-dir' });
-        const legacyYaml = (scope: string): CustomAgentsLocation =>
-            ({ uri: new URI(`file:///ws/${scope}`).resolve('customAgents.yml'), exists: false, kind: 'legacy-yaml' });
+            ({ uri: new URI(`file:///ws/${scope}`).resolve('agents'), exists: true });
 
         const select = (locations: CustomAgentsLocation[]): string[] =>
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             (new AgentsConfigurationCategory() as any).selectAgentScopeOptions(locations).map((o: { scopeDir: URI }) => o.scopeDir.path.toString());
 
         it('keeps only the default .agents scope when no scope has an agents folder', () => {
-            const locations = [agentsDir('.agents'), legacyYaml('.agents'), agentsDir('.prompts'), legacyYaml('.prompts')];
+            const locations = [agentsDir('.agents'), agentsDir('templates')];
             expect(select(locations)).to.deep.equal(['/ws/.agents']);
         });
 
         it('keeps a non-default scope that already contains an agents folder', () => {
-            const locations = [agentsDir('.agents'), legacyYaml('.agents'), existingAgentsDir('.prompts'), legacyYaml('.prompts')];
-            expect(select(locations)).to.deep.equal(['/ws/.agents', '/ws/.prompts']);
-        });
-
-        it('ignores legacy customAgents.yml entries', () => {
-            const locations = [agentsDir('.agents'), legacyYaml('.agents')];
-            expect(select(locations)).to.deep.equal(['/ws/.agents']);
+            const locations = [agentsDir('.agents'), existingAgentsDir('templates')];
+            expect(select(locations)).to.deep.equal(['/ws/.agents', '/ws/templates']);
         });
     });
 });

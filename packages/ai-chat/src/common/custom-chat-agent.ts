@@ -30,9 +30,10 @@ export class CustomChatAgent extends AbstractStreamParsingChatAgent {
     protected defaultLanguageModelPurpose: string = 'chat';
 
     set prompt(prompt: string) {
-        // the name is dynamic, so we set the promptId here
-        this.systemPromptId = `${this.name}_prompt`;
-        this.prompts.push({ id: this.systemPromptId, defaultVariant: { id: `${this.name}_prompt`, template: prompt } });
+        // The id is set by the factory before the prompt. It is the agent folder name, so the
+        // prompt id stays stable when the agent's display name changes.
+        this.systemPromptId = `${this.id}_prompt`;
+        this.prompts.push({ id: this.systemPromptId, defaultVariant: { id: this.systemPromptId, template: prompt } });
     }
 
     /**
