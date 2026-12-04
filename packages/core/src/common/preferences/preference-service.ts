@@ -26,6 +26,7 @@ import { PreferenceLanguageOverrideService } from './preference-language-overrid
 import { PreferenceProvider, PreferenceProviderDataChange, PreferenceProviderDataChanges, PreferenceResolveResult, PreferenceUtils } from './preference-provider.js';
 import { PreferenceSchemaService } from './preference-schema.js';
 import { PreferenceScope } from './preference-scope.js';
+import { PreferenceScopeExclusionPolicy } from './preference-scope-exclusion-policy.js';
 import { PreferenceConfigurations } from './preference-configurations.js';
 import { deepFreeze } from '../objects.js';
 import { unreachable } from '../types.js';
@@ -279,6 +280,9 @@ export class PreferenceServiceImpl implements PreferenceService {
     @inject(PreferenceLanguageOverrideService)
     protected readonly preferenceOverrideService: PreferenceLanguageOverrideService;
 
+    @inject(PreferenceScopeExclusionPolicy)
+    protected readonly scopePolicy: PreferenceScopeExclusionPolicy;
+
     @inject(ILogger) @named('core:PreferenceServiceImpl')
     protected readonly logger: ILogger;
 
@@ -429,12 +433,33 @@ export class PreferenceServiceImpl implements PreferenceService {
         if (resolvedScope === PreferenceScope.Folder && !resourceUri) {
             throw new Error('Unable to write to Folder Settings because no resource is provided.');
         }
+        if (value !== undefined) {
+            this.checkWritableIn(preferenceName, resolvedScope, resourceUri, overrideIdentifier);
+        }
         const provider = this.getProvider(resolvedScope);
         if (provider && await provider.setPreference(preferenceName, value, resourceUri, overrideIdentifier)) {
             await this.evictSessionOverride(preferenceName, resolvedScope, overrideIdentifier);
             return;
         }
         throw new Error(`Unable to write to ${PreferenceScope[resolvedScope]} Settings.`);
+    }
+
+    /**
+     * Rejects a value that the scope policy excludes from `scope`, since writing it there has no effect.
+     * Only providers with a settings file apply exclusion policies, so a scope without one accepts every value.
+     */
+    protected checkWritableIn(preferenceName: string, scope: PreferenceScope, resourceUri?: string, overrideIdentifier?: string): void {
+        const configUri = this.getConfigUri(scope, resourceUri);
+        if (!configUri) {
+            return;
+        }
+        // In a single-folder workspace the folder's settings file is the workspace's, and its provider reads it with Workspace scope.
+        const readScope = scope === PreferenceScope.Folder && this.getConfigUri(PreferenceScope.Workspace)?.isEqual(configUri) ? PreferenceScope.Workspace : scope;
+        const property = this.schemaService.getSchemaProperty(preferenceName);
+        if (this.scopePolicy.isExcluded(preferenceName, { scope: readScope, configUri, property, overrideIdentifier })) {
+            const allowed = property?.scope !== undefined ? ` It can only be written to ${PreferenceScope[property.scope]} settings.` : '';
+            throw new Error(`Unable to write ${preferenceName} to ${PreferenceScope[scope]} Settings.${allowed}`);
+        }
     }
 
     /**

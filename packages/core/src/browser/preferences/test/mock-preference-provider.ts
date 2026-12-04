@@ -17,6 +17,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { interfaces } from 'inversify';
+import URI from '../../../common/uri.js';
 import { PreferenceProviderImpl, PreferenceScope, PreferenceProvider } from '../../../common/preferences/index.js';
 
 export class MockPreferenceProvider extends PreferenceProviderImpl {
@@ -28,6 +29,10 @@ export class MockPreferenceProvider extends PreferenceProviderImpl {
 
     public markReady(): void {
         this._ready.resolve();
+    }
+
+    override getConfigUri(): URI | undefined {
+        return new URI(`file:///${PreferenceScope[this.scope].toLowerCase()}/.theia/settings.json`);
     }
 
     getPreferences(): { [p: string]: any } {

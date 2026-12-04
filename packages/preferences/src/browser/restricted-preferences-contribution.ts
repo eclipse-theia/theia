@@ -15,12 +15,13 @@
 // *****************************************************************************
 
 import { inject, injectable } from '@theia/core/shared/inversify';
-import { nls, PreferenceExclusionService, PreferenceScope } from '@theia/core';
+import { ExcludedPreference, nls, PreferenceExclusionService, PreferenceSchemaService, PreferenceScopeExclusionPolicy } from '@theia/core';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser';
+import { WorkspaceTrustPreferenceExclusionPolicy } from '@theia/workspace/lib/browser/workspace-trust-preference-exclusion-policy';
 import { WorkspaceRestriction, WorkspaceRestrictionContribution, WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
 
 /**
- * Lists the workspace and folder settings that aren't applied in the tooltip of the Restricted Mode status bar item.
+ * Lists the restricted workspace and folder settings that aren't applied in the tooltip of the Restricted Mode status bar item.
  */
 @injectable()
 export class RestrictedPreferencesContribution implements WorkspaceRestrictionContribution, FrontendApplicationContribution {
@@ -31,13 +32,22 @@ export class RestrictedPreferencesContribution implements WorkspaceRestrictionCo
     @inject(WorkspaceTrustService)
     protected readonly trustService: WorkspaceTrustService;
 
+    @inject(PreferenceSchemaService)
+    protected readonly schemaService: PreferenceSchemaService;
+
+    @inject(PreferenceScopeExclusionPolicy)
+    protected readonly scopePolicy: PreferenceScopeExclusionPolicy;
+
+    @inject(WorkspaceTrustPreferenceExclusionPolicy)
+    protected readonly trustPolicy: WorkspaceTrustPreferenceExclusionPolicy;
+
     onStart(): void {
         this.exclusionService.onDidChangeExcludedPreferences(() => this.trustService.refreshRestrictedModeIndicator());
     }
 
     getRestrictions(): WorkspaceRestriction[] {
         const names = new Set(this.exclusionService.getExcludedPreferences()
-            .filter(({ scope }) => scope === PreferenceScope.Workspace || scope === PreferenceScope.Folder)
+            .filter(excluded => this.isRestrictedByTrust(excluded))
             .map(({ preferenceName }) => preferenceName));
         if (!names.size) {
             return [];
@@ -46,5 +56,14 @@ export class RestrictedPreferencesContribution implements WorkspaceRestrictionCo
             label: nls.localize('theia/preferences/restrictedSettings', 'Workspace settings that are not applied in Restricted Mode'),
             details: Array.from(names).sort()
         }];
+    }
+
+    /**
+     * Whether trusting the workspace would apply the excluded value. A restricted setting outside its schema scope stays excluded either way.
+     */
+    protected isRestrictedByTrust(excluded: ExcludedPreference): boolean {
+        const context = { ...excluded, property: this.schemaService.getSchemaProperty(excluded.preferenceName) };
+        return this.trustPolicy.isExcluded(excluded.preferenceName, context)
+            && !this.scopePolicy.isExcluded(excluded.preferenceName, context);
     }
 }
