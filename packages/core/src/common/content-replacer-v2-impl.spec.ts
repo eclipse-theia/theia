@@ -245,6 +245,171 @@ describe('ContentReplacerV2Impl', () => {
                 expect(result.updatedContent).to.match(/^\tfunction modified/);
                 expect(result.updatedContent).to.include('\t\tconsole.log("world")');
             });
+
+            it('should insert newContent unchanged for an exact match that starts at a deeper line', () => {
+                const originalContent = 'def f(a,\n      b):\n    return a\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '      b):\n    return a\n', newContent: '      b):\n    """Doc."""\n    return a\n' }
+                ];
+                const expectedContent = 'def f(a,\n      b):\n    """Doc."""\n    return a\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should keep lines shallower than the first line of an exact match', () => {
+                const originalContent = 'class A:\n    def m(self):\n        return 1\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '        return 1\n', newContent: '        return 1\n\n\ndef g():\n    pass\n' }
+                ];
+                const expectedContent = 'class A:\n    def m(self):\n        return 1\n\n\ndef g():\n    pass\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should keep trailing whitespace of an exact match replacement', () => {
+                const originalContent = 's = """\nab  \n"""\n';
+                const replacements: Replacement[] = [
+                    { oldContent: 'ab  \n', newContent: 'ab  \ncd  \n' }
+                ];
+                const expectedContent = 's = """\nab  \ncd  \n"""\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should not convert spaces to tabs for an exact match in a tab-indented file', () => {
+                const originalContent = '\tfoo()\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '\tfoo()\n', newContent: '\tfoo(\n\t    x)\n' }
+                ];
+                const expectedContent = '\tfoo(\n\t    x)\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should insert newContent unchanged apart from line endings for a normalized line ending match', () => {
+                const originalContent = 'class A:\r\n    def m(self):\r\n        return 1\r\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '        return 1\n', newContent: '        return 1\n\ndef g():\n    pass\n' }
+                ];
+                const expectedContent = 'class A:\r\n    def m(self):\r\n        return 1\r\n\r\ndef g():\r\n    pass\r\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should keep lines shallower than the first line of an exact match when replacing multiple occurrences', () => {
+                const originalContent = 'if a:\n    x()\nif b:\n    x()\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '    x()\n', newContent: '    x()\ny()\n', multiple: true }
+                ];
+                const expectedContent = 'if a:\n    x()\ny()\nif b:\n    x()\ny()\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should indent an exact match replacement whose first line is shallower than oldContent', () => {
+                const originalContent = 'if x:\n    foo()\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '    foo()\n', newContent: 'if y:\n    bar()\nbaz()\n' }
+                ];
+                const expectedContent = 'if x:\n    if y:\n        bar()\n    baz()\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should not indent an exact match replacement that leaves out the deeper first lines of oldContent', () => {
+                const originalContent = 'class A:\n    def m(self):\n        x = 1\n        print(x)\n\ndef g():\n    pass\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '        print(x)\n\ndef g():\n', newContent: '\ndef g():\n' }
+                ];
+                const expectedContent = 'class A:\n    def m(self):\n        x = 1\n\ndef g():\n    pass\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should not indent an exact match replacement whose first line is new and as deep as the shallowest line of oldContent', () => {
+                const originalContent = 'def f():\n    if x:\n        a()\n    return y\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '        a()\n    return y\n', newContent: '    return z\n' }
+                ];
+                const expectedContent = 'def f():\n    if x:\n    return z\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should indent an exact match replacement by the line of oldContent with the same text as its first line', () => {
+                const originalContent = 'def f():\n    if x:\n        a()\n    b()\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '        a()\n    b()\n', newContent: '    a()\nb()\nc()\n' }
+                ];
+                const expectedContent = 'def f():\n    if x:\n        a()\n    b()\n    c()\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should clear whitespace-only lines that are not in oldContent', () => {
+                const originalContent = 'if x:\n    foo()\n    \n    bar()\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '    foo()\n    \n    bar()\n', newContent: '    foo()\n    \n    bar()\n        \n    baz()\n' }
+                ];
+                const expectedContent = 'if x:\n    foo()\n    \n    bar()\n\n    baz()\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should adjust the indentation of a single line trimmed match', () => {
+                const originalContent = 'if x:\n    foo()\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '\tfoo()', newContent: '\tfoo()\n\tif y:\n\t\tbar()' }
+                ];
+                const expectedContent = 'if x:\n    foo()\n    if y:\n        bar()\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should shift lines shallower than the first line of a fuzzy match by the indentation difference', () => {
+                const originalContent = 'class A:\n    def m(self):\n        if x:\n            return 1\n        return 2\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '    return 1\nreturn 2', newContent: '    return 1\nreturn 3' }
+                ];
+                const expectedContent = 'class A:\n    def m(self):\n        if x:\n            return 1\n        return 3\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should stop at column 0 when shifting a fuzzy match to the left', () => {
+                const originalContent = 'x = 1\nif y:\n    z()\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '    x = 1\n    if y:\n        z()', newContent: '  x = 2\n    if y:\n        z()' }
+                ];
+                const expectedContent = 'x = 2\nif y:\n    z()\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should keep trailing whitespace of a fuzzy match replacement', () => {
+                const originalContent = '    a()\n    b()\n';
+                const replacements: Replacement[] = [
+                    { oldContent: 'a()\nb()', newContent: 'a()  \nc()' }
+                ];
+                const expectedContent = '    a()  \n    c()\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
         });
 
         describe('Error handling improvements', () => {
