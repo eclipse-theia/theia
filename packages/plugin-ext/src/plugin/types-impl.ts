@@ -3477,20 +3477,33 @@ export class DeclarationCoverage implements theia.DeclarationCoverage {
 export type FileCoverageDetail = StatementCoverage | DeclarationCoverage;
 
 @es5ClassCompat
-export class TimelineItem {
+export class TimelineItem implements theia.TimelineItem {
     timestamp: number;
-    label: string;
+    label?: string;
     id?: string;
-    iconPath?: theia.Uri | { light: theia.Uri; dark: theia.Uri } | ThemeIcon;
+    iconPath?: theia.IconPath;
     description?: string;
     tooltip?: string | theia.MarkdownString | undefined;
     command?: theia.Command;
+    resourceUri?: URI;
     contextValue?: string;
     accessibilityInformation?: AccessibilityInformation;
-    constructor(label: string, timestamp: number) {
-        this.label = label;
+
+    constructor(label: string, timestamp: number);
+    constructor(resourceUri: URI, timestamp: number);
+    constructor(labelOrResourceUri: string | URI, timestamp: number) {
+        if (URI.isUri(labelOrResourceUri)) {
+            this.resourceUri = labelOrResourceUri;
+        } else {
+            this.label = labelOrResourceUri;
+        }
         this.timestamp = timestamp;
     }
+}
+
+export enum TimelineTriggerKind {
+    Invoke = 1,
+    Automatic = 2
 }
 
 // #region Semantic Coloring
