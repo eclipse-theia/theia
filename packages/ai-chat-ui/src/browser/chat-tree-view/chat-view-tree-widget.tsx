@@ -68,7 +68,7 @@ import { MarkdownStringImpl } from '@theia/core/lib/common/markdown-rendering';
 import { ChatNodeToolbarActionContribution } from '../chat-node-toolbar-action-contribution.js';
 import { ChatResponsePartRenderer } from '../chat-response-part-renderer.js';
 import { formatTokenCount } from '../chat-token-usage-indicator-util.js';
-import { MarkdownRendering, useMarkdownRendering } from '../chat-response-renderer/markdown-part-renderer.js';
+import { IMPORTED_CHAT_CONTENT_CLASS, MarkdownRendering, useMarkdownRendering } from '../chat-response-renderer/markdown-part-renderer.js';
 import { ProgressMessage } from '../chat-progress-message.js';
 import { AIChatTreeInputFactory, type AIChatTreeInputWidget } from './chat-view-tree-input-widget.js';
 import { PromptVariantBadge } from './prompt-variant-badge.js';
@@ -536,6 +536,7 @@ export class ChatViewTreeWidget extends TreeWidget {
      */
     public trackChatModel(chatModel: ChatModel): void {
         this.toDisposeOnChatModelChange.dispose();
+        this.updateImportedChatMarker(chatModel.id);
         this.recreateModelTree(chatModel);
         this.findWidget.setChatModel(chatModel);
 
@@ -844,6 +845,7 @@ export class ChatViewTreeWidget extends TreeWidget {
             chatAgentService={this.chatAgentService}
             variableService={this.variableService}
             openerService={this.openerService}
+            blockExternalResourceLoading={this.isImportedSession(node.sessionId)}
             provideChatInputWidget={() => {
                 const editableNode = node;
                 if (isEditableRequestNode(editableNode)) {
@@ -874,6 +876,16 @@ export class ChatViewTreeWidget extends TreeWidget {
                 return;
             }}
         />;
+    }
+
+    /** Marks the node of this widget while it shows an imported chat, so that the command links of the chat are not opened. */
+    protected updateImportedChatMarker(sessionId: string): void {
+        this.toggleClass(IMPORTED_CHAT_CONTENT_CLASS, this.isImportedSession(sessionId));
+    }
+
+    /** Whether the session was imported from an archive, so that its content comes from a file. */
+    protected isImportedSession(sessionId: string): boolean {
+        return !!this.chatService.getSession(sessionId)?.importedFrom;
     }
 
     protected renderChatResponse(node: ResponseNode): React.ReactNode {
@@ -971,7 +983,7 @@ const WidgetContainer: React.FC<WidgetContainerProps> = ({ widget }) => {
 export const ChatRequestRender = (
     {
         node, hoverService, chatAgentService, variableService, openerService,
-        provideChatInputWidget
+        provideChatInputWidget, blockExternalResourceLoading = false
     }: {
         node: RequestNode,
         hoverService: HoverService,
@@ -979,6 +991,8 @@ export const ChatRequestRender = (
         variableService: AIVariableService,
         openerService: OpenerService,
         provideChatInputWidget: () => ReactWidget | undefined,
+        /** Whether external resources of the request text are blocked until allowed, e.g. for an imported session. */
+        blockExternalResourceLoading?: boolean,
     }) => {
     const parts = node.request.message.parts;
     if (EditableChatRequestModel.isEditing(node.request)) {
@@ -1100,8 +1114,9 @@ export const ChatRequestRender = (
                             openerService,
                             true,
                             undefined,
-                            // User requests are authored by the user, so their resources are trusted and rendered directly.
-                            false
+                            // Requests are authored by the user, so their resources are trusted and rendered directly,
+                            // unless the session was imported and its requests come from a file.
+                            blockExternalResourceLoading
                         );
                         return (
                             <span key={index} ref={ref}></span>

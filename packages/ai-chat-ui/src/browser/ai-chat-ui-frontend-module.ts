@@ -81,6 +81,8 @@ import { ChatInputCapabilitiesContribution } from './chat-input-capabilities-con
 import { GenericCapabilitiesContribution, GenericCapabilitiesService, GenericCapabilitiesServiceImpl } from './generic-capabilities-service.js';
 import { ToolConfirmationKeybindingContribution } from './tool-confirmation-keybinding-contribution.js';
 import { ChatSessionNotificationContribution } from './chat-session-notification-contribution.js';
+import { ChatSessionArchiveContribution } from './chat-session-archive-contribution.js';
+import { ChatSessionArchiveFileAccess, ChatSessionArchiveFileAccessImpl } from './chat-session-archive-file-access.js';
 
 export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     bindChatViewPreferences(bind);
@@ -129,6 +131,12 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
 
     bind(ChatSessionNotificationContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(ChatSessionNotificationContribution);
+
+    bind(ChatSessionArchiveFileAccessImpl).toSelf().inSingletonScope();
+    bind(ChatSessionArchiveFileAccess).toService(ChatSessionArchiveFileAccessImpl);
+    bind(ChatSessionArchiveContribution).toSelf().inSingletonScope();
+    bind(CommandContribution).toService(ChatSessionArchiveContribution);
+    bind(TabBarToolbarContribution).toService(ChatSessionArchiveContribution);
 
     bindRootContributionProvider(bind, ChatResponsePartRenderer);
     bindRootContributionProvider(bind, ChatWelcomeMessageProvider);

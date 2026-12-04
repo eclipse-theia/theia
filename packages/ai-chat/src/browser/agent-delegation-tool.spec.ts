@@ -187,6 +187,8 @@ function makeChatService(newSession: ReturnType<typeof makeNewSession>, response
         getOrRestoreSession: sinon.stub().resolves(undefined),
         getPersistedSessions: sinon.stub().resolves({}),
         hasPersistedSessions: sinon.stub().resolves(false),
+        getSerializedSessionTree: sinon.stub().resolves([]),
+        importSessions: sinon.stub().resolves([]),
     };
 }
 

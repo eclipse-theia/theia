@@ -119,6 +119,7 @@ export class ChatSessionStoreImpl implements ChatSessionStore {
                     saveDate: session.saveDate,
                     rootSessionId: session.rootSessionId,
                     parentSessionId: session.parentSessionId,
+                    importedFrom: session.importedFrom,
                     model: modelData
                 };
                 this.logger.debug('Writing session to file', {

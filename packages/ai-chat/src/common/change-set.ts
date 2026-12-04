@@ -28,6 +28,8 @@ export interface ChangeSetElement {
     readonly state?: 'pending' | 'applied' | 'stale';
     readonly type?: 'add' | 'modify' | 'delete';
     readonly data?: { [key: string]: unknown };
+    /** If true, the element cannot be applied or reverted. */
+    readonly readOnly?: boolean;
 
     /** Called when an element is shown in the UI */
     onShow?(): void;
