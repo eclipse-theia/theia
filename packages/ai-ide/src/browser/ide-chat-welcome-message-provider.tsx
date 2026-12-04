@@ -25,7 +25,7 @@ import { PreferenceService } from '@theia/core/lib/common';
 import { BYPASS_MODEL_REQUIREMENT_PREF, DEFAULT_CHAT_AGENT_PREF } from '@theia/ai-chat/lib/common/ai-chat-preferences';
 import { WalkthroughService } from '@theia/getting-started/lib/browser/walkthrough-service';
 import { OPEN_AI_CONFIG_VIEW } from './ai-configuration/ai-configuration-view-contribution.js';
-import { AIActivationService } from '@theia/ai-core/lib/browser';
+import { AIActivationService, ModelDiscoveryStatusService } from '@theia/ai-core/lib/browser';
 import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/frontend-application-config-provider';
 import { WorkspaceCommands } from '@theia/workspace/lib/browser/workspace-commands';
 import { AI_OPEN_GETTING_STARTED_WALKTHROUGH } from './ai-getting-started-commands.js';
@@ -89,11 +89,14 @@ export class IdeChatWelcomeMessageProvider implements ChatWelcomeMessageProvider
     @inject(WalkthroughService)
     protected readonly walkthroughService: WalkthroughService;
 
+    @inject(ModelDiscoveryStatusService)
+    protected readonly discoveryStatus: ModelDiscoveryStatusService;
+
     protected readonly toDispose = new DisposableCollection();
     protected _hasReadyModels = false;
     protected _modelRequirementBypassed = false;
     protected _hasDefaultAgent = false;
-    protected modelConfig: { hasModels: boolean; errorMessages: string[] } | undefined;
+    protected modelConfig: { hasModels: boolean; hasProviders: boolean; errorMessages: string[] } | undefined;
 
     protected readonly onStateChangedEmitter = new Emitter<void>();
 
@@ -106,6 +109,13 @@ export class IdeChatWelcomeMessageProvider implements ChatWelcomeMessageProvider
         this.checkLanguageModelStatus();
         this.toDispose.push(
             this.languageModelRegistry.onChange(() => {
+                this.checkLanguageModelStatus();
+            })
+        );
+        // Providers such as GitHub Copilot register models only once they are signed in, so their
+        // discovery status tells an installed provider apart from a missing one.
+        this.toDispose.push(
+            this.discoveryStatus.onDidChange(() => {
                 this.checkLanguageModelStatus();
             })
         );
@@ -163,15 +173,27 @@ export class IdeChatWelcomeMessageProvider implements ChatWelcomeMessageProvider
         this.notifyStateChanged();
     }
 
-    protected async analyzeModelConfiguration(): Promise<{ hasModels: boolean; errorMessages: string[] }> {
+    protected async analyzeModelConfiguration(): Promise<{ hasModels: boolean; hasProviders: boolean; errorMessages: string[] }> {
         const models = await this.languageModelRegistry.getLanguageModels();
         const hasModels = models.length > 0;
         const unavailableModels = models.filter(model => model.status.status === 'unavailable');
         const errorMessages = unavailableModels
             .map(model => model.status.message)
             .filter((msg): msg is string => !!msg);
+        const discoveryStatuses = this.discoveryStatus.getStatuses();
+        // A provider that has not registered any models yet (e.g. sign-in required) is still installed.
+        const hasProviders = hasModels || discoveryStatuses.length > 0;
+        if (!hasModels) {
+            discoveryStatuses
+                .filter(status => status.state === 'no-credentials' || status.state === 'awaiting-consent' || status.state === 'error')
+                .forEach(status => {
+                    if (status.message) {
+                        errorMessages.push(status.message);
+                    }
+                });
+        }
         const uniqueErrorMessages = [...new Set(errorMessages)];
-        return { hasModels, errorMessages: uniqueErrorMessages };
+        return { hasModels, hasProviders, errorMessages: uniqueErrorMessages };
     }
 
     protected notifyStateChanged(): void {
@@ -282,10 +304,10 @@ Use *@agent* to call a specialized agent and *#* (or {1}) to attach context. [Le
     }
 
     protected renderModelConfigurationScreen(): React.ReactNode {
-        const config = this.modelConfig ?? { hasModels: false, errorMessages: [] };
-        const { hasModels, errorMessages } = config;
+        const config = this.modelConfig ?? { hasModels: false, hasProviders: false, errorMessages: [] };
+        const { hasProviders, errorMessages } = config;
 
-        if (!hasModels) {
+        if (!hasProviders) {
             return <div className={'theia-WelcomeMessage'} key="setup-state">
                 <div className="theia-WelcomeMessage-ErrorIcon">⚠️</div>
                 <LocalizedMarkdown
