@@ -609,3 +609,93 @@ describe('PluginViewRegistry - initial view state', () => {
     });
 
 });
+
+describe('PluginViewRegistry - view order in a plugin view container', () => {
+
+    interface OrderedPart {
+        readonly id: string;
+        readonly order?: number;
+    }
+
+    const sidebar = { id: 'sidebar', title: 'Sidebar', iconUrl: '', themeIcon: '$(gear)' };
+    let registry: PluginViewRegistry;
+    let parts: OrderedPart[];
+    let disableDom: () => void;
+
+    /** Inserts a part the way `ViewContainer.attachNewPart` does: before the first part with no order or a higher one. */
+    const container = {
+        setTitleOptions: () => { },
+        getTrackableWidgets: () => [],
+        getPartFor: () => undefined,
+        addWidget: (widget: PluginViewWidget, options: { order?: number }) => {
+            const part = { id: widget.options.id.replace(/^plugin-view:/, ''), order: options.order };
+            const index = part.order === undefined ? -1 : parts.findIndex(p => p.order === undefined || p.order > part.order!);
+            parts.splice(index === -1 ? parts.length : index, 0, part);
+        }
+    };
+
+    const prepareViewContainer = (): Promise<void> =>
+        (registry as unknown as { prepareViewContainer(id: string, widget: unknown): Promise<void> })
+            .prepareViewContainer('workbench.view.extension.sidebar', container);
+
+    const registerOwnerContainer = (): void => {
+        registry.registerViewContainer('left', sidebar, 'owner.plugin');
+    };
+    const registerOwnerViews = (): void => {
+        registry.registerView('sidebar', { id: 'owner.first', name: 'First' }, 'owner.plugin');
+        registry.registerView('sidebar', { id: 'owner.second', name: 'Second' }, 'owner.plugin');
+    };
+    const registerOtherView = (): void => {
+        registry.registerView('sidebar', { id: 'other.view', name: 'Other' }, 'other.plugin');
+    };
+
+    before(() => disableDom = enableJSDOM());
+    after(() => disableDom());
+
+    beforeEach(() => {
+        registry = new PluginViewRegistry();
+        parts = [];
+        Object.assign(registry, {
+            commands: { registerCommand: () => Disposable.NULL },
+            menus: new RecordingMenuModelRegistry(),
+            quickView: { registerItem: () => Disposable.NULL },
+            contextKeyService: { match: () => true },
+            widgetManager: {
+                tryGetWidget: () => undefined,
+                getOrCreateWidget: async (_factoryId: string, options: PluginViewWidgetIdentifier) =>
+                    Object.assign(new PluginViewWidget(), { options })
+            }
+        });
+    });
+
+    it('places the owner\'s views first, in manifest order, when another plugin registers its view first', async () => {
+        registerOtherView();
+        registerOwnerContainer();
+        registerOwnerViews();
+
+        await prepareViewContainer();
+
+        expect(parts.map(part => part.id)).to.deep.equal(['owner.first', 'owner.second', 'other.view']);
+    });
+
+    it('places the owner\'s views first, in manifest order, when the owner registers first', async () => {
+        registerOwnerContainer();
+        registerOwnerViews();
+        registerOtherView();
+
+        await prepareViewContainer();
+
+        expect(parts.map(part => part.id)).to.deep.equal(['owner.first', 'owner.second', 'other.view']);
+    });
+
+    it('leaves views in registration order when the container\'s plugin is unknown', async () => {
+        registry.registerViewContainer('left', sidebar);
+        registerOtherView();
+        registerOwnerViews();
+
+        await prepareViewContainer();
+
+        expect(parts.map(part => part.id)).to.deep.equal(['other.view', 'owner.first', 'owner.second']);
+    });
+
+});
