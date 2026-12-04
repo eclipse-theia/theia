@@ -138,6 +138,7 @@ describe('ChangeSetFileElement', () => {
         const loggedError = stub(console, 'error');
         try {
             await assert.rejects(element.apply(), /still has unsaved changes/);
+            expect(loggedError.callCount).to.equal(2);
             expect(loggedError.firstCall?.args[0]).to.be.instanceOf(Error).with.property('message', 'Test file is unwritable');
             expect(resource.content).to.equal('original');
             expect(model.dirty).to.be.true;
@@ -147,6 +148,30 @@ describe('ChangeSetFileElement', () => {
             expect(element.recordedRead).to.be.false;
         } finally {
             loggedError.restore();
+            element.dispose();
+            model.dispose();
+        }
+    });
+
+    it('applies changes when a competing save cancels the initial save', async () => {
+        const { resource, model, element } = await createFixture(false);
+        let competingSave: Promise<void> | undefined;
+        const listener = model.onModelWillSaveModel(async () => {
+            // Schedule a competing save without awaiting it from inside the save queue.
+            competingSave ??= model.save();
+        });
+        try {
+            await element.apply();
+            expect(competingSave).not.to.be.undefined;
+            expect(resource.content).to.equal('updated');
+            expect(model.dirty).to.be.false;
+            expect(element.state).to.equal('applied');
+            expect(element.releasedReference).to.be.true;
+            expect(element.closedDiff).to.be.true;
+            expect(element.recordedRead).to.be.true;
+        } finally {
+            listener.dispose();
+            await competingSave;
             element.dispose();
             model.dispose();
         }
