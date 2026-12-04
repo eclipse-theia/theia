@@ -15,6 +15,9 @@
 
 .chat-tree-view-widget {
   flex: 1;
+  --chat-conversation-rail-width: 22px;
+  /* Keep in sync with ChatConversationRailServiceImpl.MARKER_MIN_SPACING. */
+  --chat-conversation-rail-marker-spacing: 18px;
 }
 
 .chat-input-widget>.ps__rail-x,
@@ -1803,6 +1806,115 @@ details.theia-tool-confirmation-args>summary::marker {
   opacity: 1;
   background: var(--theia-button-background, #007acc);
   color: var(--theia-button-foreground, #fff);
+}
+
+.theia-ChatConversationRail ~ .theia-ChatTree-ScrollToBottom {
+  right: calc(16px + var(--chat-conversation-rail-width));
+}
+
+.chat-tree-view-widget .theia-TreeContainer:has(> .theia-ChatConversationRail) {
+  box-sizing: border-box;
+  padding-right: var(--chat-conversation-rail-width);
+}
+
+.theia-ChatConversationRail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: var(--chat-conversation-rail-width);
+  display: flex;
+  flex-direction: column;
+  /* Scrolls when the markers do not fit at their minimum spacing; the chat view keeps the active ones in view. */
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.theia-ChatConversationRail::-webkit-scrollbar {
+  display: none;
+}
+
+/* Each marker is a slot of equal height with its dot in the center, so the dots are evenly spaced. */
+.theia-ChatConversationRail-marker {
+  position: relative;
+  flex: 1 0 var(--chat-conversation-rail-marker-spacing);
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+/* The focus ring is drawn around the dot, not around the whole slot. */
+.theia-ChatConversationRail-marker:focus {
+  outline: none;
+}
+
+/* The band behind the markers of the messages on screen: every active slot draws its part of it. */
+.theia-ChatConversationRail-marker.active::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  right: 3px;
+  background: var(--theia-toolbar-hoverBackground);
+}
+
+/* The band starts a little above the first active dot ... */
+.theia-ChatConversationRail-marker.active:not(.theia-ChatConversationRail-marker.active + .theia-ChatConversationRail-marker.active)::before {
+  top: max(0px, calc(50% - 10px));
+  border-top-left-radius: 4px;
+  border-top-right-radius: 4px;
+}
+
+/* ... and ends a little below the last one. */
+.theia-ChatConversationRail-marker.active:not(:has(+ .theia-ChatConversationRail-marker.active))::before {
+  bottom: max(0px, calc(50% - 10px));
+  border-bottom-left-radius: 4px;
+  border-bottom-right-radius: 4px;
+}
+
+.theia-ChatConversationRail-dot {
+  position: relative;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--theia-descriptionForeground);
+}
+
+.theia-ChatConversationRail-marker.active .theia-ChatConversationRail-dot,
+.theia-ChatConversationRail-marker:hover .theia-ChatConversationRail-dot {
+  background: var(--theia-foreground);
+}
+
+/* Markers other than requests show a codicon in place of the dot. */
+.theia-ChatConversationRail-icon {
+  position: relative;
+  font-size: 12px !important;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-ChatConversationRail-marker.active .theia-ChatConversationRail-icon,
+.theia-ChatConversationRail-marker:hover .theia-ChatConversationRail-icon {
+  color: var(--theia-foreground);
+}
+
+.theia-ChatConversationRail-marker .theia-ChatConversationRail-icon.waiting {
+  color: var(--theia-editorWarning-foreground);
+}
+
+.theia-ChatConversationRail-marker .theia-ChatConversationRail-icon.error {
+  color: var(--theia-errorForeground);
+}
+
+.theia-ChatConversationRail-marker:focus-visible .theia-ChatConversationRail-dot,
+.theia-ChatConversationRail-marker:focus-visible .theia-ChatConversationRail-icon {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: 2px;
 }
 
 .theia-blocked-resource-wrapper {

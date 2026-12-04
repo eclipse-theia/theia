@@ -73,6 +73,8 @@ import { ProgressMessage } from '../chat-progress-message.js';
 import { AIChatTreeInputFactory, type AIChatTreeInputWidget } from './chat-view-tree-input-widget.js';
 import { PromptVariantBadge } from './prompt-variant-badge.js';
 import { ModelBadge } from './model-badge.js';
+import { ChatConversationRail } from './chat-conversation-rail.js';
+import { ChatConversationRailMarker, ChatConversationRailService } from './chat-conversation-rail-service.js';
 
 // TODO Instead of directly operating on the ChatRequestModel we could use an intermediate view model
 export interface RequestNode extends TreeNode {
@@ -165,6 +167,11 @@ export class ChatViewTreeWidget extends TreeWidget {
     @inject(ChatFindHighlighter)
     protected readonly findHighlighter: ChatFindHighlighter;
 
+    @inject(ChatConversationRailService)
+    protected readonly chatConversationRailService: ChatConversationRailService;
+
+    protected railMarkers: ChatConversationRailMarker[] = [];
+
     protected readonly onDidSubmitEditEmitter = new Emitter<ChatRequest>();
     onDidSubmitEdit = this.onDidSubmitEditEmitter.event;
 
@@ -184,6 +191,12 @@ export class ChatViewTreeWidget extends TreeWidget {
     protected isEnabled = false;
 
     protected chatModelId: string;
+
+    /** Ids of the request nodes that are on screen, themselves or through their response. */
+    protected activeRailRequestIds: ReadonlySet<string> = new Set();
+    protected railUpdateScheduled = false;
+    /** Whether the conversation is taller than the view. The rail is only shown then. */
+    protected conversationCanScroll = false;
 
     /** Tracks if we are at the bottom for showing the scroll-to-bottom button. */
     protected atBottom = true;
@@ -282,6 +295,44 @@ export class ChatViewTreeWidget extends TreeWidget {
         this.update();
     }
 
+    /** Measures the state of the rail once per frame, however often it is called. */
+    protected scheduleRailUpdate = (): void => {
+        if (this.railUpdateScheduled) {
+            return;
+        }
+        this.railUpdateScheduled = true;
+        requestAnimationFrame(() => {
+            this.railUpdateScheduled = false;
+            this.updateRailState();
+        });
+    };
+
+    /** Determines which requests are on screen and whether the conversation can scroll. */
+    protected updateRailState(): void {
+        const viewport = this.node.getBoundingClientRect();
+        const active = new Set<string>();
+        for (const element of this.node.querySelectorAll<HTMLElement>('.theia-ChatNode[data-node-id]')) {
+            const row = this.rows.get(element.dataset.nodeId ?? '');
+            const rect = element.getBoundingClientRect();
+            if (!row || rect.bottom <= viewport.top || rect.top >= viewport.bottom) {
+                continue;
+            }
+            if (isRequestNode(row.node)) {
+                active.add(row.node.id);
+            } else if (isResponseNode(row.node)) {
+                active.add(row.node.response.requestId);
+            }
+        }
+        const scroller = this.node.querySelector<HTMLElement>('[data-virtuoso-scroller]');
+        const canScroll = !!scroller && scroller.scrollHeight > scroller.clientHeight;
+        const activeChanged = active.size !== this.activeRailRequestIds.size || [...active].some(id => !this.activeRailRequestIds.has(id));
+        if (activeChanged || canScroll !== this.conversationCanScroll) {
+            this.activeRailRequestIds = active;
+            this.conversationCanScroll = canScroll;
+            this.update();
+        }
+    }
+
     /** Opens the find bar over the response tree (or refocuses it when already open). */
     showFind(): void {
         this.findWidget.open();
@@ -377,6 +428,8 @@ export class ChatViewTreeWidget extends TreeWidget {
         // stuck and every keybinding scoped to it dead until the page is reloaded.
         this.addEventListener(this.node, 'focusin', () => this.chatResponseFocusKey.set(true));
         this.addEventListener(this.node, 'focusout', () => this.chatResponseFocusKey.set(false));
+
+        this.addEventListener(this.node, 'scroll', this.scheduleRailUpdate, true);
         // The tree node is a React root, so the find bar is attached as a sibling right before it,
         // the same way the core TreeWidget hosts its SearchBox.
         if (this.findWidget.isAttached) {
@@ -385,6 +438,11 @@ export class ChatViewTreeWidget extends TreeWidget {
         if (this.node.parentElement) {
             UnsafeWidgetUtilities.attach(this.findWidget, this.node.parentElement, this.node);
         }
+    }
+
+    protected override onUpdateRequest(msg: Message): void {
+        super.onUpdateRequest(msg);
+        this.scheduleRailUpdate();
     }
 
     protected override onBeforeDetach(msg: Message): void {
@@ -424,12 +482,14 @@ export class ChatViewTreeWidget extends TreeWidget {
             return this.renderDisabledMessage();
         }
 
-        const tree = CompositeTreeNode.is(model.root) && model.root.children?.length > 0
-            ? super.renderTree(model)
-            : this.renderWelcomeMessage();
+        const markers = this.chatConversationRailService.fitMarkers(this.railMarkers, this.node.clientHeight);
+
+        const hasMessages = CompositeTreeNode.is(model.root) && model.root.children?.length > 0;
 
         return <React.Fragment>
-            {tree}
+            {hasMessages ? super.renderTree(model) : this.renderWelcomeMessage()}
+            {hasMessages && this.conversationCanScroll
+                && <ChatConversationRail markers={markers} onReveal={this.revealRailMarker} activeRequestIds={this.activeRailRequestIds} />}
             {this.renderScrollToBottomButton()}
         </React.Fragment>;
     }
@@ -612,6 +672,7 @@ export class ChatViewTreeWidget extends TreeWidget {
                 nodes.push(this.mapResponseToNode(request.response));
             });
             this.model.root.children = nodes;
+            this.railMarkers = this.chatConversationRailService.getMarkers(chatModel);
             this.model.refresh();
         }
     }
@@ -803,6 +864,13 @@ export class ChatViewTreeWidget extends TreeWidget {
         }
         this.update();
     }
+
+    protected revealRailMarker = (marker: ChatConversationRailMarker): void => {
+        const row = this.rows.get(marker.nodeId);
+        if (row) {
+            this.view?.list?.scrollToIndex({ index: row.index, align: 'start' });
+        }
+    };
 
     protected getAgentLabel(node: RequestNode | ResponseNode): string {
         if (isRequestNode(node)) {
