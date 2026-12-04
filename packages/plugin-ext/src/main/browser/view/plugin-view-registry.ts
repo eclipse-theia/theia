@@ -64,6 +64,8 @@ export interface ViewContainerInfo {
     when?: string
     options: ViewContainerTitleOptions
     onViewAdded: () => void
+    /** The id of the plugin that contributes the container. */
+    pluginId?: string
 }
 
 @injectable()
@@ -109,6 +111,7 @@ export class PluginViewRegistry implements FrontendApplicationContribution {
     readonly onDidExpandView = this.onDidExpandViewEmitter.event;
 
     private readonly views = new Map<string, [string, View]>();
+    private readonly viewPluginIds = new Map<string, string>();
     private readonly viewsWelcome = new Map<string, ViewWelcome[]>();
     private readonly viewContainers = new Map<string, ViewContainerInfo>();
     private readonly containerViews = new Map<string, string[]>();
@@ -322,7 +325,10 @@ export class PluginViewRegistry implements FrontendApplicationContribution {
         return view.when === undefined || view.when === 'true' || this.contextKeyService.match(view.when);
     }
 
-    registerViewContainer(location: string, viewContainer: ViewContainer): Disposable {
+    /**
+     * @param pluginId the id of the contributing plugin. Its views are placed first in the container, in manifest order.
+     */
+    registerViewContainer(location: string, viewContainer: ViewContainer, pluginId?: string): Disposable {
         const containerId = `workbench.view.extension.${viewContainer.id}`;
         if (this.viewContainers.has(containerId)) {
             this.logger.warn('view container such id already registered: ', JSON.stringify(viewContainer));
@@ -353,7 +359,7 @@ export class PluginViewRegistry implements FrontendApplicationContribution {
             // The container class automatically sets a mask; if we're using a theme icon, we don't want one.
             iconClass: (themeIconClass || containerClass) + ' ' + iconClass,
             closeable: true
-        }, viewContainer.when?.trim()));
+        }, viewContainer.when?.trim(), pluginId));
         return toDispose;
     }
 
@@ -384,7 +390,7 @@ export class PluginViewRegistry implements FrontendApplicationContribution {
         }
     }
 
-    protected doRegisterViewContainer(id: string, location: string, options: ViewContainerTitleOptions, when?: string): Disposable {
+    protected doRegisterViewContainer(id: string, location: string, options: ViewContainerTitleOptions, when?: string, pluginId?: string): Disposable {
         const toDispose = new DisposableCollection();
         toDispose.push(Disposable.create(() => this.viewContainers.delete(id)));
         if (when && when !== 'false' && when !== 'true') {
@@ -436,7 +442,8 @@ export class PluginViewRegistry implements FrontendApplicationContribution {
             location,
             when,
             options,
-            onViewAdded: () => activate()
+            onViewAdded: () => activate(),
+            pluginId
         });
         return toDispose;
     }
@@ -547,7 +554,11 @@ export class PluginViewRegistry implements FrontendApplicationContribution {
         return this.containerViews.get(viewContainerId) || [];
     }
 
-    registerView(viewContainerId: string, view: View): Disposable {
+    /**
+     * @param pluginId the id of the contributing plugin. Views of the plugin that owns the container come before
+     * views of other plugins, as in VS Code.
+     */
+    registerView(viewContainerId: string, view: View, pluginId?: string): Disposable {
         if (!PluginViewRegistry.BUILTIN_VIEW_CONTAINERS.has(viewContainerId)) {
             // if it's not a built-in view container, it must be a contributed view container, see https://github.com/eclipse-theia/theia/issues/13249
             viewContainerId = `workbench.view.extension.${viewContainerId}`;
@@ -561,6 +572,10 @@ export class PluginViewRegistry implements FrontendApplicationContribution {
         view.when = view.when?.trim();
         this.views.set(view.id, [viewContainerId, view]);
         toDispose.push(Disposable.create(() => this.views.delete(view.id)));
+        if (pluginId) {
+            this.viewPluginIds.set(view.id, pluginId);
+            toDispose.push(Disposable.create(() => this.viewPluginIds.delete(view.id)));
+        }
 
         const containerInfo = this.viewContainers.get(viewContainerId);
         if (containerInfo) {
@@ -886,7 +901,8 @@ export class PluginViewRegistry implements FrontendApplicationContribution {
                 containerWidget.addWidget(widget, {
                     initiallyCollapsed: this.isViewInitiallyCollapsed(view, viewContainerId),
                     initiallyHidden: hiddenByDefault || !this.isViewDefinitionVisible(view),
-                    weight: view?.initialSize
+                    weight: view?.initialSize,
+                    order: this.getViewOrder(viewContainerId, viewId)
                 });
                 if (hiddenByDefault) {
                     // Treated like a view the user hid: its `when` clause must not show it again.
@@ -895,6 +911,19 @@ export class PluginViewRegistry implements FrontendApplicationContribution {
             }
             this.registerWidgetPartEvents(widget, containerWidget);
         }
+    }
+
+    /**
+     * Mirrors VS Code: a view of the plugin that owns the container is ordered by its position in that plugin's
+     * manifest; any other view has no order, so the container places it after the ordered ones.
+     */
+    protected getViewOrder(viewContainerId: string, viewId: string): number | undefined {
+        const owner = this.viewContainers.get(viewContainerId)?.pluginId;
+        if (!owner || this.viewPluginIds.get(viewId) !== owner) {
+            return undefined;
+        }
+        const ownerViews = this.getContainerViews(viewContainerId).filter(id => this.viewPluginIds.get(id) === owner);
+        return ownerViews.indexOf(viewId) + 1;
     }
 
     protected isViewInitiallyCollapsed(view: View | undefined, viewContainerId: string): boolean {

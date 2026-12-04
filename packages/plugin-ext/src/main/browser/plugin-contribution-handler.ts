@@ -317,7 +317,7 @@ export class PluginContributionHandler {
                 if (contributions.viewsContainers!.hasOwnProperty(location)) {
                     for (const viewContainer of contributions.viewsContainers[location]) {
                         pushContribution(`viewContainers.${viewContainer.id}`,
-                            () => this.viewRegistry.registerViewContainer(location, viewContainer)
+                            () => this.viewRegistry.registerViewContainer(location, viewContainer, plugin.metadata.model.id)
                         );
                     }
                 }
@@ -328,7 +328,7 @@ export class PluginContributionHandler {
             for (const location in contributions.views) {
                 for (const view of contributions.views[location]) {
                     pushContribution(`views.${view.id}`,
-                        () => this.viewRegistry.registerView(location, view)
+                        () => this.viewRegistry.registerView(location, view, plugin.metadata.model.id)
                     );
                 }
             }
