@@ -231,8 +231,9 @@ export function createMonacoConfigurationService(container: interfaces.Container
     _configuration.getValue = (section, overrides: IConfigurationOverrides) => {
         const overrideIdentifier = overrides.overrideIdentifier || undefined;
         const resourceUri = overrides.resource?.toString();
+        // The Default schema holds every included preference, whatever its scope: `config.*` context keys read user-only ones too.
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const proxy = createPreferenceProxy<{ [key: string]: any }>(preferences, preferenceSchemaService.getJSONSchema(PreferenceScope.Folder), {
+        const proxy = createPreferenceProxy<{ [key: string]: any }>(preferences, preferenceSchemaService.getJSONSchema(PreferenceScope.Default), {
             resourceUri, overrideIdentifier, style: 'both'
         });
         if (section) {
