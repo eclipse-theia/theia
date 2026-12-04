@@ -18,6 +18,7 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { AsyncSubscription, subscribe } from '@theia/core/shared/@parcel/watcher';
+import { getNativeParcelWatcherBackend } from '@theia/core/lib/node/parcel-watcher-backend';
 import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
 import { Disposable, ILogger, nls } from '@theia/core';
 import { computeContentHash, FileContent } from '../common/content-hash.js';
@@ -617,7 +618,7 @@ export class PluginInstallBackendServiceImpl implements PluginInstallBackendServ
                 if (events.length > 0) {
                     this.scheduleNotify();
                 }
-            }))
+            }, { backend: getNativeParcelWatcherBackend() }))
             .then(subscription => {
                 // Superseded while the subscription was pending - do not leak an orphaned watcher.
                 if (!this.watching || this.subscription) {
