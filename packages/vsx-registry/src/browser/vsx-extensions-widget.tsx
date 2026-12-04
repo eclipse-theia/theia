@@ -120,6 +120,8 @@ export class VSXExtensionsWidget extends SourceTreeWidget implements BadgeWidget
                 return nls.localizeByDefault('Built-in');
             case VSXExtensionsSourceOptions.RECOMMENDED:
                 return nls.localizeByDefault('Recommended');
+            case VSXExtensionsSourceOptions.OUTDATED:
+                return nls.localizeByDefault('Available Updates');
             case VSXExtensionsSourceOptions.SEARCH_RESULT:
                 return 'Open VSX Registry';
             default:

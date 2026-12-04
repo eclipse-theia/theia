@@ -18,7 +18,7 @@
 
 import { OVSXRouterClient } from './ovsx-router-client';
 import { testClientProvider, registries, filterFactories } from './test/ovsx-router-client.spec-data';
-import { ExtensionLike } from './ovsx-types';
+import { ExtensionLike, OVSXClient, VSXExtensionRaw, VSXQueryOptions, VSXQueryResult, VSXSearchResult } from './ovsx-types';
 import assert = require('assert');
 
 describe('OVSXRouterClient', async () => {
@@ -122,5 +122,66 @@ describe('OVSXRouterClient', async () => {
             filterFactories
         );
         assert.rejects(clientPromise, /^Error: unknown conditions:/);
+    });
+
+    describe('query paging', () => {
+
+        const pagedExtensions = Array.from({ length: 12 }, (_, i) => ({ name: 'ext', namespace: 'acme', version: `1.0.${i}` }) as VSXExtensionRaw);
+
+        class PagedClient implements OVSXClient {
+            async search(): Promise<VSXSearchResult> {
+                throw new Error('not implemented');
+            }
+            async query(queryOptions?: VSXQueryOptions): Promise<VSXQueryResult> {
+                const offset = queryOptions?.offset ?? 0;
+                const size = queryOptions?.size ?? pagedExtensions.length;
+                return { offset, totalSize: pagedExtensions.length, extensions: pagedExtensions.slice(offset, offset + size) };
+            }
+        }
+
+        const pagedRouter = OVSXRouterClient.FromConfig(
+            { registries: { paged: 'https://paged.testdomain/' }, use: 'paged', rules: [{ ifRequestContains: /\bnothing\b/.source, use: null }] },
+            () => new PagedClient(),
+            filterFactories
+        );
+
+        it('query reports the largest totalSize of the queried registries', async () => {
+            const result = await (await pagedRouter).query({ extensionId: 'acme.ext', size: 5 });
+            assert.strictEqual(result.extensions.length, 5);
+            assert.strictEqual(result.totalSize, 12);
+        });
+
+        it('query reports the smallest offset of the queried registries', async () => {
+            const result = await (await pagedRouter).query({ extensionId: 'acme.ext', offset: 5, size: 5 });
+            assert.strictEqual(result.offset, 5);
+        });
+
+        it('query merges totalSize and offset across two registries', async () => {
+            const page = (name: string, total: number): VSXQueryResult => ({
+                offset: 5,
+                totalSize: total,
+                extensions: [{ name, namespace: 'acme', version: '1.0.0' } as VSXExtensionRaw]
+            });
+            const clients: Record<string, OVSXClient> = {
+                'https://one.testdomain/': { search: async () => { throw new Error('not implemented'); }, query: async () => page('one', 12) },
+                'https://two.testdomain/': { search: async () => { throw new Error('not implemented'); }, query: async () => page('two', 30) }
+            };
+            const twoRouter = await OVSXRouterClient.FromConfig(
+                { registries: { one: 'https://one.testdomain/', two: 'https://two.testdomain/' }, use: ['one', 'two'] },
+                url => clients[url],
+                filterFactories
+            );
+            const result = await twoRouter.query({ extensionId: 'acme.ext', offset: 5, size: 5 });
+            assert.strictEqual(result.totalSize, 30);
+            assert.strictEqual(result.offset, 5);
+            assert.deepStrictEqual(result.extensions.map(e => e.name), ['one', 'two']);
+        });
+
+        it('query reports totalSize 0 and offset 0 when no registry is used', async () => {
+            const result = await (await pagedRouter).query({ extensionId: 'acme.ext', namespaceName: 'nothing' });
+            assert.strictEqual(result.totalSize, 0);
+            assert.strictEqual(result.offset, 0);
+            assert.strictEqual(result.extensions.length, 0);
+        });
     });
 });
