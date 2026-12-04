@@ -15,8 +15,9 @@
 // *****************************************************************************
 
 import { inject, injectable } from '@theia/core/shared/inversify';
-import { ExcludedPreference, nls, PreferenceExclusionService, PreferenceSchemaService, PreferenceScope, PreferenceScopeExclusionPolicy } from '@theia/core';
+import { ExcludedPreference, nls, PreferenceExclusionService, PreferenceSchemaService, PreferenceScopeExclusionPolicy } from '@theia/core';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser';
+import { WorkspaceTrustPreferenceExclusionPolicy } from '@theia/workspace/lib/browser/workspace-trust-preference-exclusion-policy';
 import { WorkspaceRestriction, WorkspaceRestrictionContribution, WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
 
 /**
@@ -36,6 +37,9 @@ export class RestrictedPreferencesContribution implements WorkspaceRestrictionCo
 
     @inject(PreferenceScopeExclusionPolicy)
     protected readonly scopePolicy: PreferenceScopeExclusionPolicy;
+
+    @inject(WorkspaceTrustPreferenceExclusionPolicy)
+    protected readonly trustPolicy: WorkspaceTrustPreferenceExclusionPolicy;
 
     onStart(): void {
         this.exclusionService.onDidChangeExcludedPreferences(() => this.trustService.refreshRestrictedModeIndicator());
@@ -58,11 +62,8 @@ export class RestrictedPreferencesContribution implements WorkspaceRestrictionCo
      * Whether trusting the workspace would apply the excluded value. A restricted setting outside its schema scope stays excluded either way.
      */
     protected isRestrictedByTrust(excluded: ExcludedPreference): boolean {
-        const { preferenceName, scope } = excluded;
-        if (scope !== PreferenceScope.Workspace && scope !== PreferenceScope.Folder) {
-            return false;
-        }
-        const property = this.schemaService.getSchemaProperty(preferenceName);
-        return !!property?.restricted && !this.scopePolicy.isExcluded(preferenceName, { ...excluded, property });
+        const context = { ...excluded, property: this.schemaService.getSchemaProperty(excluded.preferenceName) };
+        return this.trustPolicy.isExcluded(excluded.preferenceName, context)
+            && !this.scopePolicy.isExcluded(excluded.preferenceName, context);
     }
 }

@@ -23,15 +23,20 @@ FrontendApplicationConfigProvider.set({});
 import { expect } from 'chai';
 import { Container } from '@theia/core/shared/inversify';
 import {
-    bindContributionProvider, PreferenceDataProperty, PreferenceExclusionPolicy, PreferenceExclusionService, PreferenceExclusionServiceImpl, PreferenceSchemaService,
-    PreferenceScope, PreferenceScopeExclusionPolicy, URI
+    bindContributionProvider, Event, PreferenceDataProperty, PreferenceExclusionPolicy, PreferenceExclusionService,
+    PreferenceExclusionServiceImpl, PreferenceSchemaService, PreferenceScope, PreferenceScopeExclusionPolicy, URI
 } from '@theia/core/lib/common';
+import { WorkspaceTrustPreferenceExclusionPolicy } from '@theia/workspace/lib/browser/workspace-trust-preference-exclusion-policy';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
 import { RestrictedPreferencesContribution } from './restricted-preferences-contribution.js';
 
 disableJSDOM();
 
-class StubWorkspaceTrustService implements Pick<WorkspaceTrustService, 'refreshRestrictedModeIndicator'> {
+type TrustServiceStub = Pick<WorkspaceTrustService, 'refreshRestrictedModeIndicator' | 'currentWorkspaceTrust' | 'onDidChangeWorkspaceTrust'>;
+
+class StubWorkspaceTrustService implements TrustServiceStub {
+    readonly currentWorkspaceTrust = false;
+    readonly onDidChangeWorkspaceTrust = Event.None;
     refreshed = 0;
     refreshRestrictedModeIndicator(): void {
         this.refreshed++;
@@ -45,6 +50,7 @@ describe('RestrictedPreferencesContribution', () => {
 
     let trust: StubWorkspaceTrustService;
     let exclusions: PreferenceExclusionService;
+    let trustPolicy: WorkspaceTrustPreferenceExclusionPolicy;
     let contribution: RestrictedPreferencesContribution;
 
     beforeEach(() => {
@@ -53,15 +59,20 @@ describe('RestrictedPreferencesContribution', () => {
         bindContributionProvider(container, PreferenceExclusionPolicy);
         container.bind(PreferenceExclusionServiceImpl).toSelf().inSingletonScope();
         container.bind(PreferenceExclusionService).toService(PreferenceExclusionServiceImpl);
-        container.bind<Pick<WorkspaceTrustService, 'refreshRestrictedModeIndicator'>>(WorkspaceTrustService).toConstantValue(trust);
+        container.bind<TrustServiceStub>(WorkspaceTrustService).toConstantValue(trust);
         container.bind<Pick<PreferenceSchemaService, 'getSchemaProperty'>>(PreferenceSchemaService).toConstantValue({
-            getSchemaProperty: (name: string): PreferenceDataProperty | undefined => name === 'test.userOnly'
-                ? { type: 'string', scope: PreferenceScope.User, restricted: true }
-                : { type: 'string', restricted: true }
+            getSchemaProperty: (name: string): PreferenceDataProperty | undefined => {
+                if (name === 'test.userOnly') {
+                    return { type: 'string', scope: PreferenceScope.User, restricted: true };
+                }
+                return { type: 'string', restricted: name !== 'test.unrestricted' };
+            }
         });
+        container.bind(WorkspaceTrustPreferenceExclusionPolicy).toSelf().inSingletonScope();
         container.bind(PreferenceScopeExclusionPolicy).toSelf().inSingletonScope();
         container.bind(RestrictedPreferencesContribution).toSelf().inSingletonScope();
         exclusions = container.get<PreferenceExclusionService>(PreferenceExclusionService);
+        trustPolicy = container.get(WorkspaceTrustPreferenceExclusionPolicy);
         contribution = container.get(RestrictedPreferencesContribution);
         contribution.onStart();
     });
@@ -74,6 +85,7 @@ describe('RestrictedPreferencesContribution', () => {
         exclusions.setExcludedPreferences(workspaceSettings, [
             { preferenceName: 'test.b', scope: PreferenceScope.Workspace, configUri: workspaceSettings },
             { preferenceName: 'test.userOnly', scope: PreferenceScope.Workspace, configUri: workspaceSettings },
+            { preferenceName: 'test.unrestricted', scope: PreferenceScope.Workspace, configUri: workspaceSettings },
             { preferenceName: 'test.a', scope: PreferenceScope.Workspace, configUri: workspaceSettings }
         ]);
         exclusions.setExcludedPreferences(folderSettings, [{ preferenceName: 'test.a', scope: PreferenceScope.Folder, configUri: folderSettings }]);
@@ -83,6 +95,9 @@ describe('RestrictedPreferencesContribution', () => {
 
         expect(restrictions).to.have.lengthOf(1);
         expect(restrictions[0].details).to.deep.equal(['test.a', 'test.b']);
+
+        trustPolicy.isExcluded = (preferenceName, { scope }) => scope === PreferenceScope.Workspace;
+        expect(contribution.getRestrictions()[0].details).to.deep.equal(['test.a', 'test.b', 'test.unrestricted']);
     });
 
     it('refreshes the Restricted Mode indicator when the omitted settings change', () => {
