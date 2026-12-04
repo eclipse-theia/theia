@@ -36,6 +36,22 @@ class TestableOllamaModel extends OllamaModel {
         });
     }
 
+    public callHandleNonStreamingRequest(ollama: Ollama, messages: Message[]): ReturnType<OllamaModel['handleNonStreamingRequest']> {
+        return this.handleNonStreamingRequest(ollama, {
+            model: 'test-model',
+            messages,
+            stream: false
+        });
+    }
+
+    public callInitializeOllama(): Ollama {
+        return this.initializeOllama();
+    }
+
+    public getProxyFetch(): typeof fetch | undefined {
+        return this.proxyFetch;
+    }
+
 }
 
 function createModel(): TestableOllamaModel {
@@ -194,3 +210,103 @@ describe('OllamaModel - handleStreamingRequest', () => {
 
 });
 
+function createFetchError(): TypeError {
+    const error = new TypeError('fetch failed');
+    (error as Error & { cause?: unknown }).cause = Object.assign(new Error('Headers Timeout Error'), { code: 'UND_ERR_HEADERS_TIMEOUT' });
+    return error;
+}
+
+describe('OllamaModel - error flattening', () => {
+
+    it('should flatten the cause when the show call fails in a streaming request', async () => {
+        const model = createModel();
+        const ollama = {
+            show: async () => { throw createFetchError(); },
+            chat: async () => undefined
+        } as unknown as Ollama;
+
+        try {
+            await model.callHandleStreamingRequest(ollama, [{ role: 'user', content: 'hi' }]);
+            expect.fail('should have thrown');
+        } catch (error) {
+            expect((error as Error).message).to.contain('Ollama API request failed');
+            expect((error as Error).message).to.contain('fetch failed');
+            expect((error as Error).message).to.contain('Headers Timeout Error');
+        }
+    });
+
+    it('should flatten the cause when the stream fails while iterating', async () => {
+        const model = createModel();
+        const responseStream = {
+            // eslint-disable-next-line require-yield
+            async *[Symbol.asyncIterator](): AsyncGenerator<never> {
+                throw createFetchError();
+            },
+            abort: () => undefined
+        };
+        const ollama = {
+            show: async () => ({ capabilities: [] }),
+            chat: async () => responseStream
+        } as unknown as Ollama;
+
+        const response = await model.callHandleStreamingRequest(ollama, [{ role: 'user', content: 'hi' }]);
+        try {
+            for await (const _part of response.stream) {
+                // consume
+            }
+            expect.fail('should have thrown');
+        } catch (error) {
+            expect((error as Error).message).to.contain('Ollama API request failed');
+            expect((error as Error).message).to.contain('Headers Timeout Error');
+        }
+    });
+
+    it('should flatten the cause in a non-streaming request', async () => {
+        const model = createModel();
+        const ollama = {
+            show: async () => { throw createFetchError(); },
+            chat: async () => undefined
+        } as unknown as Ollama;
+
+        try {
+            await model.callHandleNonStreamingRequest(ollama, [{ role: 'user', content: 'hi' }]);
+            expect.fail('should have thrown');
+        } catch (error) {
+            expect((error as Error).message).to.contain('Ollama API request failed');
+            expect((error as Error).message).to.contain('Headers Timeout Error');
+        }
+    });
+});
+
+describe('OllamaModel - proxy fetch caching', () => {
+
+    it('should reuse the fetch while proxy and timeout are unchanged', () => {
+        const model = createModel();
+        model.requestTimeout = 1000;
+        model.callInitializeOllama();
+        const first = model.getProxyFetch();
+        expect(first).to.be.a('function');
+        model.callInitializeOllama();
+        expect(model.getProxyFetch()).to.equal(first);
+    });
+
+    it('should recreate the fetch when the request timeout changes', () => {
+        const model = createModel();
+        model.requestTimeout = 1000;
+        model.callInitializeOllama();
+        const first = model.getProxyFetch();
+        model.requestTimeout = 2000;
+        model.callInitializeOllama();
+        expect(model.getProxyFetch()).to.not.equal(first);
+    });
+
+    it('should recreate the fetch when the proxy changes', () => {
+        const model = createModel();
+        model.requestTimeout = 1000;
+        model.callInitializeOllama();
+        const first = model.getProxyFetch();
+        model.proxy = 'http://proxy:3128';
+        model.callInitializeOllama();
+        expect(model.getProxyFetch()).to.not.equal(first);
+    });
+});
