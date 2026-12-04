@@ -81,7 +81,7 @@ export namespace Preference {
             : undefined;
     }
 
-    export const getValueInScope = <T extends JSONValue>(preferenceInfo: PreferenceInspection<T> | undefined, scope: number): T | undefined => {
+    export const getValueInScope = <T extends JSONValue>(preferenceInfo: PreferenceInspection<T> | undefined, scope: PreferenceScope): T | undefined => {
         if (!preferenceInfo) {
             return undefined;
         }
@@ -98,7 +98,7 @@ export namespace Preference {
     };
 
     export interface SelectedScopeDetails {
-        scope: number;
+        scope: PreferenceScope;
         uri: string | undefined;
         activeScopeIsFolder: boolean;
     };

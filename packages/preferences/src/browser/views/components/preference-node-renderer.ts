@@ -400,7 +400,7 @@ export abstract class PreferenceLeafNodeRenderer<ValueType extends JSONValue, In
 
             const firstScopeMessage = currentSuffix.children[1] as HTMLElement;
             const secondScopeMessage = currentSuffix.children[2] as HTMLElement;
-            firstScopeMessage.children[0].textContent = PreferenceScope[firstModifiedScope];
+            firstScopeMessage.children[0].textContent = PreferenceScope.getName(firstModifiedScope);
             this.addEventHandlerToModifiedScope(firstModifiedScope, firstScopeMessage.children[0] as HTMLElement);
             if (modifiedScopes.length === 1 && secondScopeMessage) {
                 currentSuffix.removeChild(secondScopeMessage);
@@ -442,7 +442,7 @@ export abstract class PreferenceLeafNodeRenderer<ValueType extends JSONValue, In
         scopeWrapper.classList.add('preference-modified-scope-wrapper');
         const scopeInteractable = document.createElement('span');
         scopeInteractable.classList.add('preference-scope-underlined');
-        const scopeName = PreferenceScope[scope];
+        const scopeName = PreferenceScope.getName(scope);
         this.addEventHandlerToModifiedScope(scope, scopeInteractable);
         scopeInteractable.textContent = scopeName;
         scopeWrapper.appendChild(scopeInteractable);
@@ -472,9 +472,9 @@ export abstract class PreferenceLeafNodeRenderer<ValueType extends JSONValue, In
     protected getModifiedScopesAsStrings(): PreferenceScope[] {
         const currentScopeInView = this.scopeTracker.currentScope.scope;
         const { inspection } = this;
-        const modifiedScopes = [];
+        const modifiedScopes: PreferenceScope[] = [];
         if (inspection) {
-            for (const otherScope of [PreferenceScope.User, PreferenceScope.Workspace]) {
+            for (const otherScope of [PreferenceScope.User, PreferenceScope.Workspace] as const) {
                 if (otherScope !== currentScopeInView) {
                     const valueInOtherScope = Preference.getValueInScope(inspection, otherScope);
                     if (valueInOtherScope !== undefined) {

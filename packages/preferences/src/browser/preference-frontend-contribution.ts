@@ -120,7 +120,7 @@ export class PreferenceFrontendContribution implements FrontendApplicationContri
             try {
                 await this.preferenceService.set(entry.preferenceName, entry.value, scope, undefined, entry.overrideIdentifier);
             } catch (e) {
-                this.logger.warn(`Failed to apply CLI preference "${CliPreferenceEntry.encodedKey(entry)}" to ${PreferenceScope[scope]} scope:`, e);
+                this.logger.warn(`Failed to apply CLI preference "${CliPreferenceEntry.encodedKey(entry)}" to ${PreferenceScope.getName(scope)} scope:`, e);
             }
         }
     }

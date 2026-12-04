@@ -143,7 +143,7 @@ class SettingsStorage implements PreferenceStorage {
 @injectable()
 class WorkspaceSettingsProvider extends AbstractResourcePreferenceProvider {
     /** `FolderPreferenceProvider` reports the Workspace or the Folder scope, depending on the kind of workspace. */
-    scope = PreferenceScope.Workspace;
+    scope: PreferenceScope = PreferenceScope.Workspace;
     getUri(): URI { return WORKSPACE_SETTINGS; }
     getScope(): PreferenceScope { return this.scope; }
 }
@@ -227,7 +227,7 @@ describe('AbstractResourcePreferenceProvider with exclusion policies', () => {
         provider = container.get(WorkspaceSettingsProvider);
         await flushChanges();
         changes = [];
-        preferences.onPreferenceChanged(change => changes.push(`${change.preferenceName}@${PreferenceScope[change.scope]}`));
+        preferences.onPreferenceChanged(change => changes.push(`${change.preferenceName}@${PreferenceScope.getName(change.scope)}`));
     }
 
     /** Providers fire their change events debounced. */

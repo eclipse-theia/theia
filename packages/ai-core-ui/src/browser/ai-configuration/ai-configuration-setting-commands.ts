@@ -40,7 +40,7 @@ export namespace AiConfigurationSettingCommandArgs {
     export function isPreference(arg: unknown): arg is AiConfigurationSettingCommandArgs & { id: string; scope: PreferenceScope } {
         return typeof arg === 'object' && arg !== undefined
             && typeof (arg as AiConfigurationSettingCommandArgs).id === 'string'
-            && typeof (arg as AiConfigurationSettingCommandArgs).scope === 'number';
+            && PreferenceScope.is((arg as AiConfigurationSettingCommandArgs).scope);
     }
     /** Resettable args: either preference-backed or carrying a `reset` callback. */
     export function isResettable(arg: unknown): arg is AiConfigurationSettingCommandArgs {

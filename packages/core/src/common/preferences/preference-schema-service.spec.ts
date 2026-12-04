@@ -19,7 +19,7 @@ import { Container } from 'inversify';
 import { bindContributionProvider } from '../contribution-provider.js';
 import { ILogger } from '../logger.js';
 import { MockLogger } from '../test/mock-logger.js';
-import { DefaultValueChangedEvent, PreferenceContribution } from './preference-schema.js';
+import { DefaultValueChangedEvent, PreferenceContribution, PreferenceDataProperty } from './preference-schema.js';
 import { PreferenceSchemaServiceImpl } from './preference-schema-service.js';
 import { PreferenceScope, ValidPreferenceScopes } from './preference-scope.js';
 
@@ -120,5 +120,47 @@ describe('PreferenceSchemaServiceImpl', () => {
 
         expect(service.getSchemaProperty(KEY)).to.not.have.property('restricted');
         expect(service.getSchemaProperty('test.restricted')?.restricted).to.be.true;
+    });
+
+    describe('isValidInScope', () => {
+        const scopes: PreferenceScope[] = [PreferenceScope.Default, PreferenceScope.User, PreferenceScope.Workspace, PreferenceScope.Folder, PreferenceScope.Session];
+        let scopedService: PreferenceSchemaServiceImpl;
+
+        beforeEach(() => {
+            const container = new Container();
+            container.bind(ValidPreferenceScopes).toConstantValue(scopes);
+            bindContributionProvider(container, PreferenceContribution);
+            container.bind(ILogger).to(MockLogger).inSingletonScope();
+            container.bind(PreferenceSchemaServiceImpl).toSelf().inSingletonScope();
+            scopedService = container.get(PreferenceSchemaServiceImpl);
+        });
+
+        afterEach(() => scopedService.dispose());
+
+        let count = 0;
+        function validScopes(scope: PreferenceDataProperty['scope']): PreferenceScope[] {
+            const key = `test.scoped${count++}`;
+            scopedService.addSchema({ properties: { [key]: { type: 'string', scope } } });
+            return scopes.filter(candidate => scopedService.isValidInScope(key, candidate));
+        }
+
+        it('treats a legacy scope as the most specific scope in which the property can be set', () => {
+            expect(validScopes(PreferenceScope.Default)).to.deep.equal([PreferenceScope.Default]);
+            expect(validScopes(PreferenceScope.User)).to.deep.equal([PreferenceScope.Default, PreferenceScope.User, PreferenceScope.Session]);
+            expect(validScopes(PreferenceScope.Workspace)).to.deep.equal([PreferenceScope.Default, PreferenceScope.User, PreferenceScope.Workspace, PreferenceScope.Session]);
+            expect(validScopes(PreferenceScope.Folder)).to.deep.equal(scopes);
+        });
+
+        it('accepts property scopes as VS Code does', () => {
+            expect(validScopes('application')).to.deep.equal([PreferenceScope.Default, PreferenceScope.User, PreferenceScope.Session]);
+            expect(validScopes('window')).to.deep.equal([PreferenceScope.Default, PreferenceScope.User, PreferenceScope.Workspace, PreferenceScope.Session]);
+            expect(validScopes('resource')).to.deep.equal(scopes);
+            expect(validScopes('machine-overridable')).to.deep.equal(scopes);
+        });
+
+        it('accepts a property without a scope everywhere', () => {
+            expect(validScopes(undefined)).to.deep.equal(scopes);
+            expect(validScopes(PreferenceScope.Session)).to.deep.equal(scopes);
+        });
     });
 });

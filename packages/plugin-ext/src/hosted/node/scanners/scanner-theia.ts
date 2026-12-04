@@ -67,8 +67,7 @@ import { isENOENT } from '@theia/plugin-utils/lib/common/utils';
 import { PluginUriFactory } from './plugin-uri-factory.js';
 import { ILogger } from '@theia/core';
 import { IJSONSchema } from '@theia/core/lib/common/json-schema';
-import { PreferenceSchema } from '@theia/core/lib/common/preferences/preference-schema';
-import { PreferenceScope } from '@theia/core/lib/common/preferences/preference-scope';
+import { PreferencePropertyScope, PreferenceSchema } from '@theia/core/lib/common/preferences/preference-schema';
 import { TaskDefinition } from '@theia/task/lib/common/task-protocol';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
@@ -218,7 +217,7 @@ export class TheiaPluginScanner extends AbstractPluginScanner {
         return buildEntryPointForTheiaShared(plugin);
     }
 
-    static getScope(monacoScope: string | undefined): { scope: PreferenceScope | undefined; overridable: boolean } {
+    static getScope(monacoScope: string | undefined): { scope: PreferencePropertyScope | undefined; overridable: boolean } {
         return getScopeShared(monacoScope);
     }
 

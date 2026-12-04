@@ -104,25 +104,33 @@ export interface IJSONSchemaSnippet {
     bodyText?: string;
 }
 
-/** Keep numeric values aligned with `PreferenceScope` in `@theia/core`. */
-export enum PreferenceScope {
-    Default = 0,
-    User = 1,
-    Workspace = 2,
-    Folder = 3,
+/** Keep values aligned with `PreferenceScope` in `@theia/core`. */
+export type PreferenceScope = PreferenceScope.Default | PreferenceScope.User | PreferenceScope.Workspace | PreferenceScope.Folder;
+export namespace PreferenceScope {
+    export const Default = 'default';
+    export type Default = typeof Default;
+    export const User = 'user';
+    export type User = typeof User;
+    export const Workspace = 'workspace';
+    export type Workspace = typeof Workspace;
+    export const Folder = 'folder';
+    export type Folder = typeof Folder;
 }
+
+/** Keep aligned with `PreferencePropertyScope` in `@theia/core`. */
+export type PreferencePropertyScope = 'application' | 'machine' | 'window' | 'resource' | 'language-overridable' | 'machine-overridable' | 'default';
 
 export interface PreferenceDataProperty extends IJSONSchema {
     overridable?: boolean;
     included?: boolean;
     hidden?: boolean;
-    scope?: PreferenceScope;
+    scope?: PreferenceScope | PreferencePropertyScope;
     typeDetails?: unknown;
     tags?: string[];
 }
 
 export interface PreferenceSchema {
-    scope?: PreferenceScope;
+    scope?: PreferenceScope | PreferencePropertyScope;
     title?: string;
     defaultOverridable?: boolean;
     properties: { [name: string]: PreferenceDataProperty };

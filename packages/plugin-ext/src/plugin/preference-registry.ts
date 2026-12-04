@@ -27,7 +27,7 @@ import { Workspace, WorkspaceFolder } from '@theia/monaco-editor-core/esm/vs/pla
 import * as theia from '@theia/plugin';
 import { generateUuid } from '@theia/core/lib/common/uuid';
 import {
-    PLUGIN_RPC_CONTEXT, PreferenceChangeExt, PreferenceData, PreferenceRegistryExt,
+    PLUGIN_RPC_CONTEXT, PreferenceChangeExt, PreferenceData, PreferenceDataScope as PreferenceScope, PreferenceRegistryExt,
     PreferenceRegistryMain
 } from '../common/plugin-api-rpc.js';
 import { RPCProtocol } from '../common/rpc-protocol.js';
@@ -44,12 +44,7 @@ enum ConfigurationTarget {
     WorkspaceFolder = 3 // eslint-disable-line @typescript-eslint/no-shadow
 }
 
-export enum PreferenceScope {
-    Default,
-    User,
-    Workspace, // eslint-disable-line @typescript-eslint/no-shadow
-    Folder,
-}
+export { PreferenceScope };
 
 interface ConfigurationInspect<T> {
     key: string;

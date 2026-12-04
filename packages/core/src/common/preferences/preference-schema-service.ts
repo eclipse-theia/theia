@@ -19,7 +19,9 @@ import { Disposable } from '../disposable.js';
 import { Emitter } from '../event.js';
 import { IJSONSchema } from '../json-schema.js';
 import { JSONObject, JSONValue } from '@lumino/coreutils';
-import { PreferenceDataProperty, PreferenceSchema, PreferenceSchemaService, DefaultValueChangedEvent, PreferenceContribution } from './preference-schema.js';
+import {
+    PreferenceDataProperty, PreferenceSchema, PreferenceSchemaService, DefaultValueChangedEvent, PreferenceContribution, PreferencePropertyScope
+} from './preference-schema.js';
 import { PreferenceScope, ValidPreferenceScopes } from './preference-scope.js';
 import { PreferenceUtils } from './preference-provider.js';
 import { ContributionProvider } from '../contribution-provider.js';
@@ -46,7 +48,8 @@ export class PreferenceSchemaServiceImpl implements PreferenceSchemaService {
     protected readonly defaultOverrides = new Map<string, Map<string | object, [number, JSONValue][]>>();
     protected readonly _overrideIdentifiers = new Set<string>();
 
-    protected readonly jsonSchemas: IJSONSchema[] = [];
+    // Filled in for each valid scope in `init`.
+    protected readonly jsonSchemas = {} as Record<PreferenceScope, IJSONSchema>;
 
     protected readonly _ready = new Deferred();
 
@@ -186,6 +189,18 @@ export class PreferenceSchemaServiceImpl implements PreferenceSchemaService {
         });
     }
 
+    /**
+     * The property scopes that each preference scope accepts. User, Workspace and Folder follow VS Code's
+     * `APPLICATION_SCOPES` and `PROFILE_SCOPES`, `WORKSPACE_SCOPES` and `FOLDER_SCOPES`.
+     */
+    protected readonly acceptedPropertyScopes: Record<PreferenceScope, ReadonlySet<PreferencePropertyScope>> = {
+        [PreferenceScope.Default]: new Set(['application', 'machine', 'window', 'resource', 'language-overridable', 'machine-overridable', 'default']),
+        [PreferenceScope.User]: new Set(['application', 'machine', 'window', 'resource', 'language-overridable', 'machine-overridable']),
+        [PreferenceScope.Workspace]: new Set(['window', 'resource', 'language-overridable', 'machine-overridable']),
+        [PreferenceScope.Folder]: new Set(['resource', 'language-overridable', 'machine-overridable']),
+        [PreferenceScope.Session]: new Set(['application', 'machine', 'window', 'resource', 'language-overridable', 'machine-overridable']),
+    };
+
     isValidInScope(preferenceName: string, scope: PreferenceScope): boolean {
         const property = this.properties.get(preferenceName);
 
@@ -195,9 +210,31 @@ export class PreferenceSchemaServiceImpl implements PreferenceSchemaService {
 
         // A property is valid in a scope if:
         // 1. It is included (undefined or true)
-        // 2. Its scope is not defined (valid in all scopes) or its scope includes the given scope
+        // 2. Its scope is not defined (valid in all scopes) or the given scope accepts it
+        const propertyScope = this.toPropertyScope(property.scope);
         return (property.included !== false) &&
-            (property.scope === undefined || property.scope >= scope);
+            (propertyScope === undefined || !!this.acceptedPropertyScopes[scope]?.has(propertyScope));
+    }
+
+    /**
+     * Translates a property scope declared as the most specific {@link PreferenceScope} in which the property can be set.
+     */
+    protected toPropertyScope(scope: PreferenceScope | PreferencePropertyScope | undefined): PreferencePropertyScope | undefined {
+        switch (scope) {
+            case PreferenceScope.Default:
+                return 'default';
+            case PreferenceScope.User:
+                return 'application';
+            case PreferenceScope.Workspace:
+                return 'window';
+            case PreferenceScope.Folder:
+                return 'resource';
+            case PreferenceScope.Session:
+                // Session was the last scope, so a property declared with it could be set in every scope.
+                return undefined;
+            default:
+                return scope;
+        }
     }
 
     getSchemaProperty(key: string): PreferenceDataProperty | undefined {

@@ -63,7 +63,7 @@ export class PreferencesJsonSchemaContribution implements JsonSchemaContribution
     }
 
     protected registerSchema(scope: PreferenceScope, context: JsonSchemaRegisterContext): void {
-        const scopeStr = PreferenceScope[scope].toLowerCase();
+        const scopeStr = scope;
         const uri = new URI(PREFERENCE_URI_PREFIX + scopeStr);
 
         this.jsonSchemaData.setSchema(uri, (this.schemaProvider.getJSONSchema(scope)));
@@ -81,6 +81,6 @@ export class PreferencesJsonSchemaContribution implements JsonSchemaContribution
     }
 
     protected getSchemaURIForScope(scope: PreferenceScope): URI {
-        return new URI(PREFERENCE_URI_PREFIX + PreferenceScope[scope].toLowerCase());
+        return new URI(PREFERENCE_URI_PREFIX + scope);
     }
 }

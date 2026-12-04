@@ -49,7 +49,7 @@ describe('PreferenceTreeModel', () => {
     let searchbarEmitter: Emitter<string>;
     let schemaEmitter: Emitter<CompositeTreeNode>;
     let scopeEmitter: Emitter<Preference.SelectedScopeDetails>;
-    let isValidInScope: (preferenceId: string, scope: number) => boolean;
+    let isValidInScope: (preferenceId: string, scope: PreferenceScope) => boolean;
 
     function createComposite(group: string, id: string, parent: CompositeTreeNode, depth: number, expandable: boolean): Preference.CompositeTreeNode {
         const node: Preference.CompositeTreeNode = {
@@ -122,7 +122,7 @@ describe('PreferenceTreeModel', () => {
         } as any);
         parent.bind(PreferenceSchemaService).toConstantValue({
             getSchemaProperties: () => new Map(),
-            isValidInScope: (preferenceId: string, scope: number) => isValidInScope(preferenceId, scope),
+            isValidInScope: (preferenceId: string, scope: PreferenceScope) => isValidInScope(preferenceId, scope),
         } as any);
         parent.bind(PreferenceService).toConstantValue({
             ready: Promise.resolve(),
@@ -242,7 +242,7 @@ describe('PreferenceTreeModel', () => {
 
     describe('scope change', () => {
 
-        function fireScopeChange(scope: number): void {
+        function fireScopeChange(scope: PreferenceScope): void {
             scopeEmitter.fire({ scope, uri: undefined, activeScopeIsFolder: false });
         }
 

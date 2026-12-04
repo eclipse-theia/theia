@@ -16,7 +16,6 @@
 
 import { expect } from 'chai';
 import { CustomEditorPriority, type GrammarsContribution, type PluginPackageView, type PluginUiTheme, type WalkthroughContribution } from '../common/contribution-types.js';
-import { PreferenceScope } from '../common/protocol-shims.js';
 import {
     deriveDefaultForType,
     extractPluginViewsIds,
@@ -71,11 +70,15 @@ describe('normalize-contributions', () => {
     });
 
     describe('getScope', () => {
-        it('maps monaco scopes to preference scope and overridable flag', () => {
-            expect(getScope('machine-overridable')).to.deep.equal({ scope: PreferenceScope.Folder, overridable: false });
-            expect(getScope('language-overridable')).to.deep.equal({ scope: PreferenceScope.Folder, overridable: true });
-            expect(getScope('application')).to.deep.equal({ scope: PreferenceScope.User, overridable: false });
+        it('maps VS Code scopes to property scopes and overridable flag', () => {
+            expect(getScope('machine-overridable')).to.deep.equal({ scope: 'machine-overridable', overridable: false });
+            expect(getScope('language-overridable')).to.deep.equal({ scope: 'language-overridable', overridable: true });
+            expect(getScope('application')).to.deep.equal({ scope: 'application', overridable: false });
             expect(getScope(undefined)).to.deep.equal({ scope: undefined, overridable: false });
+        });
+
+        it('lets window properties be set in folder settings, unlike VS Code', () => {
+            expect(getScope('window')).to.deep.equal({ scope: 'resource', overridable: false });
         });
     });
 
@@ -90,7 +93,7 @@ describe('normalize-contributions', () => {
                 }
             }, '/tmp/plugin');
 
-            expect(schema?.scope).to.equal(PreferenceScope.User);
+            expect(schema?.scope).to.equal('application');
             expect(schema?.properties['sample.enabled'].default).to.equal(false);
             expect(schema?.properties['sample.enabled'].overridable).to.equal(true);
             expect(schema?.properties['sample.path'].default).to.equal('/tmp');
