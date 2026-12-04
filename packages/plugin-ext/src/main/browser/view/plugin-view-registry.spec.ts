@@ -444,6 +444,7 @@ describe('PluginViewRegistry - initial view state', () => {
         initiallyCollapsed?: boolean;
         initiallyHidden?: boolean;
         weight?: number;
+        order?: number;
     }
 
     class FakePart {
@@ -455,7 +456,7 @@ describe('PluginViewRegistry - initial view state', () => {
         isHidden: boolean;
         collapsed: boolean;
 
-        constructor(readonly widget: unknown, readonly options: PartOptions) {
+        constructor(readonly wrapped: unknown, readonly options: PartOptions) {
             this.isHidden = !!options.initiallyHidden;
             this.collapsed = !!options.initiallyCollapsed;
         }
@@ -479,19 +480,19 @@ describe('PluginViewRegistry - initial view state', () => {
         setTitleOptions: () => { },
         getParts: () => parts,
         getTrackableWidgets: () => [],
-        getPartFor: (widget: unknown) => parts.find(part => part.widget === widget),
+        getPartFor: (widget: unknown) => parts.find(part => part.wrapped === widget),
         addWidget: (widget: unknown, options: PartOptions) => { parts.push(new FakePart(widget, options)); },
         dispose: () => { containerDisposed = true; }
     };
 
     const internals = (): {
-        views: Map<string, [string, View]>;
+        views: Map<string, [string, View, number?]>;
         containerViews: Map<string, string[]>;
         prepareViewContainer(viewContainerId: string, containerWidget: unknown): Promise<void>;
         updateViewVisibility(viewId: string): Promise<void>;
         initViewContainer(viewContainerId: string): Promise<void>;
     } => registry as unknown as {
-        views: Map<string, [string, View]>;
+        views: Map<string, [string, View, number?]>;
         containerViews: Map<string, string[]>;
         prepareViewContainer(viewContainerId: string, containerWidget: unknown): Promise<void>;
         updateViewVisibility(viewId: string): Promise<void>;
@@ -515,9 +516,9 @@ describe('PluginViewRegistry - initial view state', () => {
         return prepareIn(containerId, ...views);
     }
 
-    function registerViews(viewContainerId: string, views: View[]): void {
-        for (const view of views) {
-            internals().views.set(view.id, [viewContainerId, view]);
+    function registerViews(viewContainerId: string, views: View[], orders: (number | undefined)[] = []): void {
+        for (const [index, view] of views.entries()) {
+            internals().views.set(view.id, [viewContainerId, view, orders[index]]);
         }
         internals().containerViews.set(viewContainerId, views.map(view => view.id));
     }
@@ -608,94 +609,27 @@ describe('PluginViewRegistry - initial view state', () => {
         expect(part.weight).to.equal(2);
     });
 
-});
+    it('gives each view the order it was registered with', async () => {
+        registerViews(containerId, [
+            { id: 'other.view', name: 'Other' },
+            { id: 'owner.first', name: 'First' },
+            { id: 'owner.second', name: 'Second' }
+        ], [undefined, 1, 2]);
 
-describe('PluginViewRegistry - view order in a plugin view container', () => {
+        await internals().prepareViewContainer(containerId, container);
 
-    interface OrderedPart {
-        readonly id: string;
-        readonly order?: number;
-    }
-
-    const sidebar = { id: 'sidebar', title: 'Sidebar', iconUrl: '', themeIcon: '$(gear)' };
-    let registry: PluginViewRegistry;
-    let parts: OrderedPart[];
-    let disableDom: () => void;
-
-    /** Inserts a part the way `ViewContainer.attachNewPart` does: before the first part with no order or a higher one. */
-    const container = {
-        setTitleOptions: () => { },
-        getTrackableWidgets: () => [],
-        getPartFor: () => undefined,
-        addWidget: (widget: PluginViewWidget, options: { order?: number }) => {
-            const part = { id: widget.options.id.replace(/^plugin-view:/, ''), order: options.order };
-            const index = part.order === undefined ? -1 : parts.findIndex(p => p.order === undefined || p.order > part.order!);
-            parts.splice(index === -1 ? parts.length : index, 0, part);
-        }
-    };
-
-    const prepareViewContainer = (): Promise<void> =>
-        (registry as unknown as { prepareViewContainer(id: string, widget: unknown): Promise<void> })
-            .prepareViewContainer('workbench.view.extension.sidebar', container);
-
-    const registerOwnerContainer = (): void => {
-        registry.registerViewContainer('left', sidebar, 'owner.plugin');
-    };
-    const registerOwnerViews = (): void => {
-        registry.registerView('sidebar', { id: 'owner.first', name: 'First' }, 'owner.plugin');
-        registry.registerView('sidebar', { id: 'owner.second', name: 'Second' }, 'owner.plugin');
-    };
-    const registerOtherView = (): void => {
-        registry.registerView('sidebar', { id: 'other.view', name: 'Other' }, 'other.plugin');
-    };
-
-    before(() => disableDom = enableJSDOM());
-    after(() => disableDom());
-
-    beforeEach(() => {
-        registry = new PluginViewRegistry();
-        parts = [];
-        Object.assign(registry, {
-            commands: { registerCommand: () => Disposable.NULL },
-            menus: new RecordingMenuModelRegistry(),
-            quickView: { registerItem: () => Disposable.NULL },
-            contextKeyService: { match: () => true },
-            widgetManager: {
-                tryGetWidget: () => undefined,
-                getOrCreateWidget: async (_factoryId: string, options: PluginViewWidgetIdentifier) =>
-                    Object.assign(new PluginViewWidget(), { options })
-            }
-        });
+        expect(parts.map(part => part.options.order)).to.deep.equal([undefined, 1, 2]);
     });
 
-    it('places the owner\'s views first, in manifest order, when another plugin registers its view first', async () => {
-        registerOtherView();
-        registerOwnerContainer();
-        registerOwnerViews();
+    it('adds a view without its order to a restored layout, whose parts have none', async () => {
+        const restored = Object.assign(new PluginViewWidget(), { options: { id: 'plugin-view:owner.first', viewId: 'owner.first' } });
+        parts.push(new FakePart(restored, {}));
+        internals().views.set('owner.first', [containerId, { id: 'owner.first', name: 'First' }, 1]);
+        registerViews(containerId, [{ id: 'owner.second', name: 'Second' }], [2]);
 
-        await prepareViewContainer();
+        await internals().prepareViewContainer(containerId, container);
 
-        expect(parts.map(part => part.id)).to.deep.equal(['owner.first', 'owner.second', 'other.view']);
-    });
-
-    it('places the owner\'s views first, in manifest order, when the owner registers first', async () => {
-        registerOwnerContainer();
-        registerOwnerViews();
-        registerOtherView();
-
-        await prepareViewContainer();
-
-        expect(parts.map(part => part.id)).to.deep.equal(['owner.first', 'owner.second', 'other.view']);
-    });
-
-    it('leaves views in registration order when the container\'s plugin is unknown', async () => {
-        registry.registerViewContainer('left', sidebar);
-        registerOtherView();
-        registerOwnerViews();
-
-        await prepareViewContainer();
-
-        expect(parts.map(part => part.id)).to.deep.equal(['other.view', 'owner.first', 'owner.second']);
+        expect(parts.map(part => part.options.order)).to.deep.equal([undefined, undefined]);
     });
 
 });
