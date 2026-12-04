@@ -75,6 +75,7 @@ import { PromptVariantBadge } from './prompt-variant-badge.js';
 import { ModelBadge } from './model-badge.js';
 import { ChatConversationRail } from './chat-conversation-rail.js';
 import { ChatConversationRailMarker, ChatConversationRailService } from './chat-conversation-rail-service.js';
+import { CHAT_VIEW_CONVERSATION_OVERVIEW_ENABLED, ChatViewPreferences } from '../chat-view-preferences.js';
 
 // TODO Instead of directly operating on the ChatRequestModel we could use an intermediate view model
 export interface RequestNode extends TreeNode {
@@ -170,6 +171,9 @@ export class ChatViewTreeWidget extends TreeWidget {
     @inject(ChatConversationRailService)
     protected readonly chatConversationRailService: ChatConversationRailService;
 
+    @inject(ChatViewPreferences)
+    protected readonly chatViewPreferences: ChatViewPreferences;
+
     protected railMarkers: ChatConversationRailMarker[] = [];
 
     protected readonly onDidSubmitEditEmitter = new Emitter<ChatRequest>();
@@ -252,7 +256,12 @@ export class ChatViewTreeWidget extends TreeWidget {
             this.findHighlighter,
             this.findWidget.onDidChangeState(state => this.handleFindStateChange(state)),
             this.findWidget.onDidRequestReveal(match => this.handleFindRevealRequest(match)),
-            Disposable.create(() => clearTimeout(this.findRevealTimeout))
+            Disposable.create(() => clearTimeout(this.findRevealTimeout)),
+            this.chatViewPreferences.onPreferenceChanged(event => {
+                if (event.preferenceName === CHAT_VIEW_CONVERSATION_OVERVIEW_ENABLED) {
+                    this.update();
+                }
+            })
         ]);
 
         this.toDispose.pushAll([
@@ -295,9 +304,9 @@ export class ChatViewTreeWidget extends TreeWidget {
         this.update();
     }
 
-    /** Measures the state of the rail once per frame, however often it is called. */
+    /** Measures the state of the rail once per frame, however often it is called. Does nothing while the rail is disabled. */
     protected scheduleRailUpdate = (): void => {
-        if (this.railUpdateScheduled) {
+        if (this.railUpdateScheduled || !this.chatViewPreferences[CHAT_VIEW_CONVERSATION_OVERVIEW_ENABLED]) {
             return;
         }
         this.railUpdateScheduled = true;
@@ -485,10 +494,11 @@ export class ChatViewTreeWidget extends TreeWidget {
         const markers = this.chatConversationRailService.fitMarkers(this.railMarkers, this.node.clientHeight);
 
         const hasMessages = CompositeTreeNode.is(model.root) && model.root.children?.length > 0;
+        const showRail = hasMessages && this.conversationCanScroll && this.chatViewPreferences[CHAT_VIEW_CONVERSATION_OVERVIEW_ENABLED];
 
         return <React.Fragment>
             {hasMessages ? super.renderTree(model) : this.renderWelcomeMessage()}
-            {hasMessages && this.conversationCanScroll
+            {showRail
                 && <ChatConversationRail markers={markers} onReveal={this.revealRailMarker} activeRequestIds={this.activeRailRequestIds} />}
             {this.renderScrollToBottomButton()}
         </React.Fragment>;

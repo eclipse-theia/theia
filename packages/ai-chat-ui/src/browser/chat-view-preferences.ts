@@ -22,6 +22,7 @@ export const CHAT_VIEW_TOKEN_USAGE_ENABLED = 'ai-features.chat.tokenUsageIndicat
 export const CHAT_VIEW_TOKEN_USAGE_WARNING_ENABLED = 'ai-features.chat.tokenUsageWarning.enabled';
 export const CHAT_VIEW_TOKEN_USAGE_WARNING_THRESHOLD_PERCENTAGE = 'ai-features.chat.tokenUsageWarning.defaultThresholdPercentage';
 export const CHAT_VIEW_ALLOWED_RESOURCE_URLS = 'ai-features.chat.allowedResourceUrls';
+export const CHAT_VIEW_CONVERSATION_OVERVIEW_ENABLED = 'ai-features.chat.conversationOverview.enabled';
 
 export const CHAT_VIEW_TOKEN_USAGE_WARNING_THRESHOLD_PERCENTAGE_DEFAULT = 80;
 
@@ -74,6 +75,16 @@ export const chatViewPreferenceSchema: PreferenceSchema = {
                 'are rendered directly without being blocked. Include the full origin with a trailing slash (e.g. "https://example.com/") ' +
                 'to avoid unintended matches. Only add sources you fully trust.'
             )
+        },
+        [CHAT_VIEW_CONVERSATION_OVERVIEW_ENABLED]: {
+            type: 'boolean',
+            default: true,
+            restricted: false,
+            description: nls.localize(
+                'theia/ai/chat-ui/conversationOverviewEnabled',
+                'Controls whether the conversation overview is shown next to the scrollbar of the chat view. ' +
+                'It marks the requests, decisions and errors of the conversation and scrolls to them on click.'
+            )
         }
     }
 };
@@ -83,6 +94,7 @@ export interface ChatViewConfiguration {
     [CHAT_VIEW_TOKEN_USAGE_WARNING_ENABLED]: boolean;
     [CHAT_VIEW_TOKEN_USAGE_WARNING_THRESHOLD_PERCENTAGE]: number;
     [CHAT_VIEW_ALLOWED_RESOURCE_URLS]: string[];
+    [CHAT_VIEW_CONVERSATION_OVERVIEW_ENABLED]: boolean;
 }
 
 export const ChatViewPreferenceContribution = Symbol('ChatViewPreferenceContribution');
