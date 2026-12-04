@@ -120,6 +120,8 @@ export class ChatViewTreeWidget extends TreeWidget {
     static readonly CONTEXT_MENU = ['chat-tree-context-menu'];
     /** How long typing in the find bar must pause before a match in a collapsed message expands it. */
     protected static readonly FIND_EXPAND_DELAY_MS = 300;
+    /** The conversation rail is only shown for conversations with at least this many requests. */
+    protected static readonly RAIL_MIN_REQUESTS = 5;
 
     @inject(ContributionProvider) @named(ChatResponsePartRenderer)
     protected readonly chatResponsePartRenderers: ContributionProvider<ChatResponsePartRenderer<ChatResponseContent>>;
@@ -494,7 +496,9 @@ export class ChatViewTreeWidget extends TreeWidget {
         const markers = this.chatConversationRailService.fitMarkers(this.railMarkers, this.node.clientHeight);
 
         const hasMessages = CompositeTreeNode.is(model.root) && model.root.children?.length > 0;
-        const showRail = hasMessages && this.conversationCanScroll && this.chatViewPreferences[CHAT_VIEW_CONVERSATION_OVERVIEW_ENABLED];
+        const requestCount = this.railMarkers.filter(marker => marker.kind === 'request').length;
+        const showRail = hasMessages && requestCount >= ChatViewTreeWidget.RAIL_MIN_REQUESTS && this.conversationCanScroll
+            && this.chatViewPreferences[CHAT_VIEW_CONVERSATION_OVERVIEW_ENABLED];
 
         return <React.Fragment>
             {hasMessages ? super.renderTree(model) : this.renderWelcomeMessage()}
@@ -1009,6 +1013,36 @@ export class ChatViewTreeWidget extends TreeWidget {
             context: event.currentTarget
         });
         event.preventDefault();
+    }
+
+    // The rail handles its own keys: without these overrides the tree would take the focus on the arrow keys
+    // and keep the Enter key from activating the focused marker.
+    protected override handleUp(event: KeyboardEvent): boolean {
+        if (this.isRailEvent(event)) {
+            return false;
+        }
+        super.handleUp(event);
+        return true;
+    }
+
+    protected override handleDown(event: KeyboardEvent): boolean {
+        if (this.isRailEvent(event)) {
+            return false;
+        }
+        super.handleDown(event);
+        return true;
+    }
+
+    protected override handleEnter(event: KeyboardEvent): boolean {
+        if (this.isRailEvent(event)) {
+            return false;
+        }
+        super.handleEnter(event);
+        return true;
+    }
+
+    protected isRailEvent(event: KeyboardEvent): boolean {
+        return !!(event.target as Partial<Element> | undefined)?.closest?.('.theia-ChatConversationRail');
     }
 
     protected override handleSpace(event: KeyboardEvent): boolean {

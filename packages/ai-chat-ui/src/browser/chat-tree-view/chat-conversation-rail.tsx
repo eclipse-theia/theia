@@ -50,29 +50,72 @@ export const ChatConversationRail = ({ markers, onReveal, activeRequestIds }: Ch
         }
     }, [activeRequestIds, markers]);
 
+    /** Id of the marker that had the focus last. */
+    const [focusedMarkerId, setFocusedMarkerId] = React.useState<string>();
+    // The rail is a single tab stop (roving tabindex): the marker focused last, or else the first one on screen.
+    const tabStop = markers.find(marker => marker.id === focusedMarkerId)
+        ?? markers.find(marker => activeRequestIds.has(marker.requestId))
+        ?? markers[0];
+
+    const handleFocus = React.useCallback((event: React.FocusEvent<HTMLDivElement>) => {
+        setFocusedMarkerId(event.target.dataset.markerId);
+    }, []);
+
+    const handleKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('.theia-ChatConversationRail-marker'));
+        const next = getNextMarkerIndex(event.key, buttons.indexOf(event.target as HTMLElement), buttons.length);
+        if (next !== undefined) {
+            event.preventDefault();
+            buttons[next].focus();
+        }
+    }, []);
+
     return <div
         ref={railRef}
         className='theia-ChatConversationRail'
         role='navigation'
         aria-label={nls.localize('theia/ai/chat-ui/conversationOverview', 'Conversation Overview')}
+        onFocus={handleFocus}
+        onKeyDown={handleKeyDown}
     >
-        {markers.map(marker => <ChatConversationRailMarkerView key={marker.id} marker={marker} onReveal={onReveal} active={activeRequestIds.has(marker.requestId)} />)}
+        {markers.map(marker => <ChatConversationRailMarkerView
+            key={marker.id}
+            marker={marker}
+            onReveal={onReveal}
+            active={activeRequestIds.has(marker.requestId)}
+            tabStop={marker === tabStop}
+        />)}
     </div>;
+};
+
+/** The index of the marker an arrow key, `Home` or `End` moves the focus to, or `undefined` for any other key. */
+const getNextMarkerIndex = (key: string, current: number, count: number): number | undefined => {
+    switch (key) {
+        case 'ArrowDown': return Math.min(current + 1, count - 1);
+        case 'ArrowUp': return Math.max(current - 1, 0);
+        case 'Home': return 0;
+        case 'End': return count - 1;
+        default: return undefined;
+    }
 };
 
 interface ChatConversationRailMarkerViewProps {
     marker: ChatConversationRailMarker;
     onReveal: (marker: ChatConversationRailMarker) => void;
     active: boolean;
+    /** Whether the marker is the one that the `Tab` key reaches. */
+    tabStop: boolean;
 }
 
-const ChatConversationRailMarkerView = ({ marker, onReveal, active }: ChatConversationRailMarkerViewProps): React.ReactNode => {
+const ChatConversationRailMarkerView = ({ marker, onReveal, active, tabStop }: ChatConversationRailMarkerViewProps): React.ReactNode => {
     const handleClick = React.useCallback(() => onReveal(marker), [marker, onReveal]);
     const label = getMarkerLabel(marker.kind);
     return <button
         className={`theia-ChatConversationRail-marker${active ? ' active' : ''}`}
         aria-label={label}
         title={label}
+        tabIndex={tabStop ? 0 : -1}
+        data-marker-id={marker.id}
         onClick={handleClick}
     >
         <ChatConversationRailMarkerGlyph kind={marker.kind} />
