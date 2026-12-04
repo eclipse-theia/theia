@@ -15,6 +15,7 @@
 // *****************************************************************************
 import {
     formatToolCallContentForModel,
+    getToolCallImageResults,
     ImageContent,
     isToolCallContent,
     LanguageModel,
@@ -70,6 +71,13 @@ function toFunctionResponse(content: ToolCallResult): FunctionResponse['response
     return { result: content };
 }
 
+function toFunctionResponseParts(content: ToolCallResult): FunctionResponse['parts'] {
+    const images = getToolCallImageResults(content);
+    return images.length > 0
+        ? images.map(image => ({ inlineData: { data: image.base64data, mimeType: image.mimeType } }))
+        : undefined;
+}
+
 const convertMessageToPart = (message: LanguageModelMessage): Part[] | undefined => {
     if (LanguageModelMessage.isTextMessage(message) && message.text.length > 0) {
         return [{ text: message.text }];
@@ -81,7 +89,13 @@ const convertMessageToPart = (message: LanguageModelMessage): Part[] | undefined
             thoughtSignature: message.data?.thoughtSignature,
         }];
     } else if (LanguageModelMessage.isToolResultMessage(message)) {
-        return [{ functionResponse: { name: message.name, response: toFunctionResponse(message.content) } }];
+        return [{
+            functionResponse: {
+                name: message.name,
+                response: toFunctionResponse(message.content),
+                parts: toFunctionResponseParts(message.content)
+            }
+        }];
     } else if (LanguageModelMessage.isServerToolUseMessage(message)) {
         // Gemini grounding / url-context is informational and re-derived by the provider on each turn,
         // so server tool invocations are not replayed into the conversation history.
@@ -97,7 +111,7 @@ const convertMessageToPart = (message: LanguageModelMessage): Part[] | undefined
  * @param messages Array of LanguageModelRequestMessage to transform
  * @returns Object containing transformed messages and optional system message
  */
-function transformToGeminiMessages(
+export function transformToGeminiMessages(
     messages: readonly LanguageModelMessage[]
 ): { contents: Content[]; systemMessage?: string } {
     // Extract the system message (if any), as it is a separate parameter in the Gemini API.
@@ -450,7 +464,8 @@ export class GoogleModel implements LanguageModel {
                         const toolResponses: Part[] = toolResult.map(call => ({
                             functionResponse: {
                                 name: call.name,
-                                response: toFunctionResponse(call.result)
+                                response: toFunctionResponse(call.result),
+                                parts: toFunctionResponseParts(call.result)
                             }
                         }));
                         const responseMessage: Content = { role: 'user', parts: toolResponses };

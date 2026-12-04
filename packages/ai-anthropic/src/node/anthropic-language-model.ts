@@ -15,8 +15,11 @@
 // *****************************************************************************
 
 import {
+    formatToolCallContentForModel,
+    getToolCallImageResults,
     ImageContent,
     ImageMimeType,
+    isToolCallContent,
     LanguageModel,
     LanguageModelMessage,
     LanguageModelRequest,
@@ -40,7 +43,7 @@ import {
 import { CancellationToken, ILogger, isArray, nls } from '@theia/core';
 import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
 import { Anthropic } from '@anthropic-ai/sdk';
-import type { Base64ImageSource, ImageBlockParam, Message, MessageParam, TextBlockParam, ToolResultBlockParam } from '@anthropic-ai/sdk/resources';
+import type { Base64ImageSource, ImageBlockParam, Message, MessageParam, ToolResultBlockParam } from '@anthropic-ai/sdk/resources';
 import { createProxyFetch } from '@theia/ai-core/lib/node';
 import { anthropicReasoningFor } from './anthropic-reasoning.js';
 import { ANTHROPIC_TOOL_SEARCH, ANTHROPIC_TOOL_SEARCH_NATIVE, ANTHROPIC_WEB_FETCH, ANTHROPIC_WEB_SEARCH } from './anthropic-server-tools.js';
@@ -290,18 +293,14 @@ function toAnthropicRole(message: LanguageModelMessage): 'user' | 'assistant' {
 }
 
 function formatToolCallResult(result: ToolCallResult): ToolResultBlockParam['content'] {
-    if (typeof result === 'object' && result && 'content' in result && Array.isArray(result.content)) {
-        return result.content.map<TextBlockParam | ImageBlockParam>(content => {
-            if (content.type === 'text') {
-                return { type: 'text', text: content.text };
-            } else if (content.type === 'image') {
-                return { type: 'image', source: { type: 'base64', data: content.base64data, media_type: mimeTypeToMediaType(content.mimeType) } };
-            } else if (content.type === 'html') {
-                return { type: 'text', text: `[interactive app displayed to the user${content.title ? ': ' + content.title : ''}]` };
-            } else {
-                return { type: 'text', text: content.data };
-            }
-        });
+    if (isToolCallContent(result)) {
+        return [
+            { type: 'text', text: formatToolCallContentForModel(result) },
+            ...getToolCallImageResults(result).map<ImageBlockParam>(image => ({
+                type: 'image',
+                source: { type: 'base64', data: image.base64data, media_type: mimeTypeToMediaType(image.mimeType) }
+            }))
+        ];
     }
 
     if (isArray(result)) {

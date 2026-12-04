@@ -18,7 +18,7 @@ import { expect } from 'chai';
 import { Container, injectable } from '@theia/core/shared/inversify';
 import { ILogger } from '@theia/core';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
-import { ToolCallExecutor, ToolCallExecutorImpl } from '@theia/ai-core';
+import { LanguageModelMessage, ToolCallExecutor, ToolCallExecutorImpl } from '@theia/ai-core';
 import { Message, Ollama } from 'ollama';
 import { OllamaModel, OllamaModelParams } from './ollama-language-model.js';
 
@@ -34,6 +34,10 @@ class TestableOllamaModel extends OllamaModel {
             messages,
             stream: true
         });
+    }
+
+    public callToOllamaMessage(message: LanguageModelMessage): Message | undefined {
+        return this.toOllamaMessage(message);
     }
 
 }
@@ -54,6 +58,29 @@ function createModel(): TestableOllamaModel {
     });
     return child.get(TestableOllamaModel);
 }
+
+describe('OllamaModel - tool result images', () => {
+    it('should attach image data to the tool message', () => {
+        const result = createModel().callToOllamaMessage({
+            actor: 'user',
+            type: 'tool_result',
+            tool_use_id: 'call_image',
+            name: 'getImage',
+            content: {
+                content: [
+                    { type: 'text', text: 'generated image' },
+                    { type: 'image', base64data: 'aGVsbG8=', mimeType: 'image/png' }
+                ]
+            }
+        });
+
+        expect(result).to.deep.equal({
+            role: 'tool',
+            content: 'Tool call getImage returned: generated image\n[image attached]',
+            images: ['aGVsbG8=']
+        });
+    });
+});
 
 describe('OllamaModel - mergeConsecutiveAssistantMessages', () => {
     const model = createModel();
@@ -156,10 +183,10 @@ describe('OllamaModel - handleStreamingRequest', () => {
 
         const responseStream = {
             async *[Symbol.asyncIterator](): AsyncGenerator<{
-            created_at: Date;
-            done: boolean;
-            done_reason: string;
-            message: { role: string; content: string };
+                created_at: Date;
+                done: boolean;
+                done_reason: string;
+                message: { role: string; content: string };
             }> {
                 yield {
                     created_at: new Date(),
