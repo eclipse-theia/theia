@@ -343,6 +343,11 @@ export class ChangeSetFileElement implements ChangeSetElement {
             await this.codeActionService.applyOnSaveCodeActions(model.textEditorModel, languageId, uriStr, CancellationToken.None);
             await this.applyFormatting(model, languageId, uriStr);
             await model.save();
+            if (model.dirty) {
+                // Another save can cancel the first attempt while its save participants are running.
+                // Retry once through Monaco's save queue before treating a dirty model as a failure.
+                await model.save();
+            }
             // Monaco logs write failures without rejecting save(); unsaved edits must not be marked as applied.
             saveLeftUnsavedChanges = model.dirty;
         } catch (error) {
