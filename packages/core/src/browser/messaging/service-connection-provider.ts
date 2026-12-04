@@ -141,7 +141,28 @@ export class ServiceConnectionProvider {
 
     private async openChannel(path: string, handler: ServiceConnectionProvider.ConnectionHandler): Promise<void> {
         await this.channelReady;
-        const newChannel = await this.channelMultiplexer.open(path);
-        handler(path, newChannel);
+        // The handler is called as the channel is announced rather than once `open` resolves: a transport can deliver the
+        // acknowledgement of the open and the channel's first messages together (Socket.IO's polling transport does),
+        // and they would be lost before a promise continuation could listen to the channel.
+        const multiplexer = this.channelMultiplexer;
+        let handlerError: { error: unknown } | undefined;
+        const toDisposeOnOpen = multiplexer.onDidOpenChannel(({ id, channel }) => {
+            if (id === path) {
+                toDisposeOnOpen.dispose();
+                try {
+                    handler(path, channel);
+                } catch (error) {
+                    handlerError = { error };
+                }
+            }
+        });
+        try {
+            await multiplexer.open(path);
+        } finally {
+            toDisposeOnOpen.dispose();
+        }
+        if (handlerError) {
+            throw handlerError.error;
+        }
     }
 }

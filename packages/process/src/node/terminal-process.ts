@@ -213,6 +213,17 @@ export class TerminalProcess extends Process {
         return this.options.args || [];
     }
 
+    /**
+     * The size of the pseudo-terminal, which is the size that the process currently writes its output for.
+     * `undefined` if there is no pseudo-terminal with a known size.
+     */
+    get dimensions(): { cols: number, rows: number } | undefined {
+        if (this.terminal && this.terminal.cols > 0 && this.terminal.rows > 0) {
+            return { cols: this.terminal.cols, rows: this.terminal.rows };
+        }
+        return undefined;
+    }
+
     protected onTerminalExit(code: number | undefined, signal: string | undefined): void {
         this.emitOnExit(code, signal);
         this.unregisterProcess();
