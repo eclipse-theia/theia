@@ -18,6 +18,7 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { AsyncSubscription, subscribe } from '@theia/core/shared/@parcel/watcher';
+import { getNativeParcelWatcherBackend } from '@theia/core/lib/node/parcel-watcher-backend';
 import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
 import { Disposable, ILogger, PreferenceService } from '@theia/core';
 import { Headers, RequestContext, RequestService } from '@theia/core/shared/@theia/request';
@@ -480,7 +481,7 @@ export class SkillInstallBackendServiceImpl implements SkillInstallBackendServic
                 if (events.length > 0) {
                     this.scheduleNotify();
                 }
-            }))
+            }, { backend: getNativeParcelWatcherBackend() }))
             .then(subscription => {
                 // A disconnect (stopWatching) or a concurrent ensureWatching may have run
                 // while the subscription was pending; tear it down if we were superseded so
