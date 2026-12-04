@@ -35,7 +35,8 @@ import {
     PreferenceProvider,
     PreferenceExclusionPolicy,
     PreferenceExclusionService,
-    PreferenceExclusionServiceImpl
+    PreferenceExclusionServiceImpl,
+    PreferenceScopeExclusionPolicy
 } from '../common/index.js';
 import {
     BackendApplication, BackendApplicationContribution, BackendApplicationCliContribution,
@@ -198,6 +199,8 @@ export const backendApplicationModule = new ContainerModule(bind => {
     bindRootContributionProvider(bind, PreferenceExclusionPolicy);
     bind(PreferenceExclusionServiceImpl).toSelf().inSingletonScope();
     bind(PreferenceExclusionService).toService(PreferenceExclusionServiceImpl);
+    bind(PreferenceScopeExclusionPolicy).toSelf().inSingletonScope();
+    bind(PreferenceExclusionPolicy).toService(PreferenceScopeExclusionPolicy);
     bind(PreferenceProvider).to(DefaultsPreferenceProvider).inSingletonScope().whenTargetNamed(PreferenceScope.Default);
     bind(PreferenceLanguageOverrideService).toSelf().inSingletonScope();
     bind(PreferenceServiceImpl).toSelf().inSingletonScope();

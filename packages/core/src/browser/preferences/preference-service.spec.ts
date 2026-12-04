@@ -22,7 +22,9 @@ let disableJSDOM = enableJSDOM();
 
 import * as assert from 'assert';
 import { Container } from 'inversify';
-import { PreferenceChange, PreferenceChanges, PreferenceProvider, PreferenceScope, PreferenceService, PreferenceServiceImpl } from '../../common/preferences/index.js';
+import {
+    PreferenceChange, PreferenceChanges, PreferenceProvider, PreferenceScope, PreferenceScopeExclusionPolicy, PreferenceService, PreferenceServiceImpl
+} from '../../common/preferences/index.js';
 import { PreferenceSchema, PreferenceSchemaService } from '../../common/preferences/preference-schema.js';
 import { FrontendApplicationConfigProvider } from '../frontend-application-config-provider.js';
 import { bindMockPreferenceProviders, MockPreferenceProvider } from './test/index.js';
@@ -234,6 +236,21 @@ describe('Preference Service', () => {
         await prefService.set('test.userOnly', undefined, PreferenceScope.Workspace);
         await prefService.set('test.userOnly', 'value', PreferenceScope.User);
         expect(prefService.get('test.userOnly')).to.equal('value');
+
+        prefSchema.addSchema({ properties: { 'test.workspaceOnly': { type: 'string', scope: PreferenceScope.Workspace } } });
+        const folderError = await prefService.set('test.workspaceOnly', 'value', PreferenceScope.Folder, 'file:///folder').then(() => undefined, (e: Error) => e);
+        expect(folderError?.message).to.match(/Workspace settings/);
+        getProvider(PreferenceScope.Folder).getConfigUri = () => getProvider(PreferenceScope.Workspace).getConfigUri!();
+        await prefService.set('test.workspaceOnly', 'single folder', PreferenceScope.Folder, 'file:///folder');
+        expect(getProvider(PreferenceScope.Folder).get('test.workspaceOnly')).to.equal('single folder');
+
+        getProvider(PreferenceScope.Workspace).getConfigUri = () => undefined;
+        await prefService.set('test.userOnly', 'no settings file', PreferenceScope.Workspace);
+        expect(getProvider(PreferenceScope.Workspace).get('test.userOnly')).to.equal('no settings file');
+
+        testContainer.get(PreferenceScopeExclusionPolicy).isExcluded = () => false;
+        await prefService.set('test.userOnly', 'workspace', PreferenceScope.Workspace);
+        expect(getProvider(PreferenceScope.Workspace).get('test.userOnly')).to.equal('workspace');
     });
 
     async function prepareServices(options?: { schema: PreferenceSchema }): Promise<{
