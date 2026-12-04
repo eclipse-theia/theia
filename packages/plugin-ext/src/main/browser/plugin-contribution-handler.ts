@@ -316,11 +316,14 @@ export class PluginContributionHandler {
             }
         }
         if (contributions.views) {
+            // As in VS Code, a plugin's views lead the containers it declares, in manifest order; views it adds elsewhere follow.
+            const ownContainerIds = new Set(Object.values(contributions.viewsContainers ?? {}).flat().map(container => container.id));
             // eslint-disable-next-line guard-for-in
             for (const location in contributions.views) {
-                for (const view of contributions.views[location]) {
+                const ownContainer = ownContainerIds.has(location);
+                for (const [index, view] of contributions.views[location].entries()) {
                     pushContribution(`views.${view.id}`,
-                        () => this.viewRegistry.registerView(location, view)
+                        () => this.viewRegistry.registerView(location, view, ownContainer ? index + 1 : undefined)
                     );
                 }
             }

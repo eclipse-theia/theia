@@ -108,7 +108,7 @@ export class PluginViewRegistry implements FrontendApplicationContribution {
     protected readonly onDidExpandViewEmitter = new Emitter<string>();
     readonly onDidExpandView = this.onDidExpandViewEmitter.event;
 
-    private readonly views = new Map<string, [string, View]>();
+    private readonly views = new Map<string, [string, View, number?]>();
     private readonly viewsWelcome = new Map<string, ViewWelcome[]>();
     private readonly viewContainers = new Map<string, ViewContainerInfo>();
     private readonly containerViews = new Map<string, string[]>();
@@ -547,7 +547,10 @@ export class PluginViewRegistry implements FrontendApplicationContribution {
         return this.containerViews.get(viewContainerId) || [];
     }
 
-    registerView(viewContainerId: string, view: View): Disposable {
+    /**
+     * @param order the view's position in its container, ahead of views without one.
+     */
+    registerView(viewContainerId: string, view: View, order?: number): Disposable {
         if (!PluginViewRegistry.BUILTIN_VIEW_CONTAINERS.has(viewContainerId)) {
             // if it's not a built-in view container, it must be a contributed view container, see https://github.com/eclipse-theia/theia/issues/13249
             viewContainerId = `workbench.view.extension.${viewContainerId}`;
@@ -559,7 +562,7 @@ export class PluginViewRegistry implements FrontendApplicationContribution {
         const toDispose = new DisposableCollection();
 
         view.when = view.when?.trim();
-        this.views.set(view.id, [viewContainerId, view]);
+        this.views.set(view.id, [viewContainerId, view, order]);
         toDispose.push(Disposable.create(() => this.views.delete(view.id)));
 
         const containerInfo = this.viewContainers.get(viewContainerId);
@@ -869,6 +872,7 @@ export class PluginViewRegistry implements FrontendApplicationContribution {
             const { options } = data;
             containerWidget.setTitleOptions(options);
         }
+        const restoredLayout = this.hasRestoredLayout(containerWidget);
         for (const viewId of this.getContainerViews(viewContainerId)) {
             const identifier = this.toPluginViewWidgetIdentifier(viewId);
             // Keep existing widget in its current container and reregister its part to the plugin view widget events.
@@ -881,12 +885,13 @@ export class PluginViewRegistry implements FrontendApplicationContribution {
             }
             const widget = await this.widgetManager.getOrCreateWidget<PluginViewWidget>(PLUGIN_VIEW_FACTORY_ID, identifier);
             if (containerWidget.getTrackableWidgets().indexOf(widget) === -1) {
-                const view = this.views.get(viewId)?.[1];
+                const [, view, order] = this.views.get(viewId) ?? [];
                 const hiddenByDefault = view?.visibility === 'hidden';
                 containerWidget.addWidget(widget, {
                     initiallyCollapsed: this.isViewInitiallyCollapsed(view, viewContainerId),
                     initiallyHidden: hiddenByDefault || !this.isViewDefinitionVisible(view),
-                    weight: view?.initialSize
+                    weight: view?.initialSize,
+                    order: restoredLayout ? undefined : order
                 });
                 if (hiddenByDefault) {
                     // Treated like a view the user hid: its `when` clause must not show it again.
@@ -895,6 +900,15 @@ export class PluginViewRegistry implements FrontendApplicationContribution {
             }
             this.registerWidgetPartEvents(widget, containerWidget);
         }
+    }
+
+    /**
+     * A restored layout re-adds its parts without an order, so a view ordered against them would go first.
+     */
+    protected hasRestoredLayout(containerWidget: ViewContainerWidget): boolean {
+        return containerWidget.getParts().some(part => part.options.order === undefined
+            && part.wrapped instanceof PluginViewWidget
+            && this.views.get(this.toViewId(part.wrapped.options))?.[2] !== undefined);
     }
 
     protected isViewInitiallyCollapsed(view: View | undefined, viewContainerId: string): boolean {
