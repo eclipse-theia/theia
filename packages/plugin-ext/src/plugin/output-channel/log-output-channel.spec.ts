@@ -23,12 +23,13 @@ describe('LogOutputChannelImpl', () => {
 
     const pluginInfo: PluginInfo = { id: 'test.plugin', name: 'Test Plugin' };
     let appended: string[];
+    let disposed: string[];
     let channel: LogOutputChannelImpl;
 
     const proxy = {
         $append: async (_name: string, value: string) => { appended.push(value); },
         $clear: async () => { },
-        $dispose: async () => { },
+        $dispose: async (name: string) => { disposed.push(name); },
         $reveal: async () => { },
         $close: async () => { },
         $registerLogChannel: async () => { }
@@ -46,6 +47,7 @@ describe('LogOutputChannelImpl', () => {
 
     beforeEach(() => {
         appended = [];
+        disposed = [];
         channel = new LogOutputChannelImpl('test', proxy, pluginInfo);
     });
 
@@ -88,11 +90,19 @@ describe('LogOutputChannelImpl', () => {
         expect(events).to.deep.equal([LogLevel.Debug, LogLevel.Off]);
     });
 
-    it('should call the dispose callback when disposed', () => {
-        let disposed = false;
-        const disposableChannel = new LogOutputChannelImpl('test', proxy, pluginInfo, LogLevel.Info, () => disposed = true);
+    it('should dispose the channel of the main side when created without a dispose callback', () => {
+        channel.dispose();
+        expect(disposed).to.deep.equal(['test']);
+    });
+
+    it('should leave disposing the channel of the main side to the dispose callback', () => {
+        let callbackCalls = 0;
+        const disposableChannel = new LogOutputChannelImpl('test', proxy, pluginInfo, LogLevel.Info, () => callbackCalls++);
         disposableChannel.dispose();
-        expect(disposed).to.be.true;
+        disposableChannel.dispose();
+        expect(callbackCalls).to.equal(1);
+        expect(disposed).to.deep.equal([]);
+        expect(() => disposableChannel.info('message')).to.throw();
     });
 
 });

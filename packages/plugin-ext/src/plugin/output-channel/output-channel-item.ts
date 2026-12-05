@@ -18,7 +18,7 @@ import { OutputChannelRegistryMain, PluginInfo } from '../../common/plugin-api-r
 
 export class OutputChannelImpl implements theia.OutputChannel {
 
-    private disposed: boolean;
+    protected disposed: boolean;
 
     constructor(readonly name: string, protected readonly proxy: OutputChannelRegistryMain, protected readonly pluginInfo: PluginInfo) {
         // Bind methods to preserve 'this' context when passed as callbacks

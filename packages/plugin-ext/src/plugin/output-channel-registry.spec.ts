@@ -24,12 +24,13 @@ describe('OutputChannelRegistryExtImpl', () => {
 
     const pluginInfo: PluginInfo = { id: 'test.plugin', name: 'Test Plugin' };
     let registeredLogChannels: string[];
+    let disposedChannels: string[];
     let registry: OutputChannelRegistryExtImpl;
 
     const proxy = {
         $append: async () => { },
         $clear: async () => { },
-        $dispose: async () => { },
+        $dispose: async (name: string) => { disposedChannels.push(name); },
         $reveal: async () => { },
         $close: async () => { },
         $registerLogChannel: async (name: string) => { registeredLogChannels.push(name); }
@@ -43,6 +44,7 @@ describe('OutputChannelRegistryExtImpl', () => {
 
     beforeEach(() => {
         registeredLogChannels = [];
+        disposedChannels = [];
         registry = new OutputChannelRegistryExtImpl(rpc);
     });
 
@@ -52,11 +54,56 @@ describe('OutputChannelRegistryExtImpl', () => {
         expect(registeredLogChannels).to.deep.equal(['log']);
     });
 
-    it('should return the existing log channel when created again with the same name', () => {
+    it('should create a new log channel for each call and register the name once', () => {
         const first = registry.createOutputChannel('log', pluginInfo, { log: true });
         const second = registry.createOutputChannel('log', pluginInfo, { log: true });
-        expect(second).to.equal(first);
+        expect(second).to.not.equal(first);
         expect(registeredLogChannels).to.deep.equal(['log']);
+    });
+
+    it('should set the log level of all channels of a name', () => {
+        const first = registry.createOutputChannel('log', pluginInfo, { log: true });
+        const second = registry.createOutputChannel('log', pluginInfo, { log: true });
+        registry.$setLogLevel('log', LogLevel.Error);
+        expect(first.logLevel).to.equal(LogLevel.Error);
+        expect(second.logLevel).to.equal(LogLevel.Error);
+    });
+
+    it('should create a further channel of a name with the log level of the existing ones', () => {
+        registry.createOutputChannel('log', pluginInfo, { log: true });
+        registry.$setLogLevel('log', LogLevel.Trace);
+        const second = registry.createOutputChannel('log', pluginInfo, { log: true });
+        expect(second.logLevel).to.equal(LogLevel.Trace);
+    });
+
+    it('should keep the other channels of a name usable when one is disposed', () => {
+        const previous = registry.createOutputChannel('log', pluginInfo, { log: true });
+        const next = registry.createOutputChannel('log', pluginInfo, { log: true });
+        registry.$setLogLevel('log', LogLevel.Trace);
+        previous.dispose();
+        expect(() => previous.info('message')).to.throw();
+        expect(() => next.info('message')).to.not.throw();
+        expect(next.logLevel).to.equal(LogLevel.Trace);
+        registry.$setLogLevel('log', LogLevel.Error);
+        expect(next.logLevel).to.equal(LogLevel.Error);
+        expect(previous.logLevel).to.equal(LogLevel.Trace);
+    });
+
+    it('should dispose the channel of the main side with the last channel of a name', () => {
+        const previous = registry.createOutputChannel('log', pluginInfo, { log: true });
+        const next = registry.createOutputChannel('log', pluginInfo, { log: true });
+        previous.dispose();
+        previous.dispose();
+        expect(disposedChannels).to.deep.equal([]);
+        next.dispose();
+        expect(disposedChannels).to.deep.equal(['log']);
+        expect(registeredLogChannels).to.deep.equal(['log']);
+    });
+
+    it('should register a log channel again when it is created after all of its name were disposed', () => {
+        registry.createOutputChannel('log', pluginInfo, { log: true }).dispose();
+        registry.createOutputChannel('log', pluginInfo, { log: true });
+        expect(registeredLogChannels).to.deep.equal(['log', 'log']);
     });
 
     it('should create log channels with the global log level', () => {

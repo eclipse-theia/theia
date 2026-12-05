@@ -27,7 +27,11 @@ export class OutputChannelRegistryExtImpl implements OutputChannelRegistryExt {
 
     proxy: OutputChannelRegistryMain;
 
-    protected readonly logChannels = new Map<string, LogOutputChannelImpl>();
+    /**
+     * The log channels by name. Each `createOutputChannel` call returns its own channel object,
+     * so that disposing one does not close the others of the same name.
+     */
+    protected readonly logChannels = new Map<string, Set<LogOutputChannelImpl>>();
 
     protected _globalLogLevel: theia.LogLevel = LogLevel.Info;
     protected readonly globalLogLevelChangeEmitter = new Emitter<theia.LogLevel>();
@@ -59,18 +63,35 @@ export class OutputChannelRegistryExtImpl implements OutputChannelRegistryExt {
     }
 
     private doCreateLogOutputChannel(name: string, pluginInfo: PluginInfo): LogOutputChannelImpl {
-        const existing = this.logChannels.get(name);
-        if (existing) {
-            return existing;
+        let channels = this.logChannels.get(name);
+        if (!channels) {
+            channels = new Set();
+            this.logChannels.set(name, channels);
         }
-        const channel = new LogOutputChannelImpl(name, this.proxy, pluginInfo, this._globalLogLevel, () => this.logChannels.delete(name));
-        this.logChannels.set(name, channel);
-        this.proxy.$registerLogChannel(name);
+        // a further channel of the same name starts with the level of the existing ones
+        const [existing] = channels;
+        const logLevel = existing ? existing.logLevel : this._globalLogLevel;
+        const channel: LogOutputChannelImpl = new LogOutputChannelImpl(name, this.proxy, pluginInfo, logLevel, () => this.handleLogChannelDisposed(name, channel));
+        channels.add(channel);
+        if (channels.size === 1) {
+            this.proxy.$registerLogChannel(name);
+        }
         return channel;
     }
 
+    protected handleLogChannelDisposed(name: string, channel: LogOutputChannelImpl): void {
+        const channels = this.logChannels.get(name);
+        if (channels?.delete(channel) && channels.size === 0) {
+            // the channel of the main side is shared by name, so it is only disposed with the last channel of that name
+            this.logChannels.delete(name);
+            this.proxy.$dispose(name);
+        }
+    }
+
     $setLogLevel(channelName: string, logLevel: number): void {
-        this.logChannels.get(channelName)?.setLogLevel(logLevel);
+        for (const channel of this.logChannels.get(channelName) ?? []) {
+            channel.setLogLevel(logLevel);
+        }
     }
 
     $setGlobalLogLevel(logLevel: number): void {
