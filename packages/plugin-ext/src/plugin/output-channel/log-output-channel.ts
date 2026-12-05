@@ -29,9 +29,13 @@ export class LogOutputChannelImpl extends OutputChannelImpl implements theia.Log
     readonly onDidChangeLogLevel: theia.Event<theia.LogLevel> = this.onDidChangeLogLevelEmitter.event;
     public logLevel: theia.LogLevel;
 
-    constructor(name: string, proxy: OutputChannelRegistryMain, pluginInfo: PluginInfo) {
+    /**
+     * @param onDispose called when the channel is disposed. If given, the channel does not dispose the channel of the main side itself,
+     * as other channels of the same name may still use it. The callback is in charge of that.
+     */
+    constructor(name: string, proxy: OutputChannelRegistryMain, pluginInfo: PluginInfo, logLevel: theia.LogLevel = LogLevel.Info, protected readonly onDispose?: () => void) {
         super(name, proxy, pluginInfo);
-        this.setLogLevel(LogLevel.Info);
+        this.logLevel = logLevel;
 
         // Bind overridden and new methods to preserve 'this' context
         // These bindings are needed because the parent class bindings don't apply to overridden methods
@@ -66,8 +70,16 @@ export class LogOutputChannelImpl extends OutputChannelImpl implements theia.Log
     }
 
     override dispose(): void {
-        super.dispose();
+        if (this.disposed) {
+            return;
+        }
         this.onDidChangeLogLevelEmitter.dispose();
+        if (this.onDispose) {
+            this.disposed = true;
+            this.onDispose();
+        } else {
+            super.dispose();
+        }
     }
 
     protected log(level: theia.LogLevel, message: string): void {
@@ -81,7 +93,7 @@ export class LogOutputChannelImpl extends OutputChannelImpl implements theia.Log
     }
 
     private checkLogLevel(level: theia.LogLevel): boolean {
-        return this.logLevel <= level;
+        return this.logLevel !== LogLevel.Off && this.logLevel <= level;
     }
 
     trace(message: string, ...args: any[]): void {
