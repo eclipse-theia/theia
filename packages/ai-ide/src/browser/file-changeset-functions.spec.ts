@@ -45,6 +45,7 @@ import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { ChangeSetElementArgs, ChangeSetFileElementFactory, ChangeSetFileElement } from '@theia/ai-chat/lib/browser/change-set-file-element';
+import { ChangeSetFileService } from '@theia/ai-chat/lib/browser/change-set-file-service';
 import { URI } from '@theia/core/lib/common/uri';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { withWorkspaceServiceDefaults } from '@theia/workspace/lib/browser/test/with-workspace-service-defaults';
@@ -123,6 +124,7 @@ describe('File Changeset Functions Cancellation Tests', () => {
             get: <T>(preferenceName: string, defaultValue: T) => (preferenceValues[preferenceName] ?? defaultValue) as T
         } as unknown as PreferenceService);
         container.bind(FileService).toConstantValue(mockFileService);
+        container.bind(ChangeSetFileService).toConstantValue({ read: async () => undefined } as unknown as ChangeSetFileService);
         container.bind(ChangeSetFileElementFactory).toConstantValue(mockFileChangeFactory);
         container.bind(FileChangeSetTitleProvider).to(DefaultFileChangeSetTitleProvider).inSingletonScope();
         container.bind(ReplaceContentInFileFunctionHelper).toSelf();
@@ -400,6 +402,131 @@ describe('File Changeset Functions Cancellation Tests', () => {
     });
 });
 
+describe('File Changeset Functions with an existing change set element', () => {
+    const fileUri = new URI('file:///workspace/a.txt');
+    let container: Container;
+    let ctx: ChatToolContext;
+    let fileContent: string;
+    let editorContent: string | undefined;
+    let existingElement: ChangeSetFileElement | undefined;
+    let createdElements: ChangeSetElementArgs[];
+    let written: string[];
+
+    before(() => { disableJSDOM = enableJSDOM(); });
+    after(() => { disableJSDOM(); });
+
+    function setExistingElement(state: ChangeSetElement['state'], targetState: string): void {
+        existingElement = Object.create(ChangeSetFileElement.prototype, {
+            uri: { value: fileUri },
+            state: { value: state },
+            targetState: { value: targetState }
+        });
+    }
+
+    beforeEach(() => {
+        existingElement = undefined;
+        editorContent = undefined;
+        createdElements = [];
+        written = [];
+        const changeSet: Partial<ChangeSet> = {
+            addElements: () => true,
+            setTitle: () => { },
+            removeElements: () => true,
+            getElementByURI: () => existingElement
+        };
+        ctx = {
+            request: {
+                id: 'request-id',
+                session: { id: 'session-id', changeSet: changeSet as ChangeSet } as MutableChatModel
+            } as MutableChatRequestModel,
+            response: {} as MutableChatResponseModel
+        };
+
+        container = new Container();
+        container.bind(ILogger).to(MockLogger).inSingletonScope();
+        container.bind(WorkspaceFunctionScope).toConstantValue({
+            resolveAccessiblePath: async () => fileUri
+        } as unknown as WorkspaceFunctionScope);
+        container.bind(FileService).toConstantValue({
+            exists: async () => true,
+            read: async () => ({ value: { toString: () => fileContent } })
+        } as unknown as FileService);
+        // the text of the file's open editor, including unsaved changes (undefined: not open)
+        container.bind(ChangeSetFileService).toConstantValue({ read: async () => editorContent } as unknown as ChangeSetFileService);
+        container.bind(ChangeSetFileElementFactory).toConstantValue((args: ChangeSetElementArgs) => {
+            createdElements.push(args);
+            return {
+                uri: args.uri,
+                apply: async () => { written.push(args.targetState ?? ''); }
+            } as ChangeSetFileElement;
+        });
+        container.bind(FileChangeSetTitleProvider).to(DefaultFileChangeSetTitleProvider).inSingletonScope();
+        container.bind(ReplaceContentInFileFunctionHelper).toSelf();
+        container.bind(ReplaceContentInFileFunctionHelperV2).toSelf();
+        container.bind(WriteFileReplacements).toSelf();
+        container.bind(SuggestFileReplacements).toSelf();
+        container.bind(GetProposedFileState).toSelf();
+    });
+
+    const replaceGamma = JSON.stringify({ path: 'a.txt', replacements: [{ oldContent: 'gamma', newContent: 'GAMMA' }] });
+
+    it('writeFileReplacements keeps changes made to the file after an earlier write', async () => {
+        setExistingElement('stale', 'ALPHA\nbeta\ngamma\n');
+        fileContent = 'ALPHA\nBETA\ngamma\n';
+
+        const result = await container.get(WriteFileReplacements).getTool().handler(replaceGamma, ctx);
+
+        expect(result).to.include('Successfully');
+        expect(written).to.deep.equal(['ALPHA\nBETA\nGAMMA\n']);
+    });
+
+    it('writeFileReplacements does not bring back a reverted change', async () => {
+        // After a Revert the element is pending again, but the file holds the original content.
+        setExistingElement('pending', 'ALPHA\nbeta\ngamma\n');
+        fileContent = 'alpha\nbeta\ngamma\n';
+
+        await container.get(WriteFileReplacements).getTool().handler(replaceGamma, ctx);
+
+        expect(written).to.deep.equal(['alpha\nbeta\nGAMMA\n']);
+    });
+
+    it('writeFileReplacements keeps unsaved changes in the open editor', async () => {
+        fileContent = 'alpha\nbeta\ngamma\n';
+        editorContent = 'alpha\nBETA\ngamma\n';
+
+        await container.get(WriteFileReplacements).getTool().handler(replaceGamma, ctx);
+
+        expect(written).to.deep.equal(['alpha\nBETA\nGAMMA\n']);
+    });
+
+    it('suggestFileReplacements builds on a pending suggestion', async () => {
+        setExistingElement('pending', 'ALPHA\nbeta\ngamma\n');
+        fileContent = 'alpha\nbeta\ngamma\n';
+
+        await container.get(SuggestFileReplacements).getTool().handler(replaceGamma, ctx);
+
+        expect(createdElements.map(e => e.targetState)).to.deep.equal(['ALPHA\nbeta\nGAMMA\n']);
+    });
+
+    it('suggestFileReplacements starts from the file once the earlier suggestion is no longer pending', async () => {
+        setExistingElement('stale', 'ALPHA\nbeta\ngamma\n');
+        fileContent = 'ALPHA\nBETA\ngamma\n';
+
+        await container.get(SuggestFileReplacements).getTool().handler(replaceGamma, ctx);
+
+        expect(createdElements.map(e => e.targetState)).to.deep.equal(['ALPHA\nBETA\nGAMMA\n']);
+    });
+
+    it('getProposedFileState does not report an applied change as pending', async () => {
+        setExistingElement('applied', 'ALPHA\nbeta\ngamma\n');
+        fileContent = 'ALPHA\nbeta\ngamma\n';
+
+        const result = await container.get(GetProposedFileState).getTool().handler(JSON.stringify({ path: 'a.txt' }), ctx);
+
+        expect(result).to.include('has no pending changes');
+    });
+});
+
 describe('File Changeset Functions access control', () => {
     let container: Container;
     let ctx: ChatToolContext;
@@ -440,6 +567,7 @@ describe('File Changeset Functions access control', () => {
             watch: () => ({ dispose: () => { } }),
             onDidFilesChange: () => ({ dispose: () => { } })
         } as unknown as FileService);
+        container.bind(ChangeSetFileService).toConstantValue({ read: async () => undefined } as unknown as ChangeSetFileService);
         container.bind(PreferenceService).toConstantValue({ get: <T>(_path: string, defaultValue: T) => defaultValue });
         container.bind(AiConfigurationService).toConstantValue({
             get: <T>(_name: string, fallback?: T) => fallback,
