@@ -28,6 +28,7 @@ import {
     LIST_TASK_CONTEXTS_FUNCTION_ID,
     REWRITE_TASK_CONTEXT_FUNCTION_ID
 } from '../common/task-context-function-ids.js';
+import { LIST_CHAT_CONTEXT_FUNCTION_ID } from '../common/context-functions.js';
 
 @injectable()
 export class CreateTaskContextFunction implements ToolProvider {
@@ -100,19 +101,17 @@ export class GetTaskContextFunction implements ToolProvider {
         return {
             id: GetTaskContextFunction.ID,
             name: GetTaskContextFunction.ID,
-            description: 'Read the current task context (implementation plan). ' +
-                'Call this before planning or exploring a task. If a matching plan exists, use it as your roadmap instead of re-exploring, ' +
-                'but treat it as a starting point, not a mandate: deviate when a step is wrong (outdated assumptions, conflicts) ' +
-                'or a simpler alternative exists. Explain each deviation before acting on it and list deviations in your final report. ' +
-                'When a sub-agent reports a taskContextId, read it with this tool and use it as your plan. ' +
-                'Always call this before editing or resuming work to ensure you have the latest version, ' +
-                'as the user may have edited the plan directly in the editor.',
+            description: 'Read a stored task context, such as an implementation plan. Pass the stored ID when known, including IDs returned by a delegate. ' +
+                `If no ID is known, prefer a relevant attachment found through ${LIST_CHAT_CONTEXT_FUNCTION_ID}, when available, over the session fallback. ` +
+                'Use a relevant plan as your roadmap. Explain any deviations before acting on them and summarize them in your final report. ' +
+                'Re-read by ID before editing the plan or if it may have changed since you last read it.',
             parameters: {
                 type: 'object',
                 properties: {
                     taskContextId: {
                         type: 'string',
-                        description: 'Optional task context ID. If not provided, returns the task context for the current session.'
+                        description: 'Stored task context ID. Omit only to read the most recent plan owned by the current session ' +
+                            '(the root session when delegated), not a plan attached to the request.'
                     }
                 },
                 required: []
@@ -253,8 +252,8 @@ export class ListTaskContextsFunction implements ToolProvider {
         return {
             id: ListTaskContextsFunction.ID,
             name: ListTaskContextsFunction.ID,
-            description: 'List all task contexts (plans) for the current session. ' +
-                'Use this to see what plans exist and their IDs.',
+            description: 'List stored task contexts owned by the current session (the root session when delegated), not the request attachments. ' +
+                `Pass the relevant stored ID to ${GET_TASK_CONTEXT_FUNCTION_ID} to read it.`,
             parameters: {
                 type: 'object',
                 properties: {},

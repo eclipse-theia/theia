@@ -18,6 +18,7 @@ import { AbstractStreamParsingChatAgent } from '@theia/ai-chat/lib/common/chat-a
 import { LanguageModelRequirement } from '@theia/ai-core/lib/common';
 import { ILogger, nls } from '@theia/core';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
+import { GenericEditorAgentId } from '../common/agent-ids.js';
 import { GENERIC_EDITOR_SYSTEM_PROMPT_ID, genericEditorSystemPrompt } from './generic-editor-prompt-template.js';
 
 @injectable()
@@ -25,8 +26,9 @@ export class GenericEditorAgent extends AbstractStreamParsingChatAgent {
     @inject(ILogger) @named('ai-ide:GenericEditorAgent')
     protected override readonly logger: ILogger;
 
-    readonly id = 'generic-editor';
+    readonly id = GenericEditorAgentId;
     readonly name = nls.localize('theia/ai/ide/genericEditorAgent/name', 'Generic Editor');
+    override iconClass = 'codicon codicon-chat-sparkle';
     override description = nls.localize('theia/ai/ide/genericEditorAgent/description',
         'A general-purpose editing agent that follows project instructions, loads relevant skills, and delegates to specialists when useful.');
     readonly languageModelRequirements: LanguageModelRequirement[] = [{ purpose: 'chat', identifier: 'default/code' }];
