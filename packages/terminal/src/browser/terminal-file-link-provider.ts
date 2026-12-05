@@ -70,26 +70,38 @@ export class FileLinkProvider extends AbstractFileOpeningLinkProvider {
 
     protected async toURI(match: string, cwd: URI): Promise<URI | undefined> {
         const path = await this.extractPath(match);
-        if (!path) {
+        if (!path || this.isUrlAuthorityMatch(match, path)) {
             return;
         }
+        const pathObj = this.toNormalizedPath(path);
+        if (pathObj.isAbsolute) {
+            return cwd?.scheme ? cwd.withPath(pathObj) : new URI().withScheme('file').withPath(pathObj);
+        }
+        return cwd?.scheme ? cwd.resolve(pathObj) : undefined;
+    }
+
+    protected isUrlAuthorityMatch(match: string, path: string): boolean {
         // A '//'-leading match is a URL authority, not a local file: the path regex excludes ':'
         // but not '/', so a printed URL matches from its '//host/path' remainder. Such a path
         // cannot form a file URI (no authority component) and is already linkified by the URL link
         // provider, so skip it rather than let `withPath` throw. The Windows path regex splits the
         // leading '//' into a single slash during extraction, so the raw match is checked too.
-        if (match.startsWith('//') || path.startsWith('//')) {
-            return;
-        }
-        const pathObj = new Path(path);
-        return pathObj.isAbsolute ? cwd.withPath(path) : cwd.resolve(path);
+        return match.startsWith('//') || path.startsWith('//');
+    }
+
+    protected toNormalizedPath(path: string): Path {
+        return new Path(path.replace(/^\\\\\?\\/, ''));
     }
 
     protected async getCwd(terminal: TerminalWidget): Promise<URI> {
         if (terminal instanceof TerminalWidgetImpl) {
-            return terminal.cwd;
+            try {
+                return await terminal.cwd;
+            } catch {
+                return terminal.lastCwd ?? new URI();
+            }
         }
-        return terminal.lastCwd;
+        return terminal.lastCwd ?? new URI();
     }
 
     protected async extractPath(link: string): Promise<string | undefined> {
@@ -111,21 +123,21 @@ export class FileLinkProvider extends AbstractFileOpeningLinkProvider {
 
     protected async extractPosition(link: string): Promise<Position> {
         const matches: string[] | null = (await this.createRegExp()).exec(link);
-        const info: Position = { line: 1, character: 1 };
+        const info: Position = { line: 0, character: 0 };
 
         if (!matches) {
             return info;
         }
 
         const lineAndColumnMatchIndex = this.getLineAndColumnMatchIndex();
-        for (let i = 0; i < lineAndColumnClause.length; i++) {
+        for (let i = 0; i < lineAndColumnClauseCount; i++) {
             const lineMatchIndex = lineAndColumnMatchIndex + (lineAndColumnClauseGroupCount * i);
             const rowNumber = matches[lineMatchIndex];
             if (rowNumber) {
-                info.line = parseInt(rowNumber, 10) - 1;
+                info.line = Math.max(0, parseInt(rowNumber, 10) - 1);
                 const columnNumber = matches[lineMatchIndex + 2];
                 if (columnNumber) {
-                    info.character = parseInt(columnNumber, 10) - 1;
+                    info.character = Math.max(0, parseInt(columnNumber, 10) - 1);
                 }
                 break;
             }
@@ -155,6 +167,8 @@ export class FileDiffPostLinkProvider extends FileLinkProvider {
 
 @injectable()
 export class LocalFileLinkProvider extends FileLinkProvider {
+    readonly priority = -100;
+
     override async createRegExp(): Promise<RegExp> {
         // match links that might not start with a separator, e.g. 'foo.bar', but don't match single words e.g. 'foo'
         const baseLocalUnixLinkClause =
@@ -178,21 +192,22 @@ export class LocalFileLinkProvider extends FileLinkProvider {
         while (regExpResult = regExp.exec(line)) {
             const match = regExpResult[0];
             const searchTerm = await this.extractPath(match);
-            if (searchTerm) {
-                links.push({
-                    startIndex: regExp.lastIndex - match.length,
-                    length: match.length,
-                    handle: async () => {
-                        const fileUri = await this.isValidWorkspaceFile(searchTerm, terminal);
-                        if (fileUri) {
-                            const position = await this.extractPosition(match);
-                            this.openURI(fileUri, position);
-                        } else {
-                            this.quickInputService.open(match);
-                        }
-                    }
-                });
+            if (!searchTerm || this.isUrlAuthorityMatch(match, searchTerm) || this.toNormalizedPath(searchTerm).isAbsolute) {
+                continue;
             }
+            links.push({
+                startIndex: regExp.lastIndex - match.length,
+                length: match.length,
+                handle: async () => {
+                    const fileUri = await this.isValidWorkspaceFile(searchTerm, terminal);
+                    if (fileUri) {
+                        const position = await this.extractPosition(match);
+                        this.openURI(fileUri, position);
+                    } else {
+                        this.quickInputService.open(match);
+                    }
+                }
+            });
         }
         return links;
     }
@@ -272,3 +287,4 @@ const unixLineAndColumnMatchIndex = 11;
 
 // Each line and column clause have 6 groups (ie no. of expressions in round brackets)
 const lineAndColumnClauseGroupCount = 6;
+const lineAndColumnClauseCount = 6;
