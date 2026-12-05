@@ -29,6 +29,10 @@ export class LogOutputChannelImpl extends OutputChannelImpl implements theia.Log
     readonly onDidChangeLogLevel: theia.Event<theia.LogLevel> = this.onDidChangeLogLevelEmitter.event;
     public logLevel: theia.LogLevel;
 
+    /**
+     * @param onDispose called when the channel is disposed. If given, the channel does not dispose the channel of the main side itself,
+     * as other channels of the same name may still use it. The callback is in charge of that.
+     */
     constructor(name: string, proxy: OutputChannelRegistryMain, pluginInfo: PluginInfo, logLevel: theia.LogLevel = LogLevel.Info, protected readonly onDispose?: () => void) {
         super(name, proxy, pluginInfo);
         this.logLevel = logLevel;
@@ -66,9 +70,16 @@ export class LogOutputChannelImpl extends OutputChannelImpl implements theia.Log
     }
 
     override dispose(): void {
-        super.dispose();
+        if (this.disposed) {
+            return;
+        }
         this.onDidChangeLogLevelEmitter.dispose();
-        this.onDispose?.();
+        if (this.onDispose) {
+            this.disposed = true;
+            this.onDispose();
+        } else {
+            super.dispose();
+        }
     }
 
     protected log(level: theia.LogLevel, message: string): void {
