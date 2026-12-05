@@ -37,7 +37,8 @@ import {
     ParsedChatRequestPart,
 } from './parsed-chat-request.js';
 import {
-    AIVariable, AIVariableService, createAIResolveVariableCache, getAllResolvedAIVariables, parseFunctionReference, PromptService, ToolInvocationRegistry, ToolRequest
+    AgentScopedVariableContext, AIVariable, AIVariableService, createAIResolveVariableCache, getAllResolvedAIVariables, parseFunctionReference, PromptService,
+    ToolInvocationRegistry, ToolRequest
 } from '@theia/ai-core';
 import { ILogger } from '@theia/core';
 
@@ -56,8 +57,17 @@ const commandReg = /^\/([\w_\-.:]+)(?=\s|$)/;
 const nextCommandReg = /\s+\/([\w_\-.:]+)(?=\s|$)/g;
 
 export const ChatRequestParser = Symbol('ChatRequestParser');
+export interface ChatRequestParseOptions {
+    /**
+     * Selects the agent that gets the request. The parser calls it with the request before it resolves the variables,
+     * so that a slash command resolves to the command for this agent, as in the completion of the chat input.
+     * The default is the agent that the {@link ChatAgentService} resolves for the request.
+     */
+    selectAgentId?(request: ParsedChatRequest): string | undefined;
+}
+
 export interface ChatRequestParser {
-    parseChatRequest(request: ChatRequest, location: ChatAgentLocation, context: ChatContext): Promise<ParsedChatRequest>;
+    parseChatRequest(request: ChatRequest, location: ChatAgentLocation, context: ChatContext, options?: ChatRequestParseOptions): Promise<ParsedChatRequest>;
 }
 
 function offsetRange(start: number, endExclusive: number): OffsetRange {
@@ -80,9 +90,20 @@ export class ChatRequestParserImpl implements ChatRequestParser {
         protected readonly logger: ILogger
     ) { }
 
-    async parseChatRequest(request: ChatRequest, location: ChatAgentLocation, context: ChatContext): Promise<ParsedChatRequest> {
+    async parseChatRequest(request: ChatRequest, location: ChatAgentLocation, context: ChatContext, options?: ChatRequestParseOptions): Promise<ParsedChatRequest> {
         // Parse the request into parts
         const { parts, toolRequests, deferredToolIds } = this.parseParts(request, location);
+        const unresolved: ParsedChatRequest = { request, parts, toolRequests, deferredToolIds, variables: [] };
+        const agentId = options?.selectAgentId ? options.selectAgentId(unresolved) : this.agentService.resolveAgent(unresolved)?.id;
+        const resolutionContext: ChatContext & AgentScopedVariableContext = { ...context, agentId };
+        if (agentId) {
+            // A command that exists only for other agents stays as the typed text, as the completion does not offer it either
+            parts.forEach((part, index) => {
+                if (this.isCommandOfOtherAgents(request.text, part, agentId)) {
+                    parts[index] = new ParsedChatRequestTextPart(part.range, request.text.substring(part.range.start, part.range.endExclusive));
+                }
+            });
+        }
 
         // Resolve all variables and add them to the variable parts.
         // Parse resolved variable texts again for tool requests.
@@ -93,7 +114,7 @@ export class ChatRequestParserImpl implements ChatRequestParser {
             if (part instanceof ParsedChatRequestVariablePart) {
                 const resolvedVariable = await this.variableService.resolveVariable(
                     { variable: part.variableName, arg: part.variableArg },
-                    context,
+                    resolutionContext,
                     variableCache
                 );
                 if (resolvedVariable) {
@@ -346,6 +367,14 @@ export class ChatRequestParserImpl implements ChatRequestParser {
             match = nextCommandReg.exec(message);
         }
         return undefined;
+    }
+
+    protected isCommandOfOtherAgents(text: string, part: ParsedChatRequestPart, agentId: string): boolean {
+        if (!(part instanceof ParsedChatRequestVariablePart) || part.variableName !== 'prompt' || text.charAt(part.range.start) !== chatSubcommandLeader) {
+            return false;
+        }
+        const commandName = part.variableArg?.split('|')[0] ?? '';
+        return !!this.promptService.getPromptFragmentByCommandName(commandName) && !this.promptService.getPromptFragmentByCommandName(commandName, agentId);
     }
 
     /**

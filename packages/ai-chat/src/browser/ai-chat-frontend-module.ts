@@ -25,6 +25,7 @@ import {
     ChatRequestParser,
     ChatRequestParserImpl,
     ChatService,
+    ChatSessionCompactionService,
     ToolCallChatResponseContentFactory,
     ServerToolCallResponseContentFactory,
     PinChatAgent,
@@ -55,6 +56,8 @@ import { ChangeSetDecorator, ChangeSetDecoratorService } from './change-set-deco
 import { ChatSessionSummaryAgent } from '../common/chat-session-summary-agent.js';
 import { TaskContextVariableContribution } from './task-context-variable-contribution.js';
 import { TaskContextVariableLabelProvider } from './task-context-variable-label-provider.js';
+import { ChatSessionCompactionServiceImpl } from './chat-session-compaction-service.js';
+import { ChatSessionSummarizer } from './chat-session-summarizer.js';
 import { TaskContextService, TaskContextStorageService } from './task-context-service.js';
 import { InMemoryTaskContextStorage } from './task-context-storage-service.js';
 import { AIChatFrontendContribution } from './ai-chat-frontend-contribution.js';
@@ -206,6 +209,10 @@ export default new ContainerModule(bind => {
 
     bind(DefaultPendingImageRegistry).toSelf().inSingletonScope();
     bind(PendingImageRegistry).toService(DefaultPendingImageRegistry);
+
+    bind(ChatSessionSummarizer).toSelf().inSingletonScope();
+    bind(ChatSessionCompactionServiceImpl).toSelf().inSingletonScope();
+    bind(ChatSessionCompactionService).toService(ChatSessionCompactionServiceImpl);
 
     bind(TaskContextService).toSelf().inSingletonScope();
     bind(InMemoryTaskContextStorage).toSelf().inSingletonScope();
