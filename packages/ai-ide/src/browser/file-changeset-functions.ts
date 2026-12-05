@@ -16,6 +16,7 @@
 import { assertChatContext, ChatToolContext, FileReadTracker } from '@theia/ai-chat';
 import { ChangeSet } from '@theia/ai-chat/lib/common/change-set';
 import { ChangeSetElementArgs, ChangeSetFileElement, ChangeSetFileElementFactory } from '@theia/ai-chat/lib/browser/change-set-file-element';
+import { ChangeSetFileService } from '@theia/ai-chat/lib/browser/change-set-file-service';
 import { ToolInvocationContext, ToolProvider, ToolRequest, ToolRequestParameters, ToolRequestParametersProperties } from '@theia/ai-core';
 import { ContentReplacerV1Impl, Replacement, ContentReplacer } from '@theia/core/lib/common/content-replacer';
 import { ContentReplacerV2Impl } from '@theia/core/lib/common/content-replacer-v2-impl';
@@ -312,6 +313,9 @@ export class ReplaceContentInFileFunctionHelper {
     @inject(FileService)
     fileService: FileService;
 
+    @inject(ChangeSetFileService)
+    protected readonly changeSetFileService: ChangeSetFileService;
+
     @inject(ChangeSetFileElementFactory)
     protected readonly fileChangeFactory: ChangeSetFileElementFactory;
 
@@ -431,7 +435,7 @@ export class ReplaceContentInFileFunctionHelper {
                 return JSON.stringify({ error: 'Operation cancelled by user' });
             }
 
-            const result = await this.processReplacementsCommon(toolCallString, ctx, this.fileChangeSetTitleProvider.getChangeSetTitle(ctx));
+            const result = await this.processReplacementsCommon(toolCallString, ctx, this.fileChangeSetTitleProvider.getChangeSetTitle(ctx), true);
 
             if (result.errors.length > 0) {
                 return `Errors encountered: ${result.errors.join('; ')}`;
@@ -454,7 +458,8 @@ export class ReplaceContentInFileFunctionHelper {
     private async processReplacementsCommon(
         toolCallString: string,
         ctx: ChatToolContext,
-        changeSetTitle: string
+        changeSetTitle: string,
+        immediateApplication: boolean = false
     ): Promise<{ fileElement: ChangeSetFileElement | undefined, path: string, reset: boolean, errors: string[] }> {
         if (ctx.cancellationToken?.isCancellationRequested) {
             throw new Error('Operation cancelled by user');
@@ -463,17 +468,14 @@ export class ReplaceContentInFileFunctionHelper {
         const { path, replacements, reset } = JSON.parse(toolCallString) as { path: string, replacements: Replacement[], reset?: boolean };
         const fileUri = await this.workspaceFunctionScope.resolveAccessiblePath(path);
 
-        let startingContent: string;
-        if (reset || !ctx.request.session.changeSet) {
-            startingContent = (await this.fileService.read(fileUri)).value.toString();
-        } else {
-            const existingElement = this.findExistingChangeElement(ctx.request.session.changeSet, fileUri);
-            if (existingElement) {
-                startingContent = existingElement.targetState || (await this.fileService.read(fileUri)).value.toString();
-            } else {
-                startingContent = (await this.fileService.read(fileUri)).value.toString();
-            }
-        }
+        // Immediate writes start from the current text (the open editor's, including unsaved changes, else the file),
+        // so that changes made since an earlier write are kept. Suggestions build on an earlier suggestion only while it is still pending.
+        const pendingElement = reset || immediateApplication || !ctx.request.session.changeSet
+            ? undefined
+            : this.findPendingChangeElement(ctx.request.session.changeSet, fileUri);
+        const currentContent = (immediateApplication ? await this.changeSetFileService.read(fileUri) : undefined)
+            ?? (await this.fileService.read(fileUri)).value.toString();
+        const startingContent = pendingElement?.targetState || currentContent;
 
         if (ctx.cancellationToken?.isCancellationRequested) {
             throw new Error('Operation cancelled by user');
@@ -485,8 +487,7 @@ export class ReplaceContentInFileFunctionHelper {
             return { fileElement: undefined, path, reset: reset || false, errors };
         }
 
-        const originalContent = (await this.fileService.read(fileUri)).value.toString();
-        if (updatedContent !== originalContent) {
+        if (updatedContent !== currentContent) {
             ctx.request.session.changeSet.setTitle(changeSetTitle);
 
             const fileElement = this.fileChangeFactory({
@@ -506,9 +507,9 @@ export class ReplaceContentInFileFunctionHelper {
         }
     }
 
-    private findExistingChangeElement(changeSet: ChangeSet, fileUri: URI): ChangeSetFileElement | undefined {
+    private findPendingChangeElement(changeSet: ChangeSet, fileUri: URI): ChangeSetFileElement | undefined {
         const element = changeSet.getElementByURI(fileUri);
-        if (element instanceof ChangeSetFileElement) {
+        if (element instanceof ChangeSetFileElement && element.state === 'pending') {
             return element;
         }
     }
@@ -544,9 +545,9 @@ export class ReplaceContentInFileFunctionHelper {
                 return `File ${path} has no pending changes. Original content:\n\n${originalContent}`;
             }
 
-            const existingElement = this.findExistingChangeElement(ctx.request.session.changeSet, fileUri);
-            if (existingElement && existingElement.targetState) {
-                return `File ${path} has pending changes. Proposed content:\n\n${existingElement.targetState}`;
+            const pendingElement = this.findPendingChangeElement(ctx.request.session.changeSet, fileUri);
+            if (pendingElement && pendingElement.targetState) {
+                return `File ${path} has pending changes. Proposed content:\n\n${pendingElement.targetState}`;
             } else {
                 const originalContent = (await this.fileService.read(fileUri)).value.toString();
                 return `File ${path} has no pending changes. Original content:\n\n${originalContent}`;
