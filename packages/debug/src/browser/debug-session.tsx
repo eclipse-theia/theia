@@ -561,11 +561,38 @@ export class DebugSession implements CompositeTreeElement {
     }
 
     sendRequest<K extends keyof DebugRequestTypes>(command: K, args: DebugRequestTypes[K][0], timeout?: number): Promise<DebugRequestTypes[K][1]> {
-        return this.connection.sendRequest(command, args, timeout);
+        return this.connection.sendRequest(command, args, timeout).catch(error => this.handleRequestError(command, error));
     }
 
     sendCustomRequest<T extends DebugProtocol.Response>(command: string, args?: any): Promise<T> {
-        return this.connection.sendCustomRequest(command, args);
+        return this.connection.sendCustomRequest<T>(command, args).catch(error => this.handleRequestError(command, error));
+    }
+
+    /**
+     * Commands whose error messages are already shown to the user by the caller, e.g. inline in the dialog for setting a value.
+     */
+    protected readonly commandsWithInlineErrors = new Set<string>(['setVariable', 'setExpression']);
+
+    /**
+     * Shows the error message of a failed request to the user if the debug adapter asks for it with `showUser`, then rethrows the error.
+     */
+    protected handleRequestError(command: string, error: unknown): never {
+        const message = this.getUserErrorMessage(command, error);
+        if (message) {
+            this.messages.showMessage({ type: MessageType.Error, text: message });
+        }
+        throw error;
+    }
+
+    protected getUserErrorMessage(command: string, error: unknown): string | undefined {
+        if (this.commandsWithInlineErrors.has(command)) {
+            return undefined;
+        }
+        const errorMessage = (error as Partial<DebugProtocol.ErrorResponse> | undefined)?.body?.error;
+        if (errorMessage?.showUser && errorMessage.format) {
+            return formatMessage(errorMessage.format, errorMessage.variables);
+        }
+        return undefined;
     }
 
     on<K extends keyof DebugEventTypes>(kind: K, listener: (e: DebugEventTypes[K]) => any): Disposable {
