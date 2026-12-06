@@ -31,5 +31,6 @@ export interface ResourceLabelFormatting {
     separator: '/' | '\\' | '';
     tildify?: boolean;
     normalizeDriveLetter?: boolean;
+    workspaceSuffix?: string;
     authorityPrefix?: string;
 }
