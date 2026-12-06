@@ -145,4 +145,40 @@ describe('TerminalManagerWidget', () => {
 
         widget.dispose();
     });
+
+    it('re-applies the relative sizes once the panel has a real width after being restored without one', async () => {
+        const widget = createLayoutWidget();
+        const access = widget as unknown as TestWidgetAccess;
+        await access.createPageAndTreeLayout();
+        await new Promise(resolve => setTimeout(resolve, 0)); // let the initial requestAnimationFrame run
+
+        Widget.attach(widget, document.body);
+        let width = 0;
+        Object.defineProperty(access.panel.node, 'offsetWidth', { configurable: true, get: () => width });
+        Object.defineProperty(access.panel.node, 'offsetHeight', { configurable: true, get: () => 400 });
+        const relayout = (newWidth: number): void => {
+            width = newWidth;
+            MessageLoop.sendMessage(access.panel, Widget.Msg.FitRequest);
+            MessageLoop.sendMessage(access.panel, Widget.Msg.UpdateRequest);
+        };
+
+        // the widget is restored in a hidden tab: the panel has no width when the sizes are applied,
+        // so the relative sizes are scaled by zero and lost
+        relayout(0);
+        access.pageAndTreeLayout.setRelativeSizes([0.2, 0.6]);
+        relayout(0);
+        relayout(1200);
+        expect(access.pageAndTreeLayout.absoluteSizes()[0]).to.equal(0);
+
+        // the tab is revealed: the widget is resized with a real width
+        MessageLoop.sendMessage(widget, new Widget.ResizeMessage(1200, 400));
+        await new Promise(resolve => setTimeout(resolve, 0)); // let the requestAnimationFrame stub run
+        MessageLoop.sendMessage(access.panel, Widget.Msg.UpdateRequest);
+
+        const sizes = access.pageAndTreeLayout.absoluteSizes();
+        expect(sizes[0]).to.be.closeTo(0.25 * 1198, 1);
+        expect(sizes[1]).to.be.closeTo(0.75 * 1198, 1);
+
+        widget.dispose();
+    });
 });
