@@ -90,6 +90,10 @@ export class TerminalManagerWidget extends BaseWidget implements StatefulWidget,
     protected panel: SplitPanel;
     protected pageAndTreeLayout: SplitLayout | undefined;
     protected stateIsSet = false;
+    /** The last requested relative sizes of the tree and the terminal area. */
+    protected requestedPanelSizes: TerminalManagerWidgetState.PanelRelativeSizes | undefined;
+    /** Whether the requested panel sizes were applied while the panel already had a non-zero width. */
+    protected panelSizesAppliedWithWidth = false;
 
     pagePanels = new Map<TerminalManagerTreeTypes.PageId, TerminalManagerTreeTypes.PageSplitPanel>();
     groupPanels = new Map<TerminalManagerTreeTypes.GroupId, TerminalManagerTreeTypes.GroupSplitPanel>();
@@ -247,9 +251,15 @@ export class TerminalManagerWidget extends BaseWidget implements StatefulWidget,
     }
 
     setPanelSizes({ terminal, tree } = { terminal: .6, tree: .2 } as TerminalManagerWidgetState.PanelRelativeSizes): void {
+        this.requestedPanelSizes = { terminal, tree };
         const treeViewLocation = this.terminalManagerPreferences.get('terminal.grouping.treeViewLocation');
         const panelSizes = treeViewLocation === 'left' ? [tree, terminal] : [terminal, tree];
-        requestAnimationFrame(() => this.pageAndTreeLayout?.setRelativeSizes(panelSizes));
+        requestAnimationFrame(() => {
+            this.pageAndTreeLayout?.setRelativeSizes(panelSizes);
+            // If the panel has no width yet (e.g. the widget was restored in a hidden tab), the relative
+            // sizes are scaled by zero and lost; they are re-applied on the first resize with a real width.
+            this.panelSizesAppliedWithWidth = this.panel.node.offsetWidth > 0;
+        });
     }
 
     getTrackableWidgets(): Widget[] {
@@ -303,6 +313,15 @@ export class TerminalManagerWidget extends BaseWidget implements StatefulWidget,
     protected override onAfterAttach(msg: Message): void {
         super.onAfterAttach(msg);
         this.populateLayout();
+    }
+
+    protected override onResize(msg: Widget.ResizeMessage): void {
+        super.onResize(msg);
+        // Re-apply the panel sizes if they were lost because the panel had no width when they were
+        // applied (e.g. the widget was restored in a hidden tab and revealed later).
+        if (msg.width > 0 && !this.panelSizesAppliedWithWidth && this.requestedPanelSizes) {
+            this.setPanelSizes(this.requestedPanelSizes);
+        }
     }
 
     protected override onCloseRequest(msg: Message): void {
