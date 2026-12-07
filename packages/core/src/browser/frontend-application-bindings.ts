@@ -26,7 +26,8 @@ import {
 } from './preferences/index.js';
 import {
     InjectablePreferenceProxy, PreferenceProviderProvider, PreferenceProxyFactory,
-    PreferenceProxyOptions, PreferenceProxySchema, PreferenceSchema, PreferenceScope, PreferenceService, PreferenceServiceImpl
+    PreferenceProxyOptions, PreferenceProxySchema, PreferenceSchema, PreferenceScope, PreferenceService, PreferenceServiceImpl,
+    bindPreferenceServiceFactory
 } from '../common/preferences/index.js';
 
 export function bindMessageService(bind: interfaces.Bind): interfaces.BindingWhenOnSyntax<MessageService> {
@@ -38,6 +39,7 @@ export function bindPreferenceService(bind: interfaces.Bind): void {
     bind(PreferenceProviderProvider).toFactory(ctx => (scope: PreferenceScope) => ctx.container.getNamed(PreferenceProvider, scope));
     bind(PreferenceServiceImpl).toSelf().inSingletonScope();
     bind(PreferenceService).toService(PreferenceServiceImpl);
+    bindPreferenceServiceFactory(bind);
     bindPreferenceSchemaProvider(bind);
     bind(PreferenceValidationService).toSelf().inSingletonScope();
     bind(InjectablePreferenceProxy).toSelf();

@@ -24,8 +24,6 @@ describe('SessionPreferenceProvider', () => {
 
     beforeEach(() => {
         provider = new SessionPreferenceProvider();
-        // PostConstruct emulation
-        (provider as unknown as { init(): void }).init();
     });
 
     it('claims only the Session scope', () => {

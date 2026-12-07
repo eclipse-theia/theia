@@ -17,10 +17,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { JSONValue } from '@lumino/coreutils';
-import { inject, injectable, postConstruct, named } from 'inversify';
+import { inject, injectable, interfaces, postConstruct, named, optional } from 'inversify';
 import { Disposable, DisposableCollection } from '../disposable.js';
 import { Emitter, Event } from '../event.js';
-import { Deferred } from '../promise-util.js';
+import { Deferred, isThenable } from '../promise-util.js';
+import { MaybePromise } from '../types.js';
 import URI from '../uri.js';
 import { PreferenceLanguageOverrideService } from './preference-language-override-service.js';
 import { PreferenceProvider, PreferenceProviderDataChange, PreferenceProviderDataChanges, PreferenceResolveResult, PreferenceUtils } from './preference-provider.js';
@@ -217,6 +218,14 @@ export interface GenericPreferenceService<D extends PreferenceScopeDescriptor> e
      * `undefined` otherwise.
      */
     getConfigUri(scope: PreferenceScopeOf<D>, resourceUri?: string, sectionName?: string): URI | undefined;
+
+    /**
+     * The service's scopes and their providers, from lowest to highest precedence. The list is complete once the
+     * service is {@link GenericPreferenceService.ready ready}.
+     *
+     * Use it to build a service that adds scopes on top of this one, see {@link PreferenceServiceFactory}.
+     */
+    getSources(): readonly PreferenceSource<D>[];
 }
 
 export const PreferenceService = Symbol('PreferenceService');
@@ -320,6 +329,56 @@ export type PreferenceInspectionScope = keyof Omit<PreferenceInspection<unknown>
 export const PreferenceProviderProvider = Symbol('PreferenceProviderProvider');
 export type PreferenceProviderProvider = (scope: PreferenceScope, uri?: URI) => PreferenceProvider | undefined;
 
+/**
+ * A scope of a preference service, described by `D`, together with the provider that supplies its values.
+ * The provider must report its changes with the source's `id` as their scope. A service never disposes the providers of its sources.
+ */
+export type PreferenceSource<D extends PreferenceScopeDescriptor = PreferenceScopeDescriptor> = D & {
+    readonly provider: PreferenceProvider;
+};
+
+/**
+ * Options of a {@link PreferenceServiceImpl} built by the {@link PreferenceServiceFactory}.
+ * Without them, the service uses the scopes in `ValidPreferenceScopes` and their bound providers.
+ */
+export const PreferenceServiceOptions = Symbol('PreferenceServiceOptions');
+export interface PreferenceServiceOptions {
+    /**
+     * The scopes of the service and their providers, from lowest to highest precedence. Scope IDs must be unique.
+     * Given as a promise, the service has no scopes until it resolves, and becomes ready after that.
+     */
+    readonly sources: MaybePromise<readonly PreferenceSource[]>;
+}
+
+/**
+ * Creates a preference service over the given sources, from lowest to highest precedence.
+ * To add scopes on top of the application's preferences, pass the sources of the root service followed by the new ones.
+ * The root service's sources are only complete once it is ready, so wait for that if it isn't:
+ *
+ * ```ts
+ * const sources = () => [...preferenceService.getSources(), { id: 'chat', inspectionKey: 'chat', provider: chatLayer }];
+ * const service = factory(preferenceService.isReady ? sources() : preferenceService.ready.then(sources));
+ * ```
+ *
+ * Dispose the service when it is no longer needed. Disposing it doesn't dispose the providers.
+ */
+export const PreferenceServiceFactory = Symbol('PreferenceServiceFactory');
+export type PreferenceServiceFactory = <D extends PreferenceScopeDescriptor>(sources: MaybePromise<readonly PreferenceSource<D>[]>) => GenericPreferenceService<D>;
+
+/**
+ * Binds the {@link PreferenceServiceFactory}. Each service it creates is a {@link PreferenceServiceImpl} in a child container
+ * that holds its {@link PreferenceServiceOptions}.
+ */
+export function bindPreferenceServiceFactory(bind: interfaces.Bind): void {
+    bind(PreferenceServiceFactory).toFactory(({ container }) =>
+        <D extends PreferenceScopeDescriptor>(sources: MaybePromise<readonly PreferenceSource<D>[]>): GenericPreferenceService<D> => {
+            const child = container.createChild();
+            child.bind<PreferenceServiceOptions>(PreferenceServiceOptions).toConstantValue({ sources });
+            child.bind(PreferenceServiceImpl).toSelf().inSingletonScope();
+            return child.get(PreferenceServiceImpl) as unknown as GenericPreferenceService<D>;
+        });
+}
+
 @injectable()
 export class PreferenceServiceImpl implements PreferenceService {
 
@@ -346,20 +405,38 @@ export class PreferenceServiceImpl implements PreferenceService {
     @inject(ILogger) @named('core:PreferenceServiceImpl')
     protected readonly logger: ILogger;
 
-    protected readonly preferenceProviders = new Map<PreferenceScope, PreferenceProvider>();
+    @inject(PreferenceServiceOptions) @optional()
+    protected readonly options: PreferenceServiceOptions | undefined;
+
+    protected readonly preferenceProviders = new Map<PreferenceScopeId, PreferenceProvider>();
+    protected readonly sources: PreferenceSource[] = [];
+    /**
+     * The IDs of the service's scopes, from lowest to highest precedence. Precedence is the position in this list.
+     */
+    protected scopes: readonly PreferenceScopeId[] = [];
 
     protected async initializeProviders(): Promise<void> {
         try {
-            for (const scope of this.schemaService.validScopes) {
-                const provider = this.providerProvider(scope);
-                if (provider) {
-                    this.preferenceProviders.set(scope, provider);
-                    this.toDispose.push(provider.onDidPreferencesChanged(changes =>
-                        this.reconcilePreferences(changes)
-                    ));
-                    await provider.ready;
-                } else {
-                    this.logger.warn(`No preference provider bound for ${PreferenceScope.getName(scope)}`);
+            if (this.options) {
+                // The providers of given sources exist already, so values resolve as soon as the sources are known.
+                const given = this.options.sources;
+                const sources: readonly PreferenceSource[] = isThenable<readonly PreferenceSource[]>(given) ? await given : given as readonly PreferenceSource[];
+                if (this.toDispose.disposed) {
+                    return;
+                }
+                this.scopes = sources.map(source => source.id);
+                sources.forEach(source => this.addSource(source));
+                await Promise.all(this.sources.map(source => source.provider.ready));
+            } else {
+                for (const scope of this.scopes) {
+                    // The root service looks its providers up one at a time, as they may depend on the service.
+                    const source = this.findSource(scope);
+                    if (source) {
+                        this.addSource(source);
+                        await source.provider.ready;
+                    } else {
+                        this.logger.warn(`No preference provider bound for ${this.getScopeName(scope)}`);
+                    }
                 }
             }
             this._ready.resolve();
@@ -371,8 +448,49 @@ export class PreferenceServiceImpl implements PreferenceService {
 
     @postConstruct()
     protected init(): void {
+        if (!this.options) {
+            this.scopes = this.schemaService.validScopes;
+        }
+        // A service may be disposed before it is ready. Only those who await `ready` need to learn about it.
+        this._ready.promise.catch(() => { });
         this.toDispose.push(Disposable.create(() => this._ready.reject(new Error('preference service is disposed'))));
         this.initializeProviders();
+    }
+
+    protected addSource(source: PreferenceSource): void {
+        this.sources.push(source);
+        this.preferenceProviders.set(source.id, source.provider);
+        this.toDispose.push(source.provider.onDidPreferencesChanged(changes =>
+            this.reconcilePreferences(changes)
+        ));
+    }
+
+    protected findSource(scope: PreferenceScopeId): PreferenceSource | undefined {
+        const provider = this.providerProvider(scope as PreferenceScope);
+        return provider && { id: scope, inspectionKey: PreferenceScope.getInspectionKey(scope as PreferenceScope), provider };
+    }
+
+    getSources(): readonly PreferenceSource<BuiltInPreferenceScopeDescriptor>[] {
+        return [...this.sources] as PreferenceSource<BuiltInPreferenceScopeDescriptor>[];
+    }
+
+    protected getScopeName(scope: PreferenceScopeId): string {
+        return PreferenceScope.is(scope) ? PreferenceScope.getName(scope) : scope;
+    }
+
+    /**
+     * @returns the key under which {@link inspect} reports the value in the given scope.
+     */
+    protected getInspectionKey(scope: PreferenceScopeId): string {
+        const source = this.sources.find(candidate => candidate.id === scope);
+        return source ? source.inspectionKey : PreferenceScope.getInspectionKey(scope as PreferenceScope);
+    }
+
+    /**
+     * @returns the scopes that {@link inspect} reports. The root service reports every built-in scope, as it always has.
+     */
+    protected getInspectedScopes(): readonly PreferenceScopeId[] {
+        return this.options ? this.scopes : PreferenceScope.getScopes();
     }
 
     dispose(): void {
@@ -409,8 +527,8 @@ export class PreferenceServiceImpl implements PreferenceService {
 
     protected reconcilePreferences(changes: PreferenceProviderDataChanges): void {
         const changesToEmit: PreferenceChanges = [];
-        // Precedence is the position in the list of valid scopes, not the value of the scope.
-        const scopes = this.schemaService.validScopes;
+        // Precedence is the position in the service's list of scopes, not the value of the scope.
+        const scopes = this.scopes;
 
         for (const change of changes) {
             const changePosition = scopes.indexOf(change.scope);
@@ -444,7 +562,7 @@ export class PreferenceServiceImpl implements PreferenceService {
                     // Handle fallback to more general scope when preference is reset
                     if (position < changePosition && change.newValue === undefined && scopeValue !== undefined) {
                         // preference is changed to `undefined`, use the value from a more general scope
-                        changesToEmit.push(new PreferenceChangeImpl({ ...change, scope }, this.getAffectedOverrides(change)));
+                        changesToEmit.push(new PreferenceChangeImpl({ ...change, scope: scope as PreferenceScope }, this.getAffectedOverrides(change)));
                         break;
                     }
                 }
@@ -458,7 +576,7 @@ export class PreferenceServiceImpl implements PreferenceService {
         changesToEmit.forEach(change => this.onPreferenceChangedEmitter.fire(change));
     }
 
-    protected getProvider(scope: PreferenceScope): PreferenceProvider | undefined {
+    protected getProvider(scope: PreferenceScopeId): PreferenceProvider | undefined {
         return this.preferenceProviders.get(scope);
     }
 
@@ -506,7 +624,7 @@ export class PreferenceServiceImpl implements PreferenceService {
             await this.evictSessionOverride(preferenceName, resolvedScope, overrideIdentifier);
             return;
         }
-        throw new Error(`Unable to write to ${PreferenceScope.getName(resolvedScope)} Settings.`);
+        throw new Error(`Unable to write to ${this.getScopeName(resolvedScope)} Settings.`);
     }
 
     /**
@@ -524,7 +642,7 @@ export class PreferenceServiceImpl implements PreferenceService {
      * not threaded through.
      */
     protected async evictSessionOverride(preferenceName: string, writtenScope: PreferenceScope, overrideIdentifier?: string): Promise<void> {
-        if (writtenScope === PreferenceScope.Session || writtenScope === PreferenceScope.Default) {
+        if (writtenScope === PreferenceScope.Session || writtenScope === PreferenceScope.Default || !PreferenceScope.is(writtenScope)) {
             return;
         }
         const sessionProvider = this.getProvider(PreferenceScope.Session);
@@ -539,8 +657,8 @@ export class PreferenceServiceImpl implements PreferenceService {
         // and a language-specific value in any scope takes precedence over the plain value.
         const { value } = this.resolve<T>(preferenceName, undefined, resourceUri, overrideIdentifier);
         const inspection: Record<string, unknown> = { preferenceName };
-        for (const scope of PreferenceScope.getScopes()) {
-            inspection[`${PreferenceScope.getInspectionKey(scope)}Value`] = this.inspectInScope<T>(preferenceName, scope, resourceUri, overrideIdentifier);
+        for (const scope of this.getInspectedScopes()) {
+            inspection[`${this.getInspectionKey(scope)}Value`] = this.inspectInScope<T>(preferenceName, scope as PreferenceScope, resourceUri, overrideIdentifier);
         }
         inspection.value = value;
         return inspection as unknown as PreferenceInspection<T>;
@@ -555,7 +673,7 @@ export class PreferenceServiceImpl implements PreferenceService {
     }
 
     protected getScopedValueFromInspection<T>(inspection: PreferenceInspection<T>, scope: PreferenceScope): T | undefined {
-        return GenericPreferenceInspection.getValue(inspection, PreferenceScope.getInspectionKey(scope));
+        return GenericPreferenceInspection.getValue(inspection, this.getInspectionKey(scope));
     }
 
     async updateValue(preferenceName: string, value: any, resourceUri?: string, overrideIdentifier?: string): Promise<void> {
@@ -579,10 +697,7 @@ export class PreferenceServiceImpl implements PreferenceService {
         }
 
         // Scopes in ascending order of scope breadth.
-        const allScopes = [...this.schemaService.validScopes].reverse()
-            // Default is read-only, and Session is populated only by `--session-preference`,
-            // so neither is a valid target for a regular user edit.
-            .filter(scope => scope !== PreferenceScope.Default && scope !== PreferenceScope.Session);
+        const allScopes = [...this.scopes].reverse().filter(scope => this.isImplicitWriteTarget(scope));
 
         const isScopeDefined = (scope: PreferenceScope) => this.getScopedValueFromInspection(inspection, scope) !== undefined;
 
@@ -593,10 +708,19 @@ export class PreferenceServiceImpl implements PreferenceService {
         return [allScopes.find(isScopeDefined) ?? PreferenceScope.User];
     }
 
+    /**
+     * Whether {@link updateValue} may write to the given scope. Default is read-only, Session is populated only by
+     * `--session-preference`, and scopes other than the built-in ones belong to whoever added them, so none of these is
+     * a target for a regular user edit.
+     */
+    protected isImplicitWriteTarget(scope: PreferenceScopeId): scope is PreferenceScope {
+        return scope === PreferenceScope.User || scope === PreferenceScope.Workspace || scope === PreferenceScope.Folder;
+    }
+
     protected doHas(preferenceName: string, resourceUri?: string, overrideIdentifier?: string): boolean {
         return this.doGet(preferenceName, undefined, resourceUri, overrideIdentifier) !== undefined;
     }
-    protected doInspectInScope<T>(preferenceName: string, scope: PreferenceScope, resourceUri?: string, overrideIdentifier?: string): T | undefined {
+    protected doInspectInScope<T>(preferenceName: string, scope: PreferenceScopeId, resourceUri?: string, overrideIdentifier?: string): T | undefined {
         const provider = this.getProvider(scope);
         return provider && provider.get<T>(preferenceName, resourceUri, overrideIdentifier);
     }
@@ -605,9 +729,9 @@ export class PreferenceServiceImpl implements PreferenceService {
     }
     protected doResolve<T>(preferenceName: string, defaultValue?: T, resourceUri?: string, overrideIdentifier?: string): PreferenceResolveResult<T> {
         const result: PreferenceResolveResult<T> = {};
-        for (const scope of this.schemaService.validScopes) {
+        for (const scope of this.scopes) {
             const provider = this.getProvider(scope);
-            if (provider?.canHandleScope(scope)) {
+            if (provider?.canHandleScope(scope as PreferenceScope)) {
                 const { configUri, value } = provider.resolve<T>(preferenceName, resourceUri, overrideIdentifier);
                 if (value !== undefined) {
                     result.configUri = configUri;

@@ -23,8 +23,11 @@ let disableJSDOM = enableJSDOM();
 import * as assert from 'assert';
 import { Container } from 'inversify';
 import {
-    PreferenceChange, PreferenceChanges, PreferenceProvider, PreferenceScope, PreferenceService, PreferenceServiceImpl, ValidPreferenceScopes
+    BuiltInPreferenceScopeDescriptor, GenericPreferenceService, InMemoryPreferenceProvider, PreferenceChange, PreferenceChanges, PreferenceProvider,
+    PreferenceScope, PreferenceScopeDescriptor, PreferenceScopeId, PreferenceService, PreferenceServiceFactory, PreferenceServiceImpl, PreferenceSource,
+    ValidPreferenceScopes
 } from '../../common/preferences/index.js';
+import { Deferred } from '../../common/promise-util.js';
 import { PreferenceSchema, PreferenceSchemaService } from '../../common/preferences/preference-schema.js';
 import { FrontendApplicationConfigProvider } from '../frontend-application-config-provider.js';
 import { bindMockPreferenceProviders, MockPreferenceProvider } from './test/index.js';
@@ -816,6 +819,148 @@ describe('Preference Service', () => {
             // A second write to Session must not trigger eviction of itself.
             await prefService.set('test.session', 8, PreferenceScope.Session);
             expect(sessionProvider.get('test.session')).to.equal(8);
+        });
+    });
+
+    describe('services built from sources', () => {
+        type ChatDescriptor = BuiltInPreferenceScopeDescriptor | PreferenceScopeDescriptor<'chat', 'chat'>;
+        let chatLayer: InMemoryPreferenceProvider;
+        let chatService: GenericPreferenceService<ChatDescriptor>;
+
+        beforeEach(async () => {
+            prefSchema.addSchema({
+                scope: PreferenceScope.Folder,
+                properties: {
+                    'test.layered': { type: 'object' },
+                    'test.number': { type: 'number' }
+                }
+            });
+            chatLayer = new InMemoryPreferenceProvider('chat');
+            const factory = testContainer.get<PreferenceServiceFactory>(PreferenceServiceFactory);
+            chatService = factory<ChatDescriptor>([...prefService.getSources(), { id: 'chat', inspectionKey: 'chat', provider: chatLayer }]);
+            await chatService.ready;
+        });
+
+        afterEach(() => {
+            chatService.dispose();
+        });
+
+        it('lists the root service sources in precedence order', () => {
+            expect(prefService.getSources().map(source => source.id)).deep.equals(testContainer.get(ValidPreferenceScopes));
+            expect(chatService.getSources().map(source => source.id)).deep.equals([...testContainer.get<PreferenceScopeId[]>(ValidPreferenceScopes), 'chat']);
+        });
+
+        it('resolves values as soon as it is created', async () => {
+            getProvider(PreferenceScope.User).setPreference('test.number', 1);
+            const layer = new InMemoryPreferenceProvider('chat');
+            await layer.setPreference('test.number', 2);
+            const service = testContainer.get<PreferenceServiceFactory>(PreferenceServiceFactory)<ChatDescriptor>(
+                [...prefService.getSources(), { id: 'chat', inspectionKey: 'chat', provider: layer }]);
+            try {
+                expect(service.get('test.number')).equals(2);
+                expect(service.inspectInScope('test.number', PreferenceScope.User)).equals(1);
+            } finally {
+                service.dispose();
+            }
+        });
+
+        it('takes its scopes from sources given as a promise once they resolve', async () => {
+            getProvider(PreferenceScope.User).setPreference('test.number', 1);
+            const layer = new InMemoryPreferenceProvider('chat');
+            const sources = new Deferred<PreferenceSource<ChatDescriptor>[]>();
+            const service = testContainer.get<PreferenceServiceFactory>(PreferenceServiceFactory)<ChatDescriptor>(sources.promise);
+            try {
+                expect(service.isReady).to.be.false;
+                expect(service.getSources()).deep.equals([]);
+                sources.resolve([...prefService.getSources(), { id: 'chat', inspectionKey: 'chat', provider: layer }]);
+                await service.ready;
+                expect(service.getSources().map(source => source.id)).deep.equals([...testContainer.get<PreferenceScopeId[]>(ValidPreferenceScopes), 'chat']);
+                expect(service.get('test.number')).equals(1);
+            } finally {
+                service.dispose();
+            }
+        });
+
+        it('ignores sources that resolve after it is disposed', async () => {
+            const layer = new InMemoryPreferenceProvider('chat');
+            const sources = new Deferred<PreferenceSource<ChatDescriptor>[]>();
+            const service = testContainer.get<PreferenceServiceFactory>(PreferenceServiceFactory)<ChatDescriptor>(sources.promise);
+            service.dispose();
+            sources.resolve([...prefService.getSources(), { id: 'chat', inspectionKey: 'chat', provider: layer }]);
+            const rejected = await service.ready.then(() => false, () => true);
+            expect(rejected).to.be.true;
+            expect(service.getSources()).deep.equals([]);
+        });
+
+        it('resolves the added scope over the root scopes', async () => {
+            getProvider(PreferenceScope.User).setPreference('test.number', 1);
+            expect(chatService.get('test.number')).equals(1);
+            await chatLayer.setPreference('test.number', 2);
+            expect(chatService.get('test.number')).equals(2);
+            expect(prefService.get('test.number')).equals(1);
+        });
+
+        it('merges object values of the added scope with the root scopes', async () => {
+            getProvider(PreferenceScope.User).setPreference('test.layered', { a: 'user', b: 'user' });
+            await chatLayer.setPreference('test.layered', { b: 'chat' });
+            expect(chatService.get('test.layered')).deep.equals({ a: 'user', b: 'chat' });
+        });
+
+        it('reports the added scope in inspect', async () => {
+            getProvider(PreferenceScope.User).setPreference('test.number', 1);
+            await chatLayer.setPreference('test.number', 2);
+            const inspection = chatService.inspect<number>('test.number');
+            expect(inspection?.globalValue).equals(1);
+            expect(inspection?.chatValue).equals(2);
+            expect(inspection?.value).equals(2);
+            expect(chatService.inspectInScope('test.number', 'chat')).equals(2);
+        });
+
+        it('fires changes of the added scope only in the service that has it', async () => {
+            const chatChanges: PreferenceScopeId[] = [];
+            const rootChanges: PreferenceScopeId[] = [];
+            const chatListener = chatService.onPreferenceChanged(change => chatChanges.push(change.scope));
+            const rootListener = prefService.onPreferenceChanged(change => rootChanges.push(change.scope));
+            try {
+                await chatLayer.setPreference('test.number', 2);
+            } finally {
+                chatListener.dispose();
+                rootListener.dispose();
+            }
+            expect(chatChanges).deep.equals(['chat']);
+            expect(rootChanges).deep.equals([]);
+        });
+
+        it('fires changes of the shared root scopes', async () => {
+            const chatChanges: PreferenceScopeId[] = [];
+            const listener = chatService.onPreferenceChanged(change => chatChanges.push(change.scope));
+            try {
+                await getProvider(PreferenceScope.User).setPreference('test.number', 3);
+            } finally {
+                listener.dispose();
+            }
+            expect(chatChanges).deep.equals([PreferenceScope.User]);
+        });
+
+        it('does not choose the added scope as an implicit write target', async () => {
+            await chatLayer.setPreference('test.number', 2);
+            await chatService.updateValue('test.number', 5);
+            expect(chatLayer.get('test.number')).equals(2);
+            expect(getProvider(PreferenceScope.User).get('test.number')).equals(5);
+        });
+
+        it('writes to the added scope when it is named', async () => {
+            await chatService.set('test.number', 4, 'chat');
+            expect(chatLayer.get('test.number')).equals(4);
+        });
+
+        it('leaves the providers working when disposed', async () => {
+            const chatChanges: PreferenceScopeId[] = [];
+            chatService.onPreferenceChanged(change => chatChanges.push(change.scope));
+            chatService.dispose();
+            await getProvider(PreferenceScope.User).setPreference('test.number', 6);
+            expect(prefService.get('test.number')).equals(6);
+            expect(chatChanges).deep.equals([]);
         });
     });
 

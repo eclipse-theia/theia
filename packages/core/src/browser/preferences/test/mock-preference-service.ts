@@ -16,7 +16,8 @@
 
 import { injectable } from 'inversify';
 import { Emitter, Event, PreferenceChange, PreferenceChanges, PreferenceGetOptions,
-    PreferenceInspection, PreferenceResolveResult, PreferenceScope, PreferenceService } from '../../../common/index.js';
+    PreferenceInspection, PreferenceResolveResult, PreferenceScope, PreferenceService, PreferenceSource,
+    BuiltInPreferenceScopeDescriptor } from '../../../common/index.js';
 import URI from '../../../common/uri.js';
 
 @injectable()
@@ -53,4 +54,5 @@ export class MockPreferenceService implements PreferenceService {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     validate(name: string, value: any): boolean { return true; }
     getConfigUri(scope: PreferenceScope, resourceUri?: string): URI | undefined { return undefined; }
+    getSources(): readonly PreferenceSource<BuiltInPreferenceScopeDescriptor>[] { return []; }
 }
