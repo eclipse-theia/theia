@@ -655,11 +655,7 @@ describe('Launch Preferences', function () {
 
                     const inspect = preferences.inspect('launch');
                     const actual = inspect && inspect.workspaceValue && inspect.workspaceValue.configurations;
-                    let expect = [validConfiguration, validConfiguration2];
-                    if (Array.isArray(settingsLaunch?.configurations)) {
-                        expect = [...(settingsLaunch.configurations), ...expect]
-                    }
-                    assert.deepStrictEqual(actual, expect);
+                    assert.deepStrictEqual(actual, [validConfiguration, validConfiguration2]);
                 });
             }
 
