@@ -4,6 +4,12 @@
 
 - [Previous Changelogs](https://github.com/eclipse-theia/theia/tree/master/doc/changelogs/)
 
+## 1.79.0 - tbd
+
+<a name="breaking_changes_1.79.0">[Breaking Changes:](#breaking_changes_1.79.0)</a>
+
+- [core] arrays inside object-valued preferences, e.g. `launch.configurations`, now replace the arrays of lower scopes and of `settings.json` instead of being concatenated with them, as in VS Code. Within one scope, `launch.json` / `tasks.json` replace the `launch` / `tasks` section of `settings.json`. Code that relied on concatenated values from `PreferenceService.get` should combine the scopes' values from `inspect` itself [#18512](https://github.com/eclipse-theia/theia/pull/18512)
+
 ## 1.78.0 - 12/11/2026
 
 - [ai-chat] added a configurable guard that refreshed stale file state and stopped agent tool calls from failing repeatedly across model providers [#18084](https://github.com/eclipse-theia/theia/pull/18084)
