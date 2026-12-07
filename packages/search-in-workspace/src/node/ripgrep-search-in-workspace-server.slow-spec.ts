@@ -89,6 +89,7 @@ const getRootPathFromName = (name: string) => {
         'glob.txt': rootDirA,
         glob: rootDirA,
         'lots-of-matches': rootDirA,
+        'binary-after-matches': rootDirA,
         orange: rootDirB,
         folderSubfolder: rootSubdirA,
         'orange/navel': `${rootDirA}`,
@@ -183,6 +184,12 @@ test --glob patterns
         lotsOfMatchesText += 'lots-of-matches\n';
     }
     createTestFile('lots-of-matches', lotsOfMatchesText);
+
+    // rg stops searching a file at binary data, here after it has read and searched the matches.
+    let binaryAfterMatchesText = 'match-before-binary\n'.repeat(10);
+    binaryAfterMatchesText += ('.'.repeat(79) + '\n').repeat(1000);
+    binaryAfterMatchesText += '\0match-before-binary\n';
+    createTestFile('binary-after-matches', binaryAfterMatchesText);
 
     createTestFile('orange', `\
 the oranges' orange looks slightly different from carrots' orange.
@@ -514,6 +521,78 @@ describe('ripgrep-search-in-workspace-server', function (): void {
         ripgrepServer.search(pattern, [rootDirAUri], {
             maxResults: 1000,
         });
+    });
+
+    it('should count the matches without returning them', async function (): Promise<void> {
+        const matchCount = await new Promise<number | undefined>((resolve, reject) => {
+            ripgrepServer.setClient({
+                onResult: (): void => {
+                    reject(new Error('Unexpected result of a count-only search.'));
+                },
+                onDone: (searchId: number, error?: string, count?: number): void => {
+                    resolve(count);
+                },
+            });
+            ripgrepServer.search('carrot', [rootDirAUri], { countOnly: true });
+        });
+
+        expect(matchCount).eq(7);
+    });
+
+    it('should count all matches regardless of the maximum number of results', async function (): Promise<void> {
+        const matchCount = await new Promise<number | undefined>(resolve => {
+            ripgrepServer.setClient({
+                onResult: (): void => { },
+                onDone: (searchId: number, error?: string, count?: number): void => {
+                    resolve(count);
+                },
+            });
+            ripgrepServer.search('lots-of-matches', [rootDirAUri], { countOnly: true, maxResults: 1000 });
+        });
+
+        expect(matchCount).eq(100000);
+    });
+
+    it('should not report a count when a count-only search is cancelled', async function (): Promise<void> {
+        const matchCount = await new Promise<number | undefined>(resolve => {
+            ripgrepServer.setClient({
+                onResult: (): void => { },
+                onDone: (searchId: number, error?: string, count?: number): void => {
+                    resolve(count);
+                },
+            });
+            ripgrepServer.search('lots-of-matches', [rootDirAUri], { countOnly: true }).then(searchId => ripgrepServer.cancel(searchId));
+        });
+
+        expect(matchCount).to.be.undefined;
+    });
+
+    it('should count the matches that a search returns from a file with binary data after them', async function (): Promise<void> {
+        const pattern = 'match-before-binary';
+        const returnedMatches = await new Promise<number>(resolve => {
+            let matches = 0;
+            ripgrepServer.setClient({
+                onResult: (searchId: number, result: SearchInWorkspaceResult): void => {
+                    matches += result.matches.length;
+                },
+                onDone: (): void => {
+                    resolve(matches);
+                },
+            });
+            ripgrepServer.search(pattern, [rootDirAUri]);
+        });
+        const matchCount = await new Promise<number | undefined>(resolve => {
+            ripgrepServer.setClient({
+                onResult: (): void => { },
+                onDone: (searchId: number, error?: string, count?: number): void => {
+                    resolve(count);
+                },
+            });
+            ripgrepServer.search(pattern, [rootDirAUri], { countOnly: true });
+        });
+
+        expect(returnedMatches).eq(10);
+        expect(matchCount).eq(returnedMatches);
     });
 
     // Try with regexes.
