@@ -38,6 +38,7 @@ import { FileReadTracker } from './file-read-tracker.js';
 import { ChatToolRequestService } from './chat-tool-request-service.js';
 import { ILogger } from '@theia/core';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
+import { createChatModelPreferencesStub } from './test/chat-model-preferences-stub.js';
 
 class TestChatAgent extends AbstractChatAgent {
     readonly id = 'test-agent';
@@ -104,7 +105,7 @@ describe('AbstractChatAgent.getMessages', () => {
     }
 
     it('filters out incomplete thinking blocks (empty signature) from a cancelled stream', async () => {
-        const model = new MutableChatModel(ChatAgentLocation.Panel);
+        const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
         const request = model.addRequest(createParsedRequest('Hello'));
 
         addThinkingResponse(request, 'Some thinking that was cancelled', '');
@@ -121,7 +122,7 @@ describe('AbstractChatAgent.getMessages', () => {
     });
 
     it('keeps thinking blocks with a valid signature', async () => {
-        const model = new MutableChatModel(ChatAgentLocation.Panel);
+        const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
         const request = model.addRequest(createParsedRequest('Hello'));
 
         addThinkingResponse(request, 'Complete thought', 'sig-abc');
@@ -137,7 +138,7 @@ describe('AbstractChatAgent.getMessages', () => {
     });
 
     it('filters incomplete thinking but preserves following text content from the same response', async () => {
-        const model = new MutableChatModel(ChatAgentLocation.Panel);
+        const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
         const request = model.addRequest(createParsedRequest('Hello'));
 
         addThinkingResponse(request, 'Cancelled thought', '');
@@ -184,7 +185,7 @@ describe('AbstractChatAgent.invoke reasoning error recovery', () => {
         agent.setLanguageModelRegistry({
             selectLanguageModel: async () => languageModel
         } as unknown as LanguageModelRegistry);
-        const model = new MutableChatModel(ChatAgentLocation.Panel);
+        const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
         try {
             model.setSettings({ commonSettings: { reasoning: { level: 'xhigh' } } });
             const first = model.addRequest(createParsedRequest('First question'));
@@ -235,7 +236,7 @@ describe('AbstractChatAgent.sendLlmRequest session metadata', () => {
                     }
                 } as unknown as LanguageModelService;
             }();
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             model.parentSessionId = parentSessionId;
             try {
                 const request = model.addRequest(createParsedRequest('Hello'));
@@ -279,7 +280,7 @@ describe('AbstractChatAgent.sendLlmRequest server tools', () => {
             }
         } as unknown as LanguageModelService;
 
-        const chatModel = new MutableChatModel(ChatAgentLocation.Panel);
+        const chatModel = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
         const request = chatModel.addRequest(createParsedRequest('Hello', { serverToolSelections }));
         agent.exposeSendLlmRequest(request, languageModel);
         return { agent, captured: () => capturedRequest };
@@ -362,7 +363,7 @@ describe('AbstractChatAgent.getLanguageModelForRequest', () => {
     });
 
     function createRequest(modelOverride?: string): MutableChatRequestModel {
-        const model = new MutableChatModel(ChatAgentLocation.Panel);
+        const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
         const request = model.addRequest(createParsedRequest('Hello'));
         if (modelOverride !== undefined) {
             model.setSettings({ commonSettings: { modelId: modelOverride } });
@@ -416,7 +417,7 @@ describe('AbstractChatAgent.appendExternalFileChangeNotice', () => {
     }
 
     function createRequest(): MutableChatRequestModel {
-        return new MutableChatModel(ChatAgentLocation.Panel).addRequest(createParsedRequest('Hello'));
+        return new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub()).addRequest(createParsedRequest('Hello'));
     }
 
     function textsOf(messages: LanguageModelMessage[]): string[] {

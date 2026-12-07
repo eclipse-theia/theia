@@ -38,6 +38,7 @@ import {
     MutableChatRequestModel,
 } from './chat-model.js';
 import { ChatRequestParser } from './chat-request-parser.js';
+import { ChatModelPreferencesFactory } from './chat-model-preferences.js';
 import { ChatSessionNamingService } from './chat-session-naming-service.js';
 import { ParsedChatRequest, ParsedChatRequestAgentPart } from './parsed-chat-request.js';
 import { ChatSessionIndex, ChatSessionStore } from './chat-session-store.js';
@@ -218,6 +219,9 @@ export class ChatServiceImpl implements ChatService {
     @inject(ToolInvocationRegistry)
     protected toolInvocationRegistry: ToolInvocationRegistry;
 
+    @inject(ChatModelPreferencesFactory)
+    protected readonly chatPreferencesFactory: ChatModelPreferencesFactory;
+
     protected _sessions: ChatSessionInternal[] = [];
 
     /** In-flight session restores by id, so concurrent requests for the same session share one restore. */
@@ -232,7 +236,7 @@ export class ChatServiceImpl implements ChatService {
     }
 
     createSession(location = ChatAgentLocation.Panel, options?: SessionOptions, pinnedAgent?: ChatAgent): ChatSession {
-        const model = new MutableChatModel(location);
+        const model = new MutableChatModel(location, this.chatPreferencesFactory());
         const session: ChatSessionInternal = {
             id: model.id,
             lastInteraction: new Date(),
@@ -593,7 +597,7 @@ export class ChatServiceImpl implements ChatService {
             version: serialized.version
         });
 
-        const model = new MutableChatModel(serialized.model);
+        const model = new MutableChatModel(serialized.model, this.chatPreferencesFactory());
         await this.restoreSessionData(model, serialized.model);
 
         // Determine pinned agent (hidden agents included — a restored pin, like a live one,

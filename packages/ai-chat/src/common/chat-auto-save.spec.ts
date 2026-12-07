@@ -17,6 +17,7 @@
 import { expect } from 'chai';
 import { Container } from '@theia/core/shared/inversify';
 import { ChatServiceImpl, DefaultChatAgentId } from './chat-service.js';
+import { bindChatModelPreferencesStub } from './test/chat-model-preferences-stub.js';
 import { ChatSessionStore, ChatSessionIndex, ChatModelWithMetadata } from './chat-session-store.js';
 import { ChatAgentService } from './chat-agent-service.js';
 import { ChatRequestParser } from './chat-request-parser.js';
@@ -164,6 +165,7 @@ describe('Chat Auto-Save Mechanism', () => {
         container.bind(ChangeSetElementDeserializerRegistry).toConstantValue(new ChangeSetElementDeserializerRegistryImpl());
 
         container.bind(ChatServiceImpl).toSelf().inSingletonScope();
+        bindChatModelPreferencesStub(container.bind.bind(container));
 
         chatService = container.get(ChatServiceImpl);
     });
@@ -318,6 +320,7 @@ describe('Chat Auto-Save Mechanism', () => {
             containerWithoutStore.bind(ChangeSetElementDeserializerRegistry).toConstantValue(new ChangeSetElementDeserializerRegistryImpl());
 
             containerWithoutStore.bind(ChatServiceImpl).toSelf().inSingletonScope();
+            bindChatModelPreferencesStub(containerWithoutStore.bind.bind(containerWithoutStore));
 
             const serviceWithoutStore = containerWithoutStore.get(ChatServiceImpl);
 
@@ -363,6 +366,7 @@ describe('Chat Auto-Save Mechanism', () => {
             newContainer.bind(ChangeSetElementDeserializerRegistry).toConstantValue(new ChangeSetElementDeserializerRegistryImpl());
 
             newContainer.bind(ChatServiceImpl).toSelf().inSingletonScope();
+            bindChatModelPreferencesStub(newContainer.bind.bind(newContainer));
 
             const newChatService = newContainer.get(ChatServiceImpl);
 

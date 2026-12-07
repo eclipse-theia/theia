@@ -18,6 +18,10 @@ import { Agent, AgentService, AISettingsService, AIVariableContribution, bindToo
 import { bindRootContributionProvider, CommandContribution, PreferenceContribution } from '@theia/core';
 import { FrontendApplicationContribution, LabelProviderContribution } from '@theia/core/lib/browser';
 import { ContainerModule } from '@theia/core/shared/inversify';
+import { InMemoryPreferenceProvider, PreferenceService, PreferenceServiceFactory, PreferenceSource } from '@theia/core/lib/common/preferences';
+import {
+    CHAT_PREFERENCE_SCOPE, ChatPreferenceScopeDescriptor, ChatModelPreferences, ChatModelPreferencesFactory
+} from '../common/chat-model-preferences.js';
 import {
     ChatAgent,
     ChatAgentService,
@@ -119,6 +123,19 @@ export default new ContainerModule(bind => {
 
     bind(FrontendChatServiceImpl).toSelf().inSingletonScope();
     bind(ChatService).toService(FrontendChatServiceImpl);
+    bind(ChatModelPreferencesFactory).toFactory(({ container }) => (): ChatModelPreferences => {
+        const layer = new InMemoryPreferenceProvider(CHAT_PREFERENCE_SCOPE);
+        const root = container.get<PreferenceService>(PreferenceService);
+        // The root service's sources are only complete once it is ready, e.g. for the chat that the chat view opens at startup.
+        const sources = (): PreferenceSource<ChatPreferenceScopeDescriptor>[] => [
+            ...root.getSources(),
+            { id: CHAT_PREFERENCE_SCOPE, inspectionKey: 'chat', provider: layer }
+        ];
+        const service = container.get<PreferenceServiceFactory>(PreferenceServiceFactory)<ChatPreferenceScopeDescriptor>(
+            root.isReady ? sources() : root.ready.then(sources)
+        );
+        return { layer, service };
+    });
 
     bind(ChatServiceFactory).toDynamicValue(ctx => () =>
         ctx.container.get<ChatService>(ChatService)

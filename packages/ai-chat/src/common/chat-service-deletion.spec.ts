@@ -17,6 +17,7 @@
 import { expect } from 'chai';
 import { Container } from '@theia/core/shared/inversify';
 import { ChatServiceImpl } from './chat-service.js';
+import { bindChatModelPreferencesStub } from './test/chat-model-preferences-stub.js';
 import { ChatSessionStore, ChatSessionIndex, ChatModelWithMetadata } from './chat-session-store.js';
 import { ChatAgentService } from './chat-agent-service.js';
 import { ChatRequestParser } from './chat-request-parser.js';
@@ -127,6 +128,7 @@ describe('ChatService Session Deletion', () => {
         container.bind(ChatContentDeserializerRegistry).toConstantValue(contentRegistry);
         container.bind(ChangeSetElementDeserializerRegistry).toConstantValue(new ChangeSetElementDeserializerRegistryImpl());
         container.bind(ChatServiceImpl).toSelf().inSingletonScope();
+        bindChatModelPreferencesStub(container.bind.bind(container));
 
         chatService = container.get(ChatServiceImpl);
     });
@@ -179,6 +181,7 @@ describe('ChatService Session Deletion', () => {
             containerWithoutStore.bind(ChangeSetElementDeserializerRegistry).toConstantValue(new ChangeSetElementDeserializerRegistryImpl());
 
             containerWithoutStore.bind(ChatServiceImpl).toSelf().inSingletonScope();
+            bindChatModelPreferencesStub(containerWithoutStore.bind.bind(containerWithoutStore));
 
             const serviceWithoutStore = containerWithoutStore.get(ChatServiceImpl);
 
@@ -241,6 +244,7 @@ describe('ChatService Session Deletion', () => {
             errorContainer.bind(ChangeSetElementDeserializerRegistry).toConstantValue(new ChangeSetElementDeserializerRegistryImpl());
 
             errorContainer.bind(ChatServiceImpl).toSelf().inSingletonScope();
+            bindChatModelPreferencesStub(errorContainer.bind.bind(errorContainer));
 
             const errorService = errorContainer.get(ChatServiceImpl);
 

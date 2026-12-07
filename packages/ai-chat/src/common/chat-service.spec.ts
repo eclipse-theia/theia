@@ -23,6 +23,7 @@ import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { Container } from '@theia/core/shared/inversify';
 import { ChatServiceImpl } from './chat-service.js';
+import { bindChatModelPreferencesStub, createChatModelPreferencesStub } from './test/chat-model-preferences-stub.js';
 import { ChatAgentService } from './chat-agent-service.js';
 import { ChatSessionStore } from './chat-session-store.js';
 import { ChatContentDeserializerRegistry } from './chat-content-deserializer.js';
@@ -30,6 +31,7 @@ import { ChangeSetElementDeserializerRegistry } from './change-set-element-deser
 import { ToolInvocationRegistry, AIVariableService } from '@theia/ai-core';
 import { ILogger } from '@theia/core';
 import { ChatRequestParser } from './chat-request-parser.js';
+import { ChatModelPreferences, ChatModelPreferencesFactory } from './chat-model-preferences.js';
 
 disableJSDOM();
 
@@ -44,6 +46,7 @@ describe('ChatServiceImpl', () => {
     let mockVariableService: sinon.SinonStubbedInstance<AIVariableService>;
     let mockRequestParser: sinon.SinonStubbedInstance<ChatRequestParser>;
     let mockLogger: sinon.SinonStubbedInstance<ILogger>;
+    let container: Container;
 
     beforeEach(() => {
         sandbox = sinon.createSandbox();
@@ -90,8 +93,9 @@ describe('ChatServiceImpl', () => {
             error: sandbox.stub()
         } as sinon.SinonStubbedInstance<ILogger>;
 
-        const container = new Container();
+        container = new Container();
         container.bind(ChatServiceImpl).toSelf().inSingletonScope();
+        bindChatModelPreferencesStub(container.bind.bind(container));
         container.bind(ChatAgentService).toConstantValue(mockAgentService);
         container.bind(ChatSessionStore).toConstantValue(mockSessionStore);
         container.bind(ChatContentDeserializerRegistry).toConstantValue(mockDeserRegistry);
@@ -206,6 +210,40 @@ describe('ChatServiceImpl', () => {
             expect(chatService.getSession(session2.id)).to.not.be.undefined;
             expect(mockSessionStore.deleteSession.callCount).to.equal(1);
             expect(mockSessionStore.deleteSession.calledWith(session1.id)).to.be.true;
+        });
+    });
+
+    describe('session preferences', () => {
+        let service: ChatServiceImpl;
+        let created: ChatModelPreferences[];
+
+        beforeEach(() => {
+            created = [];
+            const child = container.createChild();
+            child.bind(ChatModelPreferencesFactory).toConstantValue(() => {
+                const preferences = createChatModelPreferencesStub();
+                created.push(preferences);
+                return preferences;
+            });
+            child.bind(ChatServiceImpl).toSelf().inSingletonScope();
+            service = child.get(ChatServiceImpl);
+        });
+
+        it('gives each new session preferences of its own', () => {
+            const session1 = service.createSession();
+            const session2 = service.createSession();
+            expect(created).to.have.length(2);
+            expect(session1.model.preferences).to.equal(created[0]);
+            expect(session2.model.preferences).to.equal(created[1]);
+        });
+
+        it('disposes the preferences with the session', async () => {
+            const session = service.createSession();
+            const serviceDispose = sandbox.spy(session.model.preferences.service, 'dispose');
+            const layerDispose = sandbox.spy(session.model.preferences.layer, 'dispose');
+            await service.deleteSession(session.id);
+            expect(serviceDispose.calledOnce).to.be.true;
+            expect(layerDispose.calledOnce).to.be.true;
         });
     });
 });
