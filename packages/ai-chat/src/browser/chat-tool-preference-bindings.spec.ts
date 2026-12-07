@@ -25,7 +25,38 @@ import {
 } from '../common/chat-tool-preferences.js';
 import { AiConfigurationService, ToolRequest } from '@theia/ai-core';
 import { JSONValue } from '@theia/core/shared/@lumino/coreutils';
-import { PreferenceInspection, PreferenceUtils } from '@theia/core/lib/common/preferences';
+import { InMemoryPreferenceProvider, PreferenceInspection, PreferenceUtils } from '@theia/core/lib/common/preferences';
+import { ChatService } from '../common/chat-service.js';
+import { ChatModelPreferences } from '../common/chat-model-preferences.js';
+
+/**
+ * Binds a chat service whose sessions have preferences: an in-memory layer over the values that `readRoot` returns.
+ * Any session ID is a session. The core tests cover the real preference service.
+ */
+function bindChatService(container: Container, readRoot: (name: string) => JSONValue | undefined): void {
+    const sessionPreferences = new Map<string, ChatModelPreferences>();
+    const getSessionPreferences = (sessionId: string): ChatModelPreferences => {
+        let preferences = sessionPreferences.get(sessionId);
+        if (!preferences) {
+            const layer = new InMemoryPreferenceProvider('chat');
+            const service = {
+                get: (name: string) => {
+                    const rootValue = readRoot(name);
+                    const chatValue = layer.get<JSONValue>(name);
+                    // `merge` writes into its first argument, so merge into a copy, as the preference service does.
+                    return chatValue === undefined ? rootValue : PreferenceUtils.merge(PreferenceUtils.merge(undefined, rootValue ?? {}), chatValue);
+                }
+            } as unknown as ChatModelPreferences['service'];
+            preferences = { layer, service };
+            sessionPreferences.set(sessionId, preferences);
+        }
+        return preferences;
+    };
+    container.bind(ChatService).toConstantValue({
+        getSession: (sessionId: string) => ({ id: sessionId, model: { preferences: getSessionPreferences(sessionId) } }),
+        getSessions: () => [...sessionPreferences.keys()].map(id => ({ id, model: { preferences: getSessionPreferences(id) } }))
+    } as unknown as ChatService);
+}
 
 interface InspectResult<T> {
     defaultValue?: T;
@@ -100,6 +131,7 @@ describe('ToolConfirmationManager', () => {
         const container = new Container();
         container.bind(ToolConfirmationManager).toSelf().inSingletonScope();
         container.bind(AiConfigurationService).toConstantValue(aiConfigurationServiceMock as unknown as AiConfigurationService);
+        bindChatService(container, name => aiConfigurationServiceMock.get(name));
         manager = container.get(ToolConfirmationManager);
     });
 
@@ -310,6 +342,19 @@ describe('ToolConfirmationManager', () => {
             manager.setSessionConfirmationMode('myTool', ToolConfirmationMode.ALWAYS_ALLOW, 'chat-1');
             expect(manager.getConfirmationMode('myTool', 'chat-1')).to.equal(ToolConfirmationMode.ALWAYS_ALLOW);
         });
+
+        it('keeps the modes set for one chat when another tool is set for it', () => {
+            manager.setSessionConfirmationMode('toolA', ToolConfirmationMode.ALWAYS_ALLOW, 'chat-1');
+            manager.setSessionConfirmationMode('toolB', ToolConfirmationMode.DISABLED, 'chat-1');
+            expect(manager.getConfirmationMode('toolA', 'chat-1')).to.equal(ToolConfirmationMode.ALWAYS_ALLOW);
+            expect(manager.getConfirmationMode('toolB', 'chat-1')).to.equal(ToolConfirmationMode.DISABLED);
+        });
+
+        it('applies persisted modes of other tools in a chat with its own modes', () => {
+            manager.setSessionConfirmationMode('toolA', ToolConfirmationMode.ALWAYS_ALLOW, 'chat-1');
+            storedPerToolPreferences['toolB'] = ToolConfirmationMode.DISABLED;
+            expect(manager.getConfirmationMode('toolB', 'chat-1')).to.equal(ToolConfirmationMode.DISABLED);
+        });
     });
 
     describe('clearSessionOverrides', () => {
@@ -456,6 +501,7 @@ describe('ToolConfirmationManager', () => {
             const container = new Container();
             container.bind(ToolConfirmationManager).toSelf().inSingletonScope();
             container.bind(AiConfigurationService).toConstantValue(configuration as unknown as AiConfigurationService);
+            bindChatService(container, name => configuration.get(name));
             manager = container.get(ToolConfirmationManager);
             configuration.user.set(TOOL_CONFIRMATION_PREFERENCE, { getFileContent: ToolConfirmationMode.DISABLED });
             configuration.session.set(TOOL_CONFIRMATION_PREFERENCE, { shellExecute: ToolConfirmationMode.ALWAYS_ALLOW });

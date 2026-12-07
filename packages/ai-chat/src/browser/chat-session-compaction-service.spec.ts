@@ -43,6 +43,7 @@ import { ChatSessionSummaryAgent } from '../common/chat-session-summary-agent.js
 import { CHAT_SESSION_SUMMARY_PROMPT } from '../common/chat-session-summary-agent-prompt.js';
 import { ChatSessionCompactionServiceImpl, COMPACT_COMMAND_FRAGMENT_ID } from './chat-session-compaction-service.js';
 import { ChatSessionSummarizer } from './chat-session-summarizer.js';
+import { bindChatModelPreferencesStub, createChatModelPreferencesStub } from '../common/test/chat-model-preferences-stub.js';
 
 disableJSDOM();
 
@@ -151,10 +152,11 @@ describe('ChatSessionCompactionServiceImpl', () => {
         } as unknown as PromptService);
         container.bind(ILogger).toConstantValue(new MockLogger());
         container.bind(ChatSessionSummarizer).toSelf().inSingletonScope();
+        bindChatModelPreferencesStub(container.bind.bind(container));
         container.bind(ChatSessionCompactionServiceImpl).toSelf().inSingletonScope();
         service = container.get(ChatSessionCompactionServiceImpl);
         commands = [...registered];
-        model = new MutableChatModel(ChatAgentLocation.Panel);
+        model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
     });
 
     function addExchange(text: string, answer: string): MutableChatRequestModel {
@@ -239,6 +241,7 @@ describe('ChatSessionCompactionServiceImpl', () => {
             container.bind(PromptService).toConstantValue(promptService);
             container.bind(ILogger).toConstantValue(new MockLogger());
             container.bind(ChatSessionSummarizer).toSelf().inSingletonScope();
+            bindChatModelPreferencesStub(container.bind.bind(container));
             container.bind(ChatSessionCompactionServiceImpl).toSelf().inSingletonScope();
             service = container.get(ChatSessionCompactionServiceImpl);
 

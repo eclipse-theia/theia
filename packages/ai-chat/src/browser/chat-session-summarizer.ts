@@ -18,8 +18,8 @@ import { AgentService, LanguageModelRegistry, PromptService, ResolvedPromptFragm
 import { CancellationToken, nls } from '@theia/core';
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import {
-    ChatAgent, ChatAgentLocation, ChatModel, ChatRequestModel, CompactionChatResponseContent, MutableChatModel, MutableChatRequestModel, ParsedChatRequestTextPart,
-    ResponseTokenUsage
+    ChatAgent, ChatAgentLocation, ChatModel, ChatModelPreferencesFactory, ChatRequestModel, CompactionChatResponseContent, MutableChatModel, MutableChatRequestModel,
+    ParsedChatRequestTextPart, ResponseTokenUsage
 } from '../common/index.js';
 import { ChatSessionSummaryAgent } from '../common/chat-session-summary-agent.js';
 import { CHAT_SESSION_SUMMARY_PROMPT } from '../common/chat-session-summary-agent-prompt.js';
@@ -50,6 +50,7 @@ export class ChatSessionSummarizer {
 
     @inject(AgentService) protected readonly agentService: AgentService;
     @inject(PromptService) protected readonly promptService: PromptService;
+    @inject(ChatModelPreferencesFactory) protected readonly chatPreferencesFactory: ChatModelPreferencesFactory;
     @inject(LanguageModelRegistry) @optional() protected readonly languageModelRegistry: LanguageModelRegistry | undefined;
 
     /**
@@ -62,7 +63,7 @@ export class ChatSessionSummarizer {
         if (!agent) { throw new Error(nls.localize('theia/ai/chat/summarizer/noAgent', 'Unable to identify agent for summary.')); }
 
         const requests = options.requests ?? model.getRequests();
-        const summaryModel = new MutableChatModel(ChatAgentLocation.Panel);
+        const summaryModel = new MutableChatModel(ChatAgentLocation.Panel, this.chatPreferencesFactory());
         // The history can hold a server-side compaction marker. Only the provider that made it can replay it, and only if
         // compaction is on for the request. Otherwise the provider skips the marker and sends the full history before it
         // again, which can be more than the context limit. Thus the summary uses the model that made the latest marker,
@@ -86,16 +87,18 @@ export class ChatSessionSummarizer {
         const cancellation = options.cancellationToken?.onCancellationRequested(() => summaryRequest.cancel());
         try {
             await agent.invoke(summaryRequest);
+            if (summaryRequest.response.isError) {
+                throw summaryRequest.response.errorObject ?? new Error(nls.localize('theia/ai/chat/summarizer/failed', 'The agent could not create the summary.'));
+            }
+            return {
+                summary: summaryRequest.response.response.asDisplayString(),
+                tokenUsage: summaryRequest.response.tokenUsage
+            };
         } finally {
             cancellation?.dispose();
+            // The model only serves this summary. Disposing it removes its listeners; the session's requests stay as they are.
+            summaryModel.dispose();
         }
-        if (summaryRequest.response.isError) {
-            throw summaryRequest.response.errorObject ?? new Error(nls.localize('theia/ai/chat/summarizer/failed', 'The agent could not create the summary.'));
-        }
-        return {
-            summary: summaryRequest.response.response.asDisplayString(),
-            tokenUsage: summaryRequest.response.tokenUsage
-        };
     }
 
     /**

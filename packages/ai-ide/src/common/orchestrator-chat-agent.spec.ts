@@ -20,6 +20,7 @@ import { LanguageModel, LanguageModelResponse, LanguageModelService, UserRequest
 import { ChatAgentLocation } from '@theia/ai-chat/lib/common/chat-agents';
 import { MutableChatModel, MutableChatRequestModel } from '@theia/ai-chat/lib/common/chat-model';
 import { OrchestratorChatAgent } from './orchestrator-chat-agent.js';
+import { createChatModelPreferencesStub } from '@theia/ai-chat/lib/common/test/chat-model-preferences-stub';
 
 class TestOrchestratorChatAgent extends OrchestratorChatAgent {
     constructor(onRequest: (request: UserRequest) => void) {
@@ -46,7 +47,7 @@ describe('OrchestratorChatAgent.sendLlmRequest session metadata', () => {
         it(`forwards session metadata for ${parentSessionId ? 'a delegated' : 'a standalone'} chat`, async () => {
             let capturedRequest: UserRequest | undefined;
             const agent = new TestOrchestratorChatAgent(request => capturedRequest = request);
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             model.parentSessionId = parentSessionId;
             try {
                 const request = addRequest(model);
@@ -62,7 +63,7 @@ describe('OrchestratorChatAgent.sendLlmRequest session metadata', () => {
     it('preserves the dedicated subrequest identifier while forwarding parent metadata', async () => {
         let capturedRequest: UserRequest | undefined;
         const agent = new TestOrchestratorChatAgent(request => capturedRequest = request);
-        const model = new MutableChatModel(ChatAgentLocation.Panel);
+        const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
         model.parentSessionId = 'parent-session';
         try {
             const request = addRequest(model);

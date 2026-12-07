@@ -21,6 +21,7 @@ import {
     DEFAULT_TOOL_CONFIRMATION_PREFERENCE
 } from '../common/chat-tool-preferences.js';
 import { AiConfigurationInspection, AiConfigurationService, ToolRequest } from '@theia/ai-core';
+import { ChatService } from '../common/chat-service.js';
 
 /**
  * The loop-invariant inputs to {@link ToolConfirmationManager.computeEffectiveDefaultForTool}:
@@ -40,8 +41,11 @@ export class ToolConfirmationManager {
     @inject(AiConfigurationService)
     protected readonly aiConfigurationService: AiConfigurationService;
 
-    // In-memory session overrides (not persisted), per chat
-    protected sessionOverrides: Map<string, Map<string, ToolConfirmationMode>> = new Map();
+    /**
+     * Holds the preferences of each chat, in which the modes set for that chat only are kept (not persisted).
+     */
+    @inject(ChatService)
+    protected readonly chatService: ChatService;
 
     /**
      * Get the global default confirmation mode (used when no tool-specific entry exists).
@@ -76,13 +80,7 @@ export class ToolConfirmationManager {
      * @param toolRequest - Optional ToolRequest to check for confirmAlwaysAllow flag
      */
     getConfirmationMode(toolId: string, chatId: string, toolRequest?: ToolRequest): ToolConfirmationMode {
-        const chatMap = this.sessionOverrides.get(chatId);
-        if (chatMap && chatMap.has(toolId)) {
-            return chatMap.get(toolId)!;
-        }
-        const toolConfirmation = this.aiConfigurationService.get<Record<string, ToolConfirmationMode>>(
-            TOOL_CONFIRMATION_PREFERENCE, {}
-        ) ?? {};
+        const toolConfirmation = this.getChatConfirmationSettings(chatId);
         if (toolId in toolConfirmation) {
             return toolConfirmation[toolId];
         }
@@ -153,23 +151,34 @@ export class ToolConfirmationManager {
      * Set the confirmation mode for a specific tool for this session only (not persisted, per chat)
      */
     setSessionConfirmationMode(toolId: string, mode: ToolConfirmationMode, chatId: string): void {
-        let chatMap = this.sessionOverrides.get(chatId);
-        if (!chatMap) {
-            chatMap = new Map();
-            this.sessionOverrides.set(chatId, chatMap);
+        const layer = this.chatService.getSession(chatId)?.model.preferences.layer;
+        if (!layer) {
+            return;
         }
-        chatMap.set(toolId, mode);
+        const chatModes = layer.get<Record<string, ToolConfirmationMode>>(TOOL_CONFIRMATION_PREFERENCE) ?? {};
+        // The layer holds the value as soon as the call returns; the promise only reports the change event.
+        layer.setPreference(TOOL_CONFIRMATION_PREFERENCE, { ...chatModes, [toolId]: mode });
     }
 
     /**
      * Clear all session overrides for a specific chat, or all if no chatId is given
      */
     clearSessionOverrides(chatId?: string): void {
-        if (chatId) {
-            this.sessionOverrides.delete(chatId);
-        } else {
-            this.sessionOverrides.clear();
+        const chatIds = chatId ? [chatId] : this.chatService.getSessions().map(session => session.id);
+        for (const id of chatIds) {
+            this.chatService.getSession(id)?.model.preferences.layer.setPreference(TOOL_CONFIRMATION_PREFERENCE, undefined);
         }
+    }
+
+    /**
+     * The per-tool modes that apply in the given chat: those set for the chat over the application's.
+     */
+    protected getChatConfirmationSettings(chatId: string): { [toolId: string]: ToolConfirmationMode } {
+        const chatPreferences = this.chatService.getSession(chatId)?.model.preferences;
+        if (!chatPreferences) {
+            return this.getAllConfirmationSettings();
+        }
+        return chatPreferences.service.get<Record<string, ToolConfirmationMode>>(TOOL_CONFIRMATION_PREFERENCE) ?? {};
     }
 
     /**
