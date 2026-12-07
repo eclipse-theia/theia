@@ -4,6 +4,13 @@
 
 - [Previous Changelogs](https://github.com/eclipse-theia/theia/tree/master/doc/changelogs/)
 
+## 1.79.0 - tbd
+
+<a name="breaking_changes_1.79.0">[Breaking Changes:](#breaking_changes_1.79.0)</a>
+
+- [ai-chat] chat models own preferences of their own: `MutableChatModel` takes the location and a `ChatModelPreferences` as required constructor arguments, created by the new `ChatModelPreferencesFactory`, and `ChatModel` has `preferences`. The per-chat tool confirmation modes are kept there, and `ToolConfirmationManager.sessionOverrides` is removed [#18513](https://github.com/eclipse-theia/theia/pull/18513)
+- [core] `GenericPreferenceService`, and so `PreferenceService`, has a new method, `getSources()`, which implementations must add. `PreferenceServiceFactory` creates a preference service over a list of scopes and their providers. `SessionPreferenceProvider` extends the new `InMemoryPreferenceProvider` and is ready when created, so its protected `init` is gone [#18513](https://github.com/eclipse-theia/theia/pull/18513)
+
 ## 1.78.0 - 12/11/2026
 
 - [ai-chat] added a configurable guard that refreshed stale file state and stopped agent tool calls from failing repeatedly across model providers [#18084](https://github.com/eclipse-theia/theia/pull/18084)
