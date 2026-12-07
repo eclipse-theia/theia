@@ -81,7 +81,13 @@ describe('Terminal Backend Contribution', function (): void {
      * messages written to it so far. The handler is called directly, so that the messages it writes as the channel
      * opens are recorded without a transport in between.
      */
-    const callTerminalChannelHandler = (terminalId: number): { messages: string[], channel: BasicChannel } => {
+    const callTerminalChannelHandler = (terminalId: number): {
+        messages: string[],
+        /** The sizes that follow the output in the first message. */
+        dimensions: { index: number, cols: number, rows: number }[],
+        channel: BasicChannel,
+        isClosed: () => boolean
+    } => {
         let channelHandler: ((params: MessagingService.PathParams, channel: Channel) => void) | undefined;
         const contribution = container.getAll<MessagingService.Contribution>(MessagingService.Contribution)
             .find(candidate => candidate instanceof TerminalBackendContribution)!;
@@ -92,13 +98,28 @@ describe('Terminal Backend Contribution', function (): void {
             registerConnectionHandler: () => { }
         });
         const messages: string[] = [];
+        const dimensions: { index: number, cols: number, rows: number }[] = [];
         const channel = new BasicChannel(() => {
             const writeBuffer = new Uint8ArrayWriteBuffer();
-            writeBuffer.onCommit(data => messages.push(new Uint8ArrayReadBuffer(data).readString()));
+            writeBuffer.onCommit(data => {
+                const message = new Uint8ArrayReadBuffer(data);
+                messages.push(message.readString());
+                if (messages.length === 1) {
+                    for (let count = message.readUint32(); count > 0; count--) {
+                        dimensions.push({ index: message.readUint32(), cols: message.readUint32(), rows: message.readUint32() });
+                    }
+                }
+            });
             return writeBuffer;
         });
+        let closed = false;
+        const close = channel.close.bind(channel);
+        channel.close = () => {
+            closed = true;
+            close();
+        };
         channelHandler!({ id: String(terminalId) }, channel);
-        return { messages, channel };
+        return { messages, dimensions, channel, isClosed: () => closed };
     };
 
     // ConPTY on Windows writes control sequences and a window title of its own around the output, so only the written
@@ -149,6 +170,52 @@ describe('Terminal Backend Contribution', function (): void {
         } finally {
             await terminalServer.close(terminalId);
         }
+    });
+
+    it('sends the sizes that the output buffered before the connection was produced for', async function (): Promise<void> {
+        if (isWindows) {
+            // ConPTY writes output of its own when the terminal is resized.
+            this.skip();
+        }
+        const terminalServer = container.get<ITerminalServer>(ITerminalServer);
+        const terminalId = await terminalServer.create({
+            command: process.execPath,
+            args: ['-e', "process.stdout.write('*'.repeat(10)); process.stdout.on('resize', () => process.stdout.write('#'.repeat(5))); setTimeout(() => { }, 10000);"],
+            options: { cols: 120, rows: 30 }
+        });
+        try {
+            const terminal = container.get(ProcessManager).get(terminalId) as TerminalProcess;
+            let written = '';
+            let onWritten = (): void => { };
+            terminal.outputStream.on('data', (chunk: string) => {
+                written += chunk;
+                onWritten();
+            });
+            const writtenUpTo = (end: string): Promise<void> => new Promise<void>(resolve => {
+                onWritten = () => {
+                    if (written.endsWith(end)) {
+                        resolve();
+                    }
+                };
+                onWritten();
+            });
+            await writtenUpTo('*'.repeat(10));
+            await terminalServer.resize(terminalId, 100, 30);
+            await writtenUpTo('#'.repeat(5));
+
+            const { messages, dimensions, channel } = callTerminalChannelHandler(terminalId);
+            channel.onCloseEmitter.fire({ reason: 'test finished' });
+            expect(messages).to.deep.equal(['*'.repeat(10) + '#'.repeat(5)]);
+            expect(dimensions).to.deep.equal([{ index: 0, cols: 120, rows: 30 }, { index: 10, cols: 100, rows: 30 }]);
+        } finally {
+            await terminalServer.close(terminalId);
+        }
+    });
+
+    it('closes the channel to a terminal that is gone', () => {
+        const { messages, isClosed } = callTerminalChannelHandler(-2);
+        expect(messages).to.be.empty;
+        expect(isClosed()).to.be.true;
     });
 
     it('preserves the terminal output when the channel is opened after the process is closed but before it is unregistered', async () => {

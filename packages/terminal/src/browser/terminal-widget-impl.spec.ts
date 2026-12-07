@@ -17,6 +17,7 @@
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import { Emitter } from '@theia/core/lib/common/event';
+import { Uint8ArrayReadBuffer, Uint8ArrayWriteBuffer } from '@theia/core/lib/common/message-rpc/uint8-array-message-buffer';
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { expect } from 'chai';
@@ -241,8 +242,10 @@ describe('TerminalWidgetImpl', () => {
     interface AttachedTerminal {
         term: Terminal;
         processResizes: number[][];
-        /** Delivers a message of the terminal's connection. */
-        receive(data: string): void;
+        /** Delivers a message of the terminal's connection, followed by the sizes that its output was produced for. */
+        receive(data: string, dimensions?: { index: number, cols: number, rows: number }[]): void;
+        /** Closes the terminal's connection. */
+        close(): void;
         /** Fits the terminal, as the debounced fit does after an update request. */
         fit(): void;
         /** Resolves once the output written so far is parsed. */
@@ -250,14 +253,16 @@ describe('TerminalWidgetImpl', () => {
         updateRequests(): number;
     }
 
-    // An attached terminal whose process writes for 120x30, in a widget that is fitted to 80x24
-    async function attachTerminal(): Promise<AttachedTerminal> {
+    // An attached terminal whose process writes for 120x30 unless given, in a widget that is fitted to 80x24
+    async function attachTerminal(processDimensions = { cols: 120, rows: 30 }): Promise<AttachedTerminal> {
         const { default: xterm } = await import('xterm');
         const term = new xterm.Terminal({ cols: 80, rows: 24 });
         const processResizes: number[][] = [];
         let updateRequests = 0;
         let onConnect: ((path: string, connection: unknown) => void) | undefined;
-        let onMessage: ((message: () => { readString(): string }) => void) | undefined;
+        const listening = new Deferred<void>();
+        let onMessage: ((message: () => Uint8ArrayReadBuffer) => void) | undefined;
+        let onClose: (() => void) | undefined;
         const widget = Object.create(TerminalWidgetImplClass.prototype) as TerminalWidgetImpl;
         Object.assign(widget, {
             options: {},
@@ -278,11 +283,12 @@ describe('TerminalWidgetImpl', () => {
             connectionProvider: {
                 listen: (_path: string, handler: (path: string, connection: unknown) => void) => {
                     onConnect = handler;
+                    listening.resolve();
                 }
             },
             shellTerminalServer: {
                 attach: async (id: number) => id,
-                getProcessInfo: async () => ({ executable: 'zsh', arguments: [], dimensions: { cols: 120, rows: 30 } }),
+                getProcessInfo: async () => ({ executable: 'zsh', arguments: [], dimensions: processDimensions }),
                 resize: async (_id: number, cols: number, rows: number) => {
                     processResizes.push([cols, rows]);
                 },
@@ -291,22 +297,30 @@ describe('TerminalWidgetImpl', () => {
         });
         Object.defineProperty(widget, 'id', { value: 'terminal-1' });
 
+        // the widget waits for the connection before it tells the backend that it attached
         const started = widget.start(1);
-        // the start only completes once the terminal's channel is connected
-        while (!onConnect) {
-            await new Promise(resolve => setTimeout(resolve));
-        }
-        onConnect('', {
+        await listening.promise;
+        onConnect!('', {
             onMessage: (handler: typeof onMessage) => {
                 onMessage = handler;
             },
-            onClose: () => { }
+            onClose: (handler: typeof onClose) => {
+                onClose = handler;
+            }
         });
         expect(await started).to.equal(1);
         return {
             term,
             processResizes,
-            receive: data => onMessage!(() => ({ readString: () => data })),
+            receive: (data, dimensions = [{ index: 0, cols: 120, rows: 30 }]) => {
+                const message = new Uint8ArrayWriteBuffer().writeString(data).writeUint32(dimensions.length);
+                for (const { index, cols, rows } of dimensions) {
+                    message.writeUint32(index).writeUint32(cols).writeUint32(rows);
+                }
+                const contents = message.getCurrentContents();
+                onMessage!(() => new Uint8ArrayReadBuffer(contents));
+            },
+            close: () => onClose!(),
             fit: () => (widget as unknown as { doResizeTerminal(): void }).doResizeTerminal(),
             parsed: () => new Promise<void>(resolve => term.write('', resolve)),
             updateRequests: () => updateRequests
@@ -369,6 +383,37 @@ describe('TerminalWidgetImpl', () => {
         receive('');
         await parsed();
         expect(updateRequests()).to.be.greaterThan(updateRequestsBeforeReplay);
+        fit();
+        await parsed();
+
+        expect([term.cols, term.rows]).to.deep.equal([80, 24]);
+        expect(processResizes).to.deep.equal([[120, 30], [80, 24]]);
+        term.dispose();
+    });
+
+    it('should replay each part of the output of an attached terminal at the size it was produced for', async () => {
+        // zsh wrote a prompt for 120 columns, then the terminal was narrowed to 100 columns and a command was run
+        const { term, processResizes, receive, fit, parsed } = await attachTerminal({ cols: 100, rows: 30 });
+        const narrowPrompt = '\x1b[7m%\x1b[27m' + ' '.repeat(99) + '\r \r' + 'prompt$ ';
+        receive(zshPrompt + 'ls\r\nfile\r\n' + narrowPrompt, [{ index: 0, cols: 120, rows: 30 }, { index: zshPrompt.length, cols: 100, rows: 30 }]);
+        fit();
+        await parsed();
+
+        expect(lines(term).filter(line => line)).to.deep.equal(['prompt$ ls', 'file', 'prompt$']);
+        expect([term.cols, term.rows]).to.deep.equal([80, 24]);
+        expect(processResizes).to.deep.equal([[100, 30], [80, 24]]);
+        term.dispose();
+    });
+
+    it('should fit an attached terminal whose connection closes before the output replayed on connecting arrives', async () => {
+        const { term, processResizes, close, fit, parsed, updateRequests } = await attachTerminal();
+        fit();
+        await parsed();
+        expect([term.cols, term.rows]).to.deep.equal([120, 30]);
+
+        const updateRequestsBeforeClose = updateRequests();
+        close();
+        expect(updateRequests()).to.be.greaterThan(updateRequestsBeforeClose);
         fit();
         await parsed();
 
