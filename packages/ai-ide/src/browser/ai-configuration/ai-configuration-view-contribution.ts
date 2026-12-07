@@ -41,6 +41,11 @@ export const OPEN_AI_CONFIG_VIEW_TOOLS = Command.toLocalizedCommand({
     label: 'Open AI Tools Configuration',
 });
 
+export const OPEN_AI_CONFIG_VIEW_TO_SIDE = Command.toLocalizedCommand({
+    id: 'aiConfiguration:openToSide',
+    label: 'Open AI Configuration view to the side',
+});
+
 @injectable()
 export class AIConfigurationViewContribution extends AIViewContribution<AIConfigurationContainerWidget> implements TabBarToolbarContribution {
 
@@ -106,6 +111,21 @@ export class AIConfigurationViewContribution extends AIViewContribution<AIConfig
         });
         commands.registerCommand(OPEN_AI_CONFIG_VIEW_TOOLS, {
             execute: () => commands.executeCommand(OPEN_AI_CONFIG_VIEW.id, AiConfigurationCategoryId.TOOLS),
+        });
+        commands.registerCommand(OPEN_AI_CONFIG_VIEW_TO_SIDE, {
+            execute: async (target?: unknown) => {
+                const explicitTarget = typeof target === 'string' ? target.trim() || undefined : undefined;
+                const activeWidget = this.shell.activeWidget;
+                await this.openView({
+                    activate: true,
+                    area: 'main',
+                    mode: 'open-to-right',
+                    ref: activeWidget
+                });
+                if (explicitTarget) {
+                    this.navigateTo(explicitTarget);
+                }
+            }
         });
         // "Show AI Settings" (contributed by @theia/ai-core, e.g. the chat toolbar gear) opens the AI
         // features settings. Those now live in this view rather than the Settings UI, so route the command
