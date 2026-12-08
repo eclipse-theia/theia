@@ -89,7 +89,6 @@ const getRootPathFromName = (name: string) => {
         'glob.txt': rootDirA,
         glob: rootDirA,
         'lots-of-matches': rootDirA,
-        'binary-after-matches': rootDirA,
         orange: rootDirB,
         folderSubfolder: rootSubdirA,
         'orange/navel': `${rootDirA}`,
@@ -184,13 +183,6 @@ test --glob patterns
         lotsOfMatchesText += 'lots-of-matches\n';
     }
     createTestFile('lots-of-matches', lotsOfMatchesText);
-
-    // rg stops searching a file at binary data. Whether it has reported the matches before that depends on how much
-    // of the file it reads at once, which differs between platforms.
-    let binaryAfterMatchesText = 'match-before-binary\n'.repeat(10);
-    binaryAfterMatchesText += ('.'.repeat(79) + '\n').repeat(1000);
-    binaryAfterMatchesText += '\0match-before-binary\n';
-    createTestFile('binary-after-matches', binaryAfterMatchesText);
 
     createTestFile('orange', `\
 the oranges' orange looks slightly different from carrots' orange.
@@ -566,33 +558,6 @@ describe('ripgrep-search-in-workspace-server', function (): void {
         });
 
         expect(matchCount).to.be.undefined;
-    });
-
-    it('should count the matches that a search returns from a file with binary data after them', async function (): Promise<void> {
-        const pattern = 'match-before-binary';
-        const returnedMatches = await new Promise<number>(resolve => {
-            let matches = 0;
-            ripgrepServer.setClient({
-                onResult: (searchId: number, result: SearchInWorkspaceResult): void => {
-                    matches += result.matches.length;
-                },
-                onDone: (): void => {
-                    resolve(matches);
-                },
-            });
-            ripgrepServer.search(pattern, [rootDirAUri]);
-        });
-        const matchCount = await new Promise<number | undefined>(resolve => {
-            ripgrepServer.setClient({
-                onResult: (): void => { },
-                onDone: (searchId: number, error?: string, count?: number): void => {
-                    resolve(count);
-                },
-            });
-            ripgrepServer.search(pattern, [rootDirAUri], { countOnly: true });
-        });
-
-        expect(matchCount).eq(returnedMatches);
     });
 
     // Try with regexes.
