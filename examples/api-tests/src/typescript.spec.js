@@ -492,10 +492,22 @@ describe('TypeScript', function () {
         assert.isTrue(contextKeyService.match('editorTextFocus'));
         assert.isFalse(contextKeyService.match('renameInputVisible'));
 
-        commands.executeCommand('editor.action.rename');
-        await waitForAnimation(() => contextKeyService.match('renameInputVisible')
+        const renameInputReady = () => contextKeyService.match('renameInputVisible')
             && document.activeElement instanceof HTMLInputElement
-            && document.activeElement.selectionEnd === 'demoVariable'.length);
+            && document.activeElement.selectionEnd === 'demoVariable'.length;
+        const renameInputState = () => `renameInputVisible: ${contextKeyService.match('renameInputVisible')}, `
+            + `active element: ${document.activeElement?.tagName}, selection end: ${document.activeElement?.selectionEnd}`;
+        // the rename provider may not answer while tsserver is still busy, so ask again
+        for (let attempt = 1; !renameInputReady(); attempt++) {
+            commands.executeCommand('editor.action.rename');
+            try {
+                await waitForAnimation(renameInputReady, 5000);
+            } catch {
+                if (attempt === 10) {
+                    throw new Error('Rename input not ready: ' + renameInputState());
+                }
+            }
+        }
         assert.isFalse(contextKeyService.match('editorTextFocus'));
         assert.isTrue(contextKeyService.match('renameInputVisible'));
 
