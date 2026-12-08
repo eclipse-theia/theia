@@ -958,17 +958,26 @@ export class ScrollableTabBar extends TabBar<Widget> {
         this.toDispose.dispose();
     }
 
+    /**
+     * The events that Lumino's `TabBar.onBeforeAttach` listens to on the `node`. This tab bar listens to them on the
+     * `contentNode`, which holds the tabs, so that events of the other parts of the tab bar, e.g. its toolbar, are not
+     * handled as tab events. Compare them with Lumino's on every Lumino update.
+     */
+    protected readonly tabEventTypes: readonly string[] = ['pointerdown', 'pointerleave', 'click', 'dblclick', 'focusin', 'focusout', 'keydown'];
+
     protected override onBeforeAttach(msg: Message): void {
-        this.contentNode.addEventListener('pointerdown', this);
-        this.contentNode.addEventListener('dblclick', this);
-        this.contentNode.addEventListener('keydown', this);
+        for (const type of this.tabEventTypes) {
+            this.contentNode.addEventListener(type, this);
+        }
     }
 
     protected override onAfterDetach(msg: Message): void {
-        this.contentNode.removeEventListener('pointerdown', this);
-        this.contentNode.removeEventListener('dblclick', this);
-        this.contentNode.removeEventListener('keydown', this);
+        for (const type of this.tabEventTypes) {
+            this.contentNode.removeEventListener(type, this);
+        }
         this.doReleaseMouse();
+        // Clears Lumino's pending touch close and tab size state. The listeners that it removes from the `node` were never added.
+        super.onAfterDetach(msg);
     }
 
     protected doReleaseMouse(): void {
@@ -1018,12 +1027,31 @@ export class ScrollableTabBar extends TabBar<Widget> {
 
         super.onAfterAttach(msg);
         this.scrollBar = new PerfectScrollbar(this.contentContainer, this.scrollbarOptions);
+        this.contentContainer.addEventListener('scroll', this.clampScrollLeft);
     }
 
     protected override onBeforeDetach(msg: Message): void {
         super.onBeforeDetach(msg);
+        this.contentContainer.removeEventListener('scroll', this.clampScrollLeft);
         this.scrollBar?.destroy();
     }
+
+    /**
+     * perfect-scrollbar keeps its horizontal rail inside the scroll container, at the current scroll offset and as wide as
+     * the container's rounded width. When Firefox snaps a container at a fractional position to a narrower scrollport, the
+     * rail overhangs it by a pixel, and every scroll at the end grows the scroll range until the tabs are out of view.
+     * See https://github.com/mdbootstrap/perfect-scrollbar/issues/13.
+     */
+    protected readonly clampScrollLeft = (): void => {
+        if (this.orientation !== 'horizontal') {
+            return;
+        }
+        const container = this.contentContainer;
+        const max = Math.max(0, this.contentNode.scrollWidth - container.clientWidth);
+        if (container.scrollLeft > max) {
+            container.scrollLeft = max;
+        }
+    };
 
     protected override onUpdateRequest(msg: Message): void {
         this.updateTabs();

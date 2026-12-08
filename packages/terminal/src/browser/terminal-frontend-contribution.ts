@@ -48,7 +48,7 @@ import {
 import { UriAwareCommandHandler } from '@theia/core/lib/common/uri-command-handler';
 import { ShellTerminalServerProxy } from '../common/shell-terminal-protocol.js';
 import URI from '@theia/core/lib/common/uri';
-import { WorkspaceService } from '@theia/workspace/lib/browser';
+import { WorkspaceService, WorkspaceTrustService } from '@theia/workspace/lib/browser';
 import { ContextKeyService } from '@theia/core/lib/browser/context-key-service';
 import { ColorContribution } from '@theia/core/lib/browser/color-application-contribution';
 import { ColorRegistry } from '@theia/core/lib/browser/color-registry';
@@ -62,6 +62,7 @@ import { ShellTerminalProfile } from './shell-terminal-profile.js';
 import { VariableResolverService } from '@theia/variable-resolver/lib/browser';
 import { Color } from '@theia/core/lib/common/color';
 import { ContributionProvider, ILogger } from '@theia/core';
+import { Path } from '@theia/core/lib/common/path';
 import { TerminalCreationHandler } from './terminal-creation-handler.js';
 
 export namespace TerminalMenus {
@@ -93,6 +94,11 @@ export namespace TerminalCommands {
         category: TERMINAL_CATEGORY,
         label: 'Create New Integrated Terminal from a Profile'
     }, undefined, TERMINAL_CATEGORY_KEY);
+    export const PROFILE_SPLIT = Command.toDefaultLocalizedCommand({
+        id: 'terminal:split:profile',
+        category: TERMINAL_CATEGORY,
+        label: 'Split Terminal with Profile'
+    });
     export const PROFILE_DEFAULT = Command.toLocalizedCommand({
         id: 'terminal:profile:default',
         category: TERMINAL_CATEGORY,
@@ -210,6 +216,9 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
     @inject(WorkspaceService)
     protected readonly workspaceService: WorkspaceService;
 
+    @inject(WorkspaceTrustService)
+    protected readonly workspaceTrustService: WorkspaceTrustService;
+
     @inject(TerminalProfileService)
     protected readonly profileService: TerminalProfileService;
 
@@ -235,6 +244,7 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
     protected terminalPreferences: TerminalPreferences;
 
     protected mergePreferencesPromise: Promise<void> = Promise.resolve();
+    protected profilesApplied: Promise<void> | undefined;
 
     protected readonly onDidCreateTerminalEmitter = new Emitter<TerminalWidget>();
     readonly onDidCreateTerminal: Event<TerminalWidget> = this.onDidCreateTerminalEmitter.event;
@@ -302,10 +312,10 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
 
         this.terminalPreferences.onPreferenceChanged(e => {
             if (e.preferenceName.startsWith('terminal.integrated.')) {
-                this.mergePreferencesPromise = this.mergePreferencesPromise.finally(() => this.mergePreferences());
+                this.queueMergePreferences().catch(error => this.logger.error('Failed to apply the terminal profile settings', error));
             }
         });
-        this.mergePreferencesPromise = this.mergePreferencesPromise.finally(() => this.mergePreferences());
+        this.queueMergePreferences().catch(error => this.logger.error('Failed to apply the terminal profile settings', error));
 
         // extension contributions get read after this point: need to set the default profile if necessary
         this.profileService.onAdded(id => {
@@ -358,20 +368,42 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
         termWidget.startWhenShown();
     }
 
+    /**
+     * Resolves once the terminal profiles include the profile settings of the workspace.
+     * These settings apply once the trust of the workspace is known.
+     */
+    whenProfilesApplied(): Promise<void> {
+        if (!this.profilesApplied) {
+            this.profilesApplied = this.workspaceTrustService.getWorkspaceTrust()
+                .then(() => this.queueMergePreferences())
+                .catch(error => this.logger.error('Failed to apply the terminal profile settings', error));
+        }
+        return this.profilesApplied;
+    }
+
+    /**
+     * Merges the profile settings into the terminal profiles after the pending merges, whether they succeeded or not.
+     */
+    protected queueMergePreferences(): Promise<void> {
+        this.mergePreferencesPromise = this.mergePreferencesPromise.catch(() => undefined).then(() => this.mergePreferences());
+        return this.mergePreferencesPromise;
+    }
+
     async contributeDefaultProfiles(): Promise<void> {
         if (OS.backend.isWindows) {
             this.contributedProfileStore.registerTerminalProfile('cmd', new ShellTerminalProfile(this, {
                 shellPath: await this.resolveShellPath([
                     '${env:windir}\\Sysnative\\cmd.exe',
                     '${env:windir}\\System32\\cmd.exe'
-                ])!
+                ])
             }));
         } else {
+            const shellPath = await this.resolveShellPath('${env:SHELL}');
             this.contributedProfileStore.registerTerminalProfile('SHELL', new ShellTerminalProfile(this, {
-                shellPath: await this.resolveShellPath('${SHELL}')!,
+                shellPath,
                 shellArgs: ['-l'],
                 iconClass: 'codicon codicon-terminal'
-            }));
+            }, shellPath ? new Path(shellPath).base : undefined));
         }
 
         // contribute default profiles based on legacy preferences
@@ -600,12 +632,26 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
         });
 
         commands.registerCommand(TerminalCommands.PROFILE_NEW, {
-            execute: async () => {
-                const profile = await this.selectTerminalProfile(nls.localize('theia/terminal/selectProfile', 'Select a profile for the new terminal'));
+            execute: async (profileId?: unknown) => {
+                const profile = await this.getOrSelectTerminalProfile(profileId,
+                    nls.localize('theia/terminal/selectProfile', 'Select a profile for the new terminal'));
                 if (!profile) {
                     return;
                 }
-                this.openTerminal(undefined, profile[1]);
+                this.openTerminal(undefined, profile);
+            }
+        });
+
+        commands.registerCommand(TerminalCommands.PROFILE_SPLIT, {
+            execute: async (profileId?: unknown) => {
+                const profile = await this.getOrSelectTerminalProfile(profileId,
+                    nls.localize('theia/terminal/selectSplitProfile', 'Select a profile for the split terminal'));
+                if (!profile) {
+                    return;
+                }
+                // Like VS Code, split the active terminal even if it doesn't have the focus, e.g. one revealed by an extension.
+                const ref = this.currentTerminal ?? this.lastUsedTerminal;
+                await this.openTerminal(ref ? { ref, mode: 'split-right' } : undefined, profile);
             }
         });
 
@@ -1068,15 +1114,31 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
                 resolve(undefined);
             } else {
                 const items = profiles.map(([id, profile]) => ({
-                    label: id,
+                    label: profile.label ?? id,
+                    id,
                     profile
                 }));
                 const selectedItem = await this.quickInputService?.showQuickPick(items, {
                     placeholder
                 });
-                resolve(selectedItem ? [selectedItem.label, selectedItem.profile] : undefined);
+                resolve(selectedItem ? [selectedItem.id, selectedItem.profile] : undefined);
             }
         });
+    }
+
+    /**
+     * Returns the profile with the given ID if `profileId` is a string, otherwise lets the user select a profile.
+     * Command handlers may be called with other arguments, e.g. the widget when executed from a menu.
+     */
+    protected async getOrSelectTerminalProfile(profileId: unknown, placeholder: string): Promise<TerminalProfile | undefined> {
+        if (typeof profileId === 'string') {
+            const profile = this.profileService.getProfile(profileId);
+            if (!profile) {
+                throw new Error(`Could not find terminal profile '${profileId}'`);
+            }
+            return profile;
+        }
+        return (await this.selectTerminalProfile(placeholder))?.[1];
     }
 
     protected async splitTerminal(referenceTerminal?: TerminalWidget): Promise<void> {
@@ -1105,7 +1167,9 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
             }
         }
 
-        const termWidget = await profile?.start();
+        // Profiles contributed by extensions may show the terminal before it is returned, so a split is passed as its location.
+        const location = options?.mode?.startsWith('split-') && options.ref instanceof TerminalWidget ? { parentTerminal: options.ref.id } : undefined;
+        const termWidget = await profile?.start({ location });
         if (!!termWidget) {
             this.open(termWidget, { widgetOptions: options });
         }

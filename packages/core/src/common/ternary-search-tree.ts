@@ -19,6 +19,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 // based on https://github.com/microsoft/vscode/blob/04c36be045a94fee58e5f8992d3e3fd980294a84/src/vs/base/common/map.ts#L251
+// AVL balancing of the levels follows https://github.com/microsoft/vscode/blob/main/src/vs/base/common/ternarySearchTree.ts
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @theia/explicit-return-type */
@@ -175,6 +176,17 @@ export class UriIterator implements IKeyIterator<URI> {
     }
 }
 
+const enum Dir {
+    Left = -1,
+    Mid = 0,
+    Right = 1
+}
+
+/**
+ * The siblings of a level, i.e. the segments that follow the same key prefix, form a binary search tree
+ * of `left` and `right` nodes, while `mid` leads to the next level. Each level is kept AVL-balanced, so
+ * that a lookup visits a logarithmic number of siblings even if keys are inserted in sorted order.
+ */
 class TernarySearchTreeNode<K, V> {
     segment!: string;
     value: V | undefined;
@@ -182,9 +194,38 @@ class TernarySearchTreeNode<K, V> {
     left: TernarySearchTreeNode<K, V> | undefined;
     mid: TernarySearchTreeNode<K, V> | undefined;
     right: TernarySearchTreeNode<K, V> | undefined;
+    /** Height of the binary search tree of siblings rooted at this node, `mid` belongs to the next level. */
+    height = 1;
 
-    isEmpty(): boolean {
-        return !this.left && !this.mid && !this.right && !this.value;
+    /** Whether the node neither holds a value nor leads to a next level, so that it can be removed. */
+    isRemovable(): boolean {
+        return this.value === undefined && !this.mid;
+    }
+
+    updateHeight(): void {
+        this.height = 1 + Math.max(this.left?.height ?? 0, this.right?.height ?? 0);
+    }
+
+    balanceFactor(): number {
+        return (this.right?.height ?? 0) - (this.left?.height ?? 0);
+    }
+
+    rotateLeft(): TernarySearchTreeNode<K, V> {
+        const newRoot = this.right!;
+        this.right = newRoot.left;
+        newRoot.left = this;
+        this.updateHeight();
+        newRoot.updateHeight();
+        return newRoot;
+    }
+
+    rotateRight(): TernarySearchTreeNode<K, V> {
+        const newRoot = this.left!;
+        this.left = newRoot.right;
+        newRoot.right = this;
+        this.updateHeight();
+        newRoot.updateHeight();
+        return newRoot;
     }
 }
 
@@ -244,6 +285,8 @@ export class TernarySearchTree<K, V> {
 
     set(key: K, element: V): V | undefined {
         const iter = this._iter.reset(key);
+        const stack: [Dir, TernarySearchTreeNode<K, V>][] = [];
+        let created = false;
         let node: TernarySearchTreeNode<K, V>;
 
         if (!this._root) {
@@ -259,7 +302,9 @@ export class TernarySearchTree<K, V> {
                 if (!node.left) {
                     node.left = new TernarySearchTreeNode<K, V>();
                     node.left.segment = iter.value();
+                    created = true;
                 }
+                stack.push([Dir.Left, node]);
                 node = node.left;
 
             } else if (val < 0) {
@@ -267,7 +312,9 @@ export class TernarySearchTree<K, V> {
                 if (!node.right) {
                     node.right = new TernarySearchTreeNode<K, V>();
                     node.right.segment = iter.value();
+                    created = true;
                 }
+                stack.push([Dir.Right, node]);
                 node = node.right;
 
             } else if (iter.hasNext()) {
@@ -276,7 +323,9 @@ export class TernarySearchTree<K, V> {
                 if (!node.mid) {
                     node.mid = new TernarySearchTreeNode<K, V>();
                     node.mid.segment = iter.value();
+                    created = true;
                 }
+                stack.push([Dir.Mid, node]);
                 node = node.mid;
             } else {
                 break;
@@ -285,6 +334,9 @@ export class TernarySearchTree<K, V> {
         const oldElement = node.value;
         node.value = element;
         node.key = key;
+        if (created) {
+            this._root = this.rebalance(stack, node);
+        }
         return oldElement;
     }
 
@@ -313,42 +365,122 @@ export class TernarySearchTree<K, V> {
     delete(key: K): void {
 
         const iter = this._iter.reset(key);
-        const stack: [-1 | 0 | 1, TernarySearchTreeNode<K, V>][] = [];
+        const stack: [Dir, TernarySearchTreeNode<K, V>][] = [];
         let node = this._root;
 
-        // find and unset node
+        // find node
         while (node) {
             const val = iter.cmp(node.segment);
             if (val > 0) {
                 // left
-                stack.push([1, node]);
+                stack.push([Dir.Left, node]);
                 node = node.left;
             } else if (val < 0) {
                 // right
-                stack.push([-1, node]);
+                stack.push([Dir.Right, node]);
                 node = node.right;
             } else if (iter.hasNext()) {
                 // mid
                 iter.next();
-                stack.push([0, node]);
+                stack.push([Dir.Mid, node]);
                 node = node.mid;
             } else {
-                // remove element
-                node.value = undefined;
-
-                // clean up empty nodes
-                while (stack.length > 0 && node.isEmpty()) {
-                    const [dir, parent] = stack.pop()!;
-                    switch (dir) {
-                        case 1: parent.left = undefined; break;
-                        case 0: parent.mid = undefined; break;
-                        case -1: parent.right = undefined; break;
-                    }
-                    node = parent;
-                }
                 break;
             }
         }
+        if (!node) {
+            return;
+        }
+
+        // remove element
+        node.value = undefined;
+        if (!node.isRemovable()) {
+            return;
+        }
+
+        // remove the node, and every parent that is left without a value and a next level, from its level
+        let subtree = this.removeNode(node);
+        for (let i = stack.length - 1; i >= 0; i--) {
+            const [dir, parent] = stack[i];
+            this.attach(parent, dir, subtree);
+            subtree = dir === Dir.Mid && parent.isRemovable() ? this.removeNode(parent) : this.balance(parent);
+        }
+        this._root = subtree;
+    }
+
+    /**
+     * Re-attaches the given subtree along the search path that led to it, balancing every level on the way up.
+     * @returns the new root of the tree
+     */
+    private rebalance(stack: [Dir, TernarySearchTreeNode<K, V>][], subtree: TernarySearchTreeNode<K, V>): TernarySearchTreeNode<K, V> {
+        for (let i = stack.length - 1; i >= 0; i--) {
+            const [dir, parent] = stack[i];
+            this.attach(parent, dir, subtree);
+            subtree = this.balance(parent);
+        }
+        return subtree;
+    }
+
+    private attach(parent: TernarySearchTreeNode<K, V>, dir: Dir, child: TernarySearchTreeNode<K, V> | undefined): void {
+        switch (dir) {
+            case Dir.Left: parent.left = child; break;
+            case Dir.Mid: parent.mid = child; break;
+            case Dir.Right: parent.right = child; break;
+        }
+    }
+
+    /**
+     * Restores the AVL balance of a node whose `left` and `right` subtrees are balanced.
+     * @returns the node that takes the place of the given one in its level
+     */
+    private balance(node: TernarySearchTreeNode<K, V>): TernarySearchTreeNode<K, V> {
+        node.updateHeight();
+        const balanceFactor = node.balanceFactor();
+        if (balanceFactor > 1) {
+            // right heavy
+            if (node.right!.balanceFactor() < 0) {
+                node.right = node.right!.rotateRight();
+            }
+            return node.rotateLeft();
+        }
+        if (balanceFactor < -1) {
+            // left heavy
+            if (node.left!.balanceFactor() > 0) {
+                node.left = node.left!.rotateLeft();
+            }
+            return node.rotateRight();
+        }
+        return node;
+    }
+
+    /**
+     * Removes a node from its level. A node with two children is replaced by its in-order successor,
+     * which moves together with its value and its next level.
+     * @returns the balanced subtree that takes the place of the removed node in its level
+     */
+    private removeNode(node: TernarySearchTreeNode<K, V>): TernarySearchTreeNode<K, V> | undefined {
+        if (!node.left || !node.right) {
+            return node.left ?? node.right;
+        }
+        let successor = node.right;
+        while (successor.left) {
+            successor = successor.left;
+        }
+        successor.right = this.removeLeftmost(node.right);
+        successor.left = node.left;
+        return this.balance(successor);
+    }
+
+    /**
+     * Detaches the leftmost node of a level's subtree.
+     * @returns the balanced remainder of the subtree
+     */
+    private removeLeftmost(node: TernarySearchTreeNode<K, V>): TernarySearchTreeNode<K, V> | undefined {
+        if (!node.left) {
+            return node.right;
+        }
+        node.left = this.removeLeftmost(node.left);
+        return this.balance(node);
     }
 
     findSubstr(key: K): V | undefined {

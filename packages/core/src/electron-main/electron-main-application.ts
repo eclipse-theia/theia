@@ -20,7 +20,7 @@ import {
     nativeTheme, shell, dialog, session
 } from '../../electron-shared/electron/index.cjs';
 import * as path from 'path';
-import { Argv } from '../../shared/yargs/index.cjs';
+import { Argv } from '../../shared/yargs/index.js';
 import yargsFactory from 'yargs/yargs';
 import { AddressInfo } from 'net';
 import { promises as fs } from 'fs';
@@ -35,7 +35,7 @@ import { Stopwatch } from '../common/performance/index.js';
 import { ContributionProvider } from '../common/contribution-provider.js';
 import { ElectronSecurityTokenService } from './electron-security-token-service.js';
 import { ElectronSecurityToken } from '../electron-common/electron-token.js';
-import Storage from '../../electron-shared/electron-store/index.cjs';
+import Storage from '../../electron-shared/electron-store/index.js';
 import { CancellationTokenSource, Disposable, DisposableCollection, Path, isOSX, isWindows } from '../common/index.js';
 import { DEFAULT_WINDOW_HASH, WindowSearchParams } from '../common/window.js';
 import { LaunchArguments } from '../common/launch-arguments.js';
@@ -956,6 +956,7 @@ export class ElectronMainApplication {
 
     protected async attachElectronSecurityToken(port: number): Promise<void> {
         await this.electronSecurityTokenService.setElectronSecurityTokenCookie(`http://localhost:${port}`);
+        this.electronSecurityTokenService.addElectronSecurityTokenHeader(port);
     }
 
     protected hookApplicationEvents(): void {
@@ -1024,6 +1025,8 @@ export class ElectronMainApplication {
                     minWidth: defaultOptions.minWidth,
                     minHeight: defaultOptions.minHeight,
                     webPreferences: {
+                        // Must match the opener, otherwise Electron 45+ opens the child in its own process and `window.open` returns `null`.
+                        sandbox: defaultOptions.webPreferences?.sandbox,
                         enableDeprecatedPaste: defaultOptions.webPreferences?.enableDeprecatedPaste
                     }
                 };
