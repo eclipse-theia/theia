@@ -59,6 +59,7 @@ import { IconRegistry } from '@theia/core/lib/browser/icon-registry';
 import { MonacoThemingService } from './monaco-theming-service.js';
 import { bindRootContributionProvider } from '@theia/core';
 import { WorkspaceSymbolCommand } from './workspace-symbol-command.js';
+import { updateValueFromMonaco } from './monaco-configuration-update.js';
 import { LanguageService } from '@theia/core/lib/browser/language-service';
 import { MonacoToProtocolConverter } from './monaco-to-protocol-converter.js';
 import { ProtocolToMonacoConverter } from './protocol-to-monaco-converter.js';
@@ -253,7 +254,7 @@ export function createMonacoConfigurationService(container: interfaces.Container
      * There are a few places in Monaco where this method is called from, including actions for editor minimap in `ContextMenuController`.
      */
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    service.updateValue = (key: string, value: any) => preferences.updateValue(key, value);
+    service.updateValue = (key: string, value: any, arg3?: any, arg4?: any) => updateValueFromMonaco(preferences, key, value, arg3, arg4);
 
     const toTarget = (scope: PreferenceScope): ConfigurationTarget => {
         switch (scope) {
