@@ -172,14 +172,12 @@ describe('MultiDiffEditorContribution', () => {
         try {
             expect(collapseAll.isVisible!(editor)).to.be.true;
             expect(expandAll.isVisible!(editor)).to.be.false;
-            editor.entries[0].collapsed.set(true, undefined);
-            expect(collapseAll.isVisible!(editor)).to.be.true;
             collapseAll.execute(editor);
             expect(editor.areAllEntriesCollapsed()).to.be.true;
             expect(collapseAll.isVisible!(editor)).to.be.false;
             expect(expandAll.isVisible!(editor)).to.be.true;
             expandAll.execute(editor);
-            expect(editor.entries.some(entry => entry.collapsed.get())).to.be.false;
+            expect(editor.areAllEntriesCollapsed()).to.be.false;
             expect(collapseAll.isEnabled!(empty)).to.be.false;
             expect(expandAll.isEnabled!(empty)).to.be.false;
         } finally {

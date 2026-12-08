@@ -17,8 +17,8 @@
 import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
 import { Disposable, DisposableCollection, Emitter, Event, nls, URI } from '@theia/core';
 import {
-    BaseWidget, codicon, LabelProvider, LabelProviderContribution, Message,
-    Navigatable, NavigatableWidgetOpenHandler, StatefulWidget, Widget, WidgetOpenerOptions
+    BaseWidget, codicon, CompositeSaveable, LabelProvider, LabelProviderContribution, Message,
+    Navigatable, NavigatableWidgetOpenHandler, Saveable, SaveableSource, StatefulWidget, Widget, WidgetOpenerOptions
 } from '@theia/core/lib/browser';
 import { Dimension } from '@theia/monaco-editor-core/esm/vs/base/browser/dom.js';
 import { StandaloneServices } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneServices.js';
@@ -81,7 +81,7 @@ class TheiaResourceLabel implements IResourceLabel {
 }
 
 @injectable()
-export class MultiDiffEditor extends BaseWidget implements Navigatable, StatefulWidget {
+export class MultiDiffEditor extends BaseWidget implements Navigatable, StatefulWidget, SaveableSource {
 
     @inject(MultiDiffEditorData)
     protected readonly data: MultiDiffEditorUriData;
@@ -90,9 +90,10 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
     protected readonly labelProvider: LabelProvider;
 
     protected encodedUri: URI;
-    protected widget: MultiDiffEditorWidget;
-    protected viewModel: MultiDiffEditorViewModel | undefined;
+    private widget: MultiDiffEditorWidget;
+    private viewModel: MultiDiffEditorViewModel | undefined;
     protected readonly viewModelDisposables = new DisposableCollection();
+    protected readonly compositeSaveable = new CompositeSaveable();
     protected pendingReveal: URI | undefined;
 
     protected readonly onDidChangeNavigationStateEmitter = new Emitter<void>();
@@ -108,8 +109,9 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
         this.title.closable = true;
         this.addClass('theia-multi-diff-editor');
 
-        this.widget = this.createMultiDiffEditorWidget();
+        this.widget = this.createMultiDiffEditorWidget() as MultiDiffEditorWidget;
         this.toDispose.push(this.widget);
+        this.toDispose.push(this.compositeSaveable);
         this.toDispose.push(Disposable.create(() => this.viewModelDisposables.dispose()));
         this.toDispose.push(this.onDidChangeNavigationStateEmitter);
 
@@ -134,7 +136,7 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
         }));
     }
 
-    protected createMultiDiffEditorWidget(): MultiDiffEditorWidget {
+    protected createMultiDiffEditorWidget(): unknown {
         const uiElementFactory: IWorkbenchUIElementFactory = {
             createResourceLabel: element => new TheiaResourceLabel(element, this.labelProvider)
         };
@@ -142,12 +144,28 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
         return new MultiDiffEditorWidget(this.node, uiElementFactory, { variant: 'cards' }, instantiationService);
     }
 
-    setModel(model: IMultiDiffEditorModel, modelDisposable?: Disposable): void {
+    get saveable(): Saveable {
+        return this.compositeSaveable;
+    }
+
+    setSaveables(saveables: readonly Saveable[]): void {
+        for (const existing of this.compositeSaveable.saveables) {
+            this.compositeSaveable.remove(existing);
+        }
+        for (const saveable of saveables) {
+            if (Saveable.is(saveable)) {
+                this.compositeSaveable.add(saveable);
+            }
+        }
+    }
+
+    setModel(model: unknown, modelDisposable?: Disposable): void {
+        const typedModel = model as IMultiDiffEditorModel;
         this.viewModelDisposables.dispose();
         if (modelDisposable) {
             this.viewModelDisposables.push(modelDisposable);
         }
-        const vm = this.widget.createViewModel(model);
+        const vm = this.widget.createViewModel(typedModel);
         this.viewModel = vm;
         this.widget.setViewModel(vm);
         this.viewModelDisposables.push(vm);
@@ -176,12 +194,16 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
         this.viewModelDisposables.push(Disposable.create(() => itemsAutorun.dispose()));
     }
 
-    get entries(): readonly DocumentDiffItemViewModel[] {
+    get entryCount(): number {
+        return this.viewModel?.items.get().length ?? 0;
+    }
+
+    private get items(): readonly DocumentDiffItemViewModel[] {
         return this.viewModel?.items.get() ?? [];
     }
 
     revealResource(resource: URI): void {
-        const items = this.entries;
+        const items = this.items;
         if (items.length === 0) {
             this.pendingReveal = resource;
             return;
@@ -200,19 +222,19 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
     }
 
     hasNextEntry(): boolean {
-        const items = this.entries;
+        const items = this.items;
         return items.length > 0 && this.getActiveEntryIndex() < items.length - 1;
     }
 
     goToPreviousEntry(): void {
         const index = this.getActiveEntryIndex();
         if (index > 0) {
-            this.revealItem(this.entries[index - 1]);
+            this.revealItem(this.items[index - 1]);
         }
     }
 
     goToNextEntry(): void {
-        const items = this.entries;
+        const items = this.items;
         if (items.length === 0) {
             return;
         }
@@ -240,7 +262,7 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
     }
 
     hasNextChange(): boolean {
-        const items = this.entries;
+        const items = this.items;
         if (items.length === 0) {
             return false;
         }
@@ -270,7 +292,7 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
     }
 
     areAllEntriesCollapsed(): boolean {
-        const items = this.entries;
+        const items = this.items;
         return items.length > 0 && items.every(item => item.collapsed.get());
     }
 
@@ -285,7 +307,7 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
     }
 
     protected getActiveEntryIndex(): number {
-        const items = this.entries;
+        const items = this.items;
         const active = this.viewModel?.activeDiffItem.get();
         return active ? items.indexOf(active) : -1;
     }

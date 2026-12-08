@@ -27,7 +27,7 @@ import { Container } from '@theia/core/shared/inversify';
 import { MonacoTextModelService } from '@theia/monaco/lib/browser/monaco-text-model-service';
 import { Emitter as MonacoEmitter } from '@theia/monaco-editor-core/esm/vs/base/common/event.js';
 import { observableValue, transaction } from '@theia/monaco-editor-core/esm/vs/base/common/observable.js';
-import { IDocumentDiffItem, IMultiDiffEditorModel } from '@theia/monaco-editor-core/esm/vs/editor/browser/widget/multiDiffEditor/model.js';
+import { DiffItemSource, IDocumentDiffItem, IMultiDiffEditorModel } from '@theia/monaco-editor-core/esm/vs/editor/browser/widget/multiDiffEditor/model.js';
 import { DocumentDiffItemViewModel, MultiDiffEditorViewModel } from '@theia/monaco-editor-core/esm/vs/editor/browser/widget/multiDiffEditor/multiDiffEditorViewModel.js';
 import { MultiDiffEditorWidget } from '@theia/monaco-editor-core/esm/vs/editor/browser/widget/multiDiffEditor/multiDiffEditorWidget.js';
 import { RefCounted } from '@theia/monaco-editor-core/esm/vs/editor/browser/widget/diffEditor/utils.js';
@@ -232,7 +232,7 @@ describe('Multi-Diff Editor', () => {
 
         it('should defer revealResource until items finish loading', () => {
             const { editor, mockWidget, itemsObs } = createEditorWithMockWidget([]);
-            expect(editor.entries).to.have.length(0);
+            expect(editor.entryCount).to.equal(0);
 
             editor.revealResource(secondResource.modifiedUri);
             expect(mockWidget.reveal.called).to.be.false;
@@ -308,12 +308,72 @@ describe('Multi-Diff Editor', () => {
 
             const docs = capturedModel!.documents.value as readonly RefCounted<IDocumentDiffItem>[];
             expect(docs).to.be.an('array').with.length(1);
-            expect(docs[0].object.original).to.not.be.undefined;
-            expect(docs[0].object.modified).to.not.be.undefined;
+            expect(docs[0].object.original).to.be.instanceOf(DiffItemSource);
+            expect(docs[0].object.modified).to.be.instanceOf(DiffItemSource);
+            expect((docs[0].object.original as DiffItemSource).textModel).to.not.be.undefined;
+            expect((docs[0].object.modified as DiffItemSource).textModel).to.not.be.undefined;
 
             editor.dispose();
             expect(disposeOriginal.calledOnce).to.be.true;
             expect(disposeModified.calledOnce).to.be.true;
+        });
+
+        it('should dispose model references if editor is disposed while models are still loading', async () => {
+            let modelDisposable: { dispose(): void } | undefined;
+            class TestMultiDiffEditor extends MultiDiffEditor {
+                protected override createMultiDiffEditorWidget(): unknown {
+                    return {
+                        layout: sinon.stub(),
+                        dispose: sinon.stub(),
+                        onDidChangeActiveControl: () => ({ dispose: () => { } }),
+                        getActiveControl: () => undefined,
+                        createViewModel: () => ({
+                            items: { get: () => [] },
+                            activeDiffItem: { get: () => undefined },
+                            dispose: sinon.stub()
+                        }),
+                        setViewModel: sinon.stub()
+                    };
+                }
+                override setModel(_model: unknown, disposable?: { dispose(): void }): void {
+                    modelDisposable = disposable;
+                }
+                override dispose(): void {
+                    modelDisposable?.dispose();
+                    super.dispose();
+                }
+            }
+            class TestFactory extends MultiDiffEditorWidgetFactory {
+                protected override instantiateMultiDiffEditor(data: MultiDiffEditorUriData): MultiDiffEditor {
+                    const child = new Container({ defaultScope: 'Singleton' });
+                    child.parent = this.container;
+                    child.bind(MultiDiffEditorData).toConstantValue(data);
+                    child.bind(TestMultiDiffEditor).toSelf();
+                    return child.get(TestMultiDiffEditor);
+                }
+            }
+
+            let resolveRef!: (ref: { object: { textEditorModel: { uri: unknown } }; dispose: sinon.SinonStub }) => void;
+            const disposeRef = sinon.stub();
+            const textModelService = {
+                createModelReference: sinon.stub().callsFake(() => new Promise(resolve => {
+                    resolveRef = resolve;
+                }))
+            } as unknown as MonacoTextModelService;
+
+            const container = new Container();
+            container.bind(LabelProvider).toConstantValue(mockLabelProvider);
+            const logger = { error: sinon.stub() } as unknown as ILogger;
+
+            const factory = new TestFactory(container, textModelService, logger);
+            const uri = MultiDiffEditorUri.encode({ title: 'Changes', resources: [sampleResource] });
+            const editor = factory.createMultiDiffEditor(uri);
+
+            editor.dispose();
+            resolveRef({ object: { textEditorModel: { uri: 'file:///a' } }, dispose: disposeRef });
+            await new Promise(resolve => setTimeout(resolve, 10));
+
+            expect(disposeRef.called).to.be.true;
         });
     });
 

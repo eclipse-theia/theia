@@ -115,12 +115,12 @@ export class MultiDiffEditorContribution implements CommandContribution, Keybind
         ));
         commands.registerCommand(MultiDiffEditorCommands.COLLAPSE_ALL, this.newCommandHandler(
             editor => editor.collapseAll(),
-            editor => editor.entries.length > 0,
+            editor => editor.entryCount > 0,
             editor => !editor.areAllEntriesCollapsed()
         ));
         commands.registerCommand(MultiDiffEditorCommands.EXPAND_ALL, this.newCommandHandler(
             editor => editor.expandAll(),
-            editor => editor.entries.length > 0,
+            editor => editor.entryCount > 0,
             editor => editor.areAllEntriesCollapsed()
         ));
     }
