@@ -15,17 +15,42 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { SessionPreferenceProvider } from './session-preference-provider.js';
+import { Container } from 'inversify';
+import { SessionPreferenceProvider, SessionPreferenceSource, SessionPreferenceValue } from './session-preference-provider.js';
 import { PreferenceScope } from './preference-scope.js';
+import { ILogger } from '../logger.js';
+import { MockLogger } from '../test/mock-logger.js';
 
 describe('SessionPreferenceProvider', () => {
 
     let provider: SessionPreferenceProvider;
 
+    function createProvider(initialValues?: SessionPreferenceValue[]): SessionPreferenceProvider {
+        const container = new Container();
+        container.bind(ILogger).to(MockLogger).inSingletonScope();
+        if (initialValues) {
+            container.bind<SessionPreferenceSource>(SessionPreferenceSource).toConstantValue({ getInitialPreferences: async () => initialValues });
+        }
+        container.bind(SessionPreferenceProvider).toSelf().inSingletonScope();
+        return container.get(SessionPreferenceProvider);
+    }
+
     beforeEach(() => {
-        provider = new SessionPreferenceProvider();
-        // PostConstruct emulation
-        (provider as unknown as { init(): void }).init();
+        provider = createProvider();
+    });
+
+    it('loads its initial values from the source before it is ready', async () => {
+        const seeded = createProvider([
+            { preferenceName: 'editor.fontSize', value: 20 },
+            { preferenceName: 'editor.tabSize', value: 2, overrideIdentifier: 'json' }
+        ]);
+        await seeded.ready;
+        expect(seeded.getPreferences()).to.deep.equal({ 'editor.fontSize': 20, '[json].editor.tabSize': 2 });
+    });
+
+    it('is ready without a source', async () => {
+        await provider.ready;
+        expect(provider.getPreferences()).to.deep.equal({});
     });
 
     it('claims only the Session scope', () => {
