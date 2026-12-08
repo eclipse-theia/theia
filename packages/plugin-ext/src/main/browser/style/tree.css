@@ -26,6 +26,15 @@
   padding: 2px;
 }
 
+button.theia-tree-view-inline-action {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
 .theia-tree-view-description {
   color: var(--theia-descriptionForeground);
   font-size: var(--theia-ui-font-size0);
