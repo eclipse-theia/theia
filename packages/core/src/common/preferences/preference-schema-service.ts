@@ -195,9 +195,12 @@ export class PreferenceSchemaServiceImpl implements PreferenceSchemaService {
 
         // A property is valid in a scope if:
         // 1. It is included (undefined or true)
-        // 2. Its scope is not defined (valid in all scopes) or its scope includes the given scope
+        // 2. Its scope is not defined (valid in all scopes) or its scope includes the given scope.
+        //    Session has the highest value but overrides every other scope, so it accepts all but Default properties.
         return (property.included !== false) &&
-            (property.scope === undefined || property.scope >= scope);
+            (property.scope === undefined || (scope === PreferenceScope.Session
+                ? property.scope !== PreferenceScope.Default
+                : property.scope >= scope));
     }
 
     getSchemaProperty(key: string): PreferenceDataProperty | undefined {
