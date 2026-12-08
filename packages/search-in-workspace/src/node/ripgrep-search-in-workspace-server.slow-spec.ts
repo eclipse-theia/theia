@@ -185,7 +185,8 @@ test --glob patterns
     }
     createTestFile('lots-of-matches', lotsOfMatchesText);
 
-    // rg stops searching a file at binary data, here after it has read and searched the matches.
+    // rg stops searching a file at binary data. Whether it has reported the matches before that depends on how much
+    // of the file it reads at once, which differs between platforms.
     let binaryAfterMatchesText = 'match-before-binary\n'.repeat(10);
     binaryAfterMatchesText += ('.'.repeat(79) + '\n').repeat(1000);
     binaryAfterMatchesText += '\0match-before-binary\n';
@@ -591,7 +592,6 @@ describe('ripgrep-search-in-workspace-server', function (): void {
             ripgrepServer.search(pattern, [rootDirAUri], { countOnly: true });
         });
 
-        expect(returnedMatches).eq(10);
         expect(matchCount).eq(returnedMatches);
     });
 
