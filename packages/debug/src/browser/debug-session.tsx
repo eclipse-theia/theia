@@ -704,6 +704,10 @@ export class DebugSession implements CompositeTreeElement {
     }
 
     protected updatingBreakpoints = false;
+    /** The number of breakpoint updates being sent to the debug adapter. */
+    protected pendingBreakpointRequests = 0;
+    /** `changed` breakpoint events of the debug adapter for breakpoint ids that are not known yet, by id. */
+    protected readonly pendingBreakpointChanges = new Map<number, DebugProtocol.Breakpoint>();
 
     protected updateBreakpoint(body: DebugProtocol.BreakpointEvent['body']): void {
         this.updatingBreakpoints = true;
@@ -727,6 +731,10 @@ export class DebugSession implements CompositeTreeElement {
                 const toUpdate = this.findBreakpoint(b => b.getIdForSession(this.id) === raw.id);
                 if (toUpdate) {
                     this.breakpoints.updateSessionData(this.id, this.capabilities, new Map([[toUpdate.id, raw]]));
+                } else if (this.pendingBreakpointRequests > 0) {
+                    // The event can be handled before the response of the request that set the breakpoint, which
+                    // gives the breakpoint its id. Keep the change until that response is handled.
+                    this.pendingBreakpointChanges.set(raw.id, raw);
                 }
             }
         } finally {
@@ -751,6 +759,17 @@ export class DebugSession implements CompositeTreeElement {
         }
         const { uri, sourceModified } = options;
         await this.deferredOnDidConfigureCapabilities.promise;
+        this.pendingBreakpointRequests++;
+        try {
+            await this.sendBreakpoints(uri, sourceModified);
+        } finally {
+            if (--this.pendingBreakpointRequests === 0) {
+                this.pendingBreakpointChanges.clear();
+            }
+        }
+    }
+
+    protected async sendBreakpoints(uri: URI | undefined, sourceModified: boolean): Promise<void> {
         for (const affectedUri of this.getAffectedUris(uri)) {
             if (this.connection.closed) {
                 // The session ended while the breakpoints were being sent, which happens because ending one session
@@ -795,7 +814,7 @@ export class DebugSession implements CompositeTreeElement {
             const message = (err as Error)?.message ? `${err.message}` : 'Failed to set exception breakpoints.';
             toSend.forEach(bp => updates.set(bp.id, { verified: false, message }));
         }
-        this.breakpoints.updateSessionData(this.id, this.capabilities, updates);
+        this.updateBreakpointSessionData(updates);
     }
 
     protected async sendFunctionBreakpoints(affectedUri: URI): Promise<void> {
@@ -822,7 +841,7 @@ export class DebugSession implements CompositeTreeElement {
             this.logger.warn(`Could not handle function breakpoints: ${message}, disabling...`);
             enabled.forEach(b => updates.set(b.id, { verified: false, message }));
         }
-        this.breakpoints.updateSessionData(this.id, this.capabilities, updates);
+        this.updateBreakpointSessionData(updates);
     }
 
     protected async sendSourceBreakpoints(affectedUri: URI, sourceModified?: boolean): Promise<void> {
@@ -856,7 +875,7 @@ export class DebugSession implements CompositeTreeElement {
                 enabled.forEach(b => updates.set(b.id, { verified: false, message }));
             }
         }
-        this.breakpoints.updateSessionData(this.id, this.capabilities, updates);
+        this.updateBreakpointSessionData(updates);
     }
 
     protected async sendInstructionBreakpoints(): Promise<void> {
@@ -874,7 +893,7 @@ export class DebugSession implements CompositeTreeElement {
         } catch {
             enabled.forEach(breakpoint => updates.set(breakpoint.id, { verified: false }));
         }
-        this.breakpoints.updateSessionData(this.id, this.capabilities, updates);
+        this.updateBreakpointSessionData(updates);
     }
 
     protected async sendDataBreakpoints(): Promise<void> {
@@ -890,7 +909,29 @@ export class DebugSession implements CompositeTreeElement {
         } catch {
             enabled.forEach(breakpoint => updates.set(breakpoint.id, { verified: false }));
         }
+        this.updateBreakpointSessionData(updates);
+    }
+
+    /**
+     * Updates the breakpoints with the response of the debug adapter, then applies the `changed` events that were
+     * handled before this response gave their breakpoints an id.
+     */
+    protected updateBreakpointSessionData(updates: Map<string, DebugProtocol.Breakpoint>): void {
         this.breakpoints.updateSessionData(this.id, this.capabilities, updates);
+        if (!this.pendingBreakpointChanges.size) {
+            return;
+        }
+        const changes = new Map<string, DebugProtocol.Breakpoint>();
+        for (const [id, raw] of this.pendingBreakpointChanges) {
+            const breakpoint = this.findBreakpoint(b => b.getIdForSession(this.id) === id);
+            if (breakpoint) {
+                changes.set(breakpoint.id, raw);
+                this.pendingBreakpointChanges.delete(id);
+            }
+        }
+        if (changes.size) {
+            this.breakpoints.updateSessionData(this.id, this.capabilities, changes);
+        }
     }
 
     protected *getAffectedUris(uri?: URI): IterableIterator<URI> {
