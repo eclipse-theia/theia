@@ -79,7 +79,6 @@ export const chatViewPreferenceSchema: PreferenceSchema = {
         [CHAT_VIEW_CONVERSATION_OVERVIEW_ENABLED]: {
             type: 'boolean',
             default: true,
-            restricted: false,
             description: nls.localize(
                 'theia/ai/chat-ui/conversationOverviewEnabled',
                 'Controls whether the conversation overview is shown next to the scrollbar of the chat view. ' +
