@@ -257,6 +257,9 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
     /** Deprecated `agents/` directories already reported by {@link warnIfDeprecatedCustomAgentScope}. */
     protected readonly warnedDeprecatedCustomAgentDirectories = new Set<string>();
 
+    /** Templates already reported by {@link warnAboutNameBasedPromptTemplates}. */
+    protected readonly warnedNameBasedPromptTemplates = new Set<string>();
+
     @postConstruct()
     protected init(): void {
         this.preferences.onPreferenceChanged(event => {
@@ -1569,7 +1572,43 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
             this.warnIfDeprecatedCustomAgentScope(scope, found);
             await this.warnIfLegacyCustomAgentsFile(scope);
         }
-        return Array.from(agentsById.values());
+        const agents = Array.from(agentsById.values());
+        this.warnAboutNameBasedPromptTemplates(agents);
+        return agents;
+    }
+
+    /**
+     * Logs a warning, once per file and session, for each `<name>_prompt*.prompttemplate` outside
+     * an agent folder, e.g. in the global prompt-templates directory, that used to customize a custom
+     * agent's prompt. Since the prompt id is derived from the agent id instead of its name, such a
+     * file no longer applies when the name differs from the id.
+     */
+    protected warnAboutNameBasedPromptTemplates(agents: CustomAgentDescription[]): void {
+        for (const agent of agents) {
+            const legacyPromptId = `${agent.name}_prompt`;
+            const promptId = this.getCustomAgentPromptId(agent.id);
+            if (legacyPromptId === promptId) {
+                continue;
+            }
+            for (const customization of this.allCustomizations.values()) {
+                if (!customization.id.startsWith(legacyPromptId) || customization.id.startsWith(promptId)
+                    || this.isInCustomAgentFolder(new URI(customization.sourceUri))
+                    || this.warnedNameBasedPromptTemplates.has(customization.sourceUri)) {
+                    continue;
+                }
+                this.warnedNameBasedPromptTemplates.add(customization.sourceUri);
+                this.logger.warn(
+                    `'${customization.sourceUri}' no longer applies to the custom agent '${agent.id}': its prompt id is now '${promptId}' ` +
+                    `instead of '${legacyPromptId}'. To keep using it, move its content to '${CUSTOM_AGENTS_DIRECTORY}/${agent.id}/', ` +
+                    `into the body of '${CUSTOM_AGENT_FILE_NAME}' or as a prompt variant.`
+                );
+            }
+        }
+    }
+
+    /** Whether the given file lies directly in an `agents/<id>/` folder. */
+    protected isInCustomAgentFolder(fileURI: URI): boolean {
+        return fileURI.parent.parent.path.base === CUSTOM_AGENTS_DIRECTORY;
     }
 
     /**

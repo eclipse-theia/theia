@@ -909,6 +909,9 @@ describe('DefaultPromptFragmentCustomizationService - custom agent prompt overri
         async fireFileChanges(scope: URI, changes: FileChange[]): Promise<void> {
             await this.handleTemplateDirectoryChanges(new FileChangesEvent(changes), scope, 2, CustomizationSource.FOLDER, true);
         }
+        addLooseTemplate(uri: URI, fragmentId: string): void {
+            this.addTemplate(this.activeCustomizations, fragmentId, 'loose', uri.toString(), this.allCustomizations, 1, CustomizationSource.CUSTOMIZED);
+        }
     }
 
     const agents = new URI('file:///ws/.agents');
@@ -1000,6 +1003,48 @@ describe('DefaultPromptFragmentCustomizationService - custom agent prompt overri
             fileService.write(agentFolder(prompts, 'old').resolve('prompt.prompttemplate'), 'overridden');
 
             expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.true;
+        });
+    });
+
+    describe('name-based templates outside the agent folder', () => {
+        const globalDir = new URI('file:///global/prompt-templates');
+        const nameBasedWarnings = (): string[] => warnings.filter(w => w.includes('no longer applies'));
+
+        it('warns once per loose <name>_prompt template that no longer applies after the prompt id change', async () => {
+            service.addLooseTemplate(globalDir.resolve('Foo_prompt.prompttemplate'), 'Foo_prompt');
+            service.addLooseTemplate(globalDir.resolve('Foo_prompt_terse.prompttemplate'), 'Foo_prompt_terse');
+
+            await service.getCustomAgents();
+            await service.getCustomAgents();
+
+            expect(nameBasedWarnings()).to.have.lengthOf(2);
+            expect(nameBasedWarnings()[0]).to.include(globalDir.resolve('Foo_prompt.prompttemplate').toString()).and.include('foo_prompt');
+        });
+
+        it('does not warn about templates inside the agent folder', async () => {
+            fileService.write(fooFolder.resolve('Foo_prompt_terse.prompttemplate'), 'terse');
+            await service.loadAgentFolderCustomizations(agents);
+
+            await service.getCustomAgents();
+
+            expect(nameBasedWarnings()).to.be.empty;
+        });
+
+        it('does not warn when the agent name equals its id, since the template still applies', async () => {
+            fileService.write(fooMd, agentFile('foo'));
+            service.addLooseTemplate(globalDir.resolve('foo_prompt.prompttemplate'), 'foo_prompt');
+
+            await service.getCustomAgents();
+
+            expect(nameBasedWarnings()).to.be.empty;
+        });
+
+        it('does not warn about templates of other agents', async () => {
+            service.addLooseTemplate(globalDir.resolve('Bar_prompt.prompttemplate'), 'Bar_prompt');
+
+            await service.getCustomAgents();
+
+            expect(nameBasedWarnings()).to.be.empty;
         });
     });
 
