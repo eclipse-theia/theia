@@ -14,7 +14,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { Container, inject, injectable, interfaces, named } from '@theia/core/shared/inversify';
+import { Container, inject, injectable, interfaces, named, unmanaged } from '@theia/core/shared/inversify';
 import { Disposable, ILogger, URI } from '@theia/core';
 import { EditorPreferences } from '@theia/editor/lib/common/editor-preferences';
 import * as monaco from '@theia/monaco-editor-core';
@@ -40,7 +40,7 @@ export class MultiDiffEditorWidgetFactory {
     protected readonly editorPreferences: EditorPreferences;
 
     constructor(
-        protected readonly container: interfaces.Container,
+        @unmanaged() protected readonly container: interfaces.Container,
     ) { }
 
     createMultiDiffEditor(uri: URI): MultiDiffEditor {
@@ -159,7 +159,7 @@ export class MultiDiffEditorWidgetFactory {
                 let target = options;
                 for (let i = 0; i < parts.length - 1; i++) {
                     const part = parts[i];
-                    if (typeof target[part] !== 'object' || target[part] === null) {
+                    if (typeof target[part] !== 'object' || target[part] === undefined) {
                         target[part] = {};
                     }
                     target = target[part] as Record<string, unknown>;
