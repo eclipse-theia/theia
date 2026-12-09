@@ -20,6 +20,8 @@
  * @param targetUrl - The URL to check against the no_proxy rules.
  * @param noProxyValue - A comma-separated list of no_proxy rules.
  * @returns `true` if the target URL should bypass the proxy, `false` otherwise.
+ * @deprecated The proxy bypass is decided per request by the fetch function of `createProxyFetch`
+ * from `@theia/ai-core/lib/node`, which takes the `noProxy` hosts.
  */
 export function shouldBypassProxy(targetUrl: string | undefined, noProxyValue: string | undefined): boolean {
     if (!targetUrl || !noProxyValue) {
