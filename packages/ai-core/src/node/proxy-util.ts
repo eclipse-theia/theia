@@ -30,7 +30,7 @@ export interface ProxyFetchOptions {
 /**
  * Creates a custom fetch function that routes requests through the given HTTP proxy or, without it, the proxy of the
  * `HTTP_PROXY` or `HTTPS_PROXY` environment variable, and/or applies a configurable undici request timeout.
- * Requests to the hosts of `noProxy` and of the `no_proxy` environment variable bypass the proxy.
+ * Requests to the hosts of `noProxy` or, without it, of the `no_proxy` environment variable bypass the proxy.
  * The decision is made per request, so it covers redirects as well.
  * Returns `undefined` if neither a proxy nor a timeout is configured (in which case the global `fetch` with its
  * defaults should be used).

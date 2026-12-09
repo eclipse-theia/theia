@@ -166,16 +166,21 @@ describe('proxy', () => {
                 expect(tunnels).to.be.empty;
             });
 
-            it('should combine the noProxy option with the NO_PROXY env variable', async () => {
-                const env = { NO_PROXY: `other.${proxiedHost}` };
-                const options = { proxyUrl: proxyURL, noProxy: [proxiedHost] };
-                await requestFailing(`http://${proxiedHost}/`, env, options);
+            it('should ignore the NO_PROXY env variable when the noProxy option is set', async () => {
+                const env = { NO_PROXY: proxiedHost };
+                const options = { proxyUrl: proxyURL, noProxy: [`other.${proxiedHost}`] };
+                await request(`http://${proxiedHost}/`, env, options);
                 await requestFailing(`http://other.${proxiedHost}/`, env, options);
+                expect(tunnels).to.deep.equal([`${proxiedHost}:80`]);
+            });
+
+            it('should bypass the proxy for hosts of the NO_PROXY env variable when the noProxy option is empty', async () => {
+                await requestFailing(`http://${proxiedHost}/`, { NO_PROXY: proxiedHost }, { proxyUrl: proxyURL, noProxy: [' '] });
                 expect(tunnels).to.be.empty;
             });
 
             it('should bypass the proxy for all hosts when the rules contain `*`', async () => {
-                await requestFailing(`http://${proxiedHost}/`, { NO_PROXY: 'example.com' }, { proxyUrl: proxyURL, noProxy: ['*'] });
+                await requestFailing(`http://${proxiedHost}/`, {}, { proxyUrl: proxyURL, noProxy: ['example.com', '*'] });
                 expect(tunnels).to.be.empty;
             });
 
