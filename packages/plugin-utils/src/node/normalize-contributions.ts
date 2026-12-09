@@ -142,9 +142,11 @@ export function isRawLocalization(entry: unknown): entry is RawLocalization {
     return isObject(entry) && typeof entry.languageId === 'string';
 }
 
-function toCustomEditorPriority(priority: string | undefined): CustomEditorPriority {
-    if (priority === CustomEditorPriority.option || priority === CustomEditorPriority.builtin) {
-        return priority;
+function toCustomEditorPriority(priority: RawCustomEditor['priority']): CustomEditorPriority {
+    // Theia opens custom editors only in place of text editors, so the priority for diff editors is not used
+    const value = isObject(priority) ? priority.textEditor : priority;
+    if (value === CustomEditorPriority.option || value === CustomEditorPriority.builtin) {
+        return value;
     }
     return CustomEditorPriority.default;
 }

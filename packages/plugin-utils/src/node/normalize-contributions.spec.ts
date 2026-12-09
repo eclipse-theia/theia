@@ -15,7 +15,9 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { CustomEditorPriority, type GrammarsContribution, type PluginPackageView, type PluginUiTheme, type WalkthroughContribution } from '../common/contribution-types.js';
+import {
+    CustomEditorPriority, type GrammarsContribution, type PluginPackageView, type PluginUiTheme, type RawCustomEditor, type WalkthroughContribution
+} from '../common/contribution-types.js';
 import { PreferenceScope } from '../common/protocol-shims.js';
 import {
     deriveDefaultForType,
@@ -25,6 +27,7 @@ import {
     readColors,
     readCommand,
     readConfiguration,
+    readCustomEditor,
     readCustomEditors,
     readDebuggers,
     readIconThemes,
@@ -979,6 +982,16 @@ describe('normalize-contributions', () => {
 
             expect(readWalkthroughs(ctx.plugin, ctx)).to.be.undefined;
             expect(warnings).to.have.lengthOf(1);
+        });
+    });
+
+    describe('readCustomEditor', () => {
+        it('should read the priority for text editors of the object form', () => {
+            const read = (priority: RawCustomEditor['priority']) => readCustomEditor({ viewType: 'sample.editor', displayName: 'Editor', priority }).priority;
+            expect(read({ textEditor: 'option', diffEditor: 'explicit' })).to.equal(CustomEditorPriority.option);
+            expect(read({ diffEditor: 'option' })).to.equal(CustomEditorPriority.default);
+            expect(read(CustomEditorPriority.builtin)).to.equal(CustomEditorPriority.builtin);
+            expect(read(undefined)).to.equal(CustomEditorPriority.default);
         });
     });
 });

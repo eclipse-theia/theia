@@ -188,7 +188,18 @@ export interface PluginPackageCustomEditor {
     viewType: string;
     displayName: string;
     selector?: CustomEditorSelector[];
-    priority?: CustomEditorPriority;
+    /**
+     * Either the priority for all editors, or separate priorities for text and diff editors.
+     */
+    priority?: CustomEditorPriority | PluginPackageCustomEditorPriorities;
+}
+
+/**
+ * The priorities of a custom editor for text and diff editors, e.g. `{ "textEditor": "option", "diffEditor": "explicit" }`.
+ */
+export interface PluginPackageCustomEditorPriorities {
+    textEditor?: string;
+    diffEditor?: string;
 }
 
 export interface CustomEditorSelector {
