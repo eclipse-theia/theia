@@ -584,9 +584,18 @@ export class WebviewWidget extends BaseWidget implements StatefulWidget, Extract
      * reading it resolves the segment, e.g. `fetch` reads `http://host/root/../other` as `http://host/other`.
      */
     protected isInResourceRoot(root: URI, resource: URI): boolean {
-        return root.scheme === resource.scheme
-            && root.authority.toLowerCase() === resource.authority.toLowerCase()
-            && !this.hasDotSegment(resource)
+        if (root.scheme !== resource.scheme || this.hasDotSegment(resource)) {
+            return false;
+        }
+        if (resource.scheme === Schemes.http || resource.scheme === Schemes.https) {
+            // Compare the same URL representation used by FetchFileSystemProvider.
+            const rootUrl = new URL(root.toString(true));
+            const resourceUrl = new URL(resource.toString(true));
+            const rootPath = rootUrl.pathname;
+            return rootUrl.origin === resourceUrl.origin
+                && (resourceUrl.pathname === rootPath || resourceUrl.pathname.startsWith(rootPath.endsWith('/') ? rootPath : rootPath + '/'));
+        }
+        return root.authority.toLowerCase() === resource.authority.toLowerCase()
             && root.path.isEqualOrParent(resource.path);
     }
 

@@ -40,7 +40,7 @@ export class FetchFileSystemProvider implements FileSystemProvider {
     async readFile(resource: URI): Promise<Uint8Array> {
         let response: Response;
         try {
-            response = await fetch(resource.toString(true));
+            response = await fetch(new URL(resource.toString(true)).href);
         } catch (error) {
             throw createFileSystemProviderError(error, FileSystemProviderErrorCode.Unknown);
         }

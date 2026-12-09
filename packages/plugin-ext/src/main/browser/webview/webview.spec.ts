@@ -145,6 +145,20 @@ describe('WebviewWidget', () => {
         expect(loaded.reads.map(read => read.uri)).to.deep.equal(['file:///home/user/project/.media/style.css']);
     });
 
+    it('compares HTTP roots using the canonical origin', async () => {
+        const loaded = await loadResource(['https://example.com:443/media'], '/https//example.com/media/style.css');
+
+        expect(loaded.status).to.equal(200);
+        expect(loaded.reads).to.deep.equal([{ uri: 'https://example.com/media/style.css', etag: undefined }]);
+    });
+
+    it('does not serve a resource in a sibling HTTP directory', async () => {
+        const loaded = await loadResource(['https://example.com/media'], '/https//example.com/media-other/style.css');
+
+        expect(loaded.status).to.equal(404);
+        expect(loaded.reads).to.be.empty;
+    });
+
     it('serves an http resource under its root without the resource cache', async () => {
         const loaded = await loadResource(['http://localhost:3000/hostedPlugin/acme_sample'], '/http//localhost:3000/hostedPlugin/acme_sample/media/style.css');
 
