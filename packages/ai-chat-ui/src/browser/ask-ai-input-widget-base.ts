@@ -40,6 +40,7 @@ export abstract class AskAIInputWidgetBase extends AIChatInputWidget {
         this.id = this.widgetId;
 
         const noOp = () => { };
+        // We need to set those values here, otherwise the widget will throw an error
         this.onUnpin = noOp;
         this.onCancel = noOp;
         this.onDeleteChangeSet = noOp;
@@ -80,6 +81,11 @@ export abstract class AskAIInputWidgetBase extends AIChatInputWidget {
         this.handleCancel();
     }
 
+    /**
+     * Override to detect receiving agent without requiring a chat session.
+     * This implementation bypasses the session-based pinned agent logic since
+     * Ask AI dialogs are ephemeral and don't support agent pinning.
+     */
     protected override async updateReceivingAgent(): Promise<void> {
         if (!this.editorRef || !this._chatModel) {
             if (this.receivingAgent !== undefined) {

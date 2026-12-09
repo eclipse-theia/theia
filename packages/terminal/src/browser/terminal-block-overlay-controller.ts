@@ -17,13 +17,13 @@
 import { Disposable, DisposableCollection } from '@theia/core';
 import { nls } from '@theia/core/lib/common/nls';
 import { IMarker, Terminal } from 'xterm';
-import { TerminalBlock, TerminalBlockBoundary, TerminalWidget } from './base/terminal-widget.js';
+import { TerminalBlock, TerminalBlockBoundary } from './base/terminal-widget.js';
 import { inject, injectable } from '@theia/core/shared/inversify';
 
 export const TerminalBlockOverlayOptions = Symbol('TerminalBlockOverlayOptions');
 export interface TerminalBlockOverlayOptions {
     readonly term: Terminal;
-    readonly renderBlockMenu: (event: MouseEvent, block: TerminalBlock, term: TerminalWidget) => void;
+    readonly renderBlockMenu: (event: MouseEvent, block: TerminalBlock) => void;
 }
 
 export interface TerminalBlockOverlay {
@@ -43,11 +43,10 @@ export type TerminalBlockOverlayControllerFactory =
 @injectable()
 export class TerminalBlockOverlayController implements Disposable {
     protected readonly term: Terminal;
-    protected readonly renderBlockMenu: (event: MouseEvent, block: TerminalBlock, term: TerminalWidget) => void;
+    protected readonly renderBlockMenu: (event: MouseEvent, block: TerminalBlock) => void;
 
     protected container: HTMLElement | undefined;
     protected readonly blockOverlays: TerminalBlockOverlay[] = [];
-    protected markerMap = new WeakMap<TerminalBlock, Record<TerminalBlockBoundary, IMarker | undefined>>();
     protected readonly toDispose = new DisposableCollection();
     protected pendingOverlayUpdate = false;
     protected enabled = true;
@@ -74,6 +73,8 @@ export class TerminalBlockOverlayController implements Disposable {
 
         this.toDispose.push(this.term.onResize(() => this.update()));
         this.toDispose.push(this.term.buffer.onBufferChange(() => this.update()));
+        // Trimming a full scrollback moves the lines without scrolling the viewport element
+        this.toDispose.push(this.term.onScroll(() => this.update()));
 
         const viewport = this.term.element.querySelector('.xterm-viewport');
         if (viewport) {
@@ -105,44 +106,29 @@ export class TerminalBlockOverlayController implements Disposable {
 
     /**
      * Registers a completed terminal block so its overlay can be rendered and tracked.
+     * Takes ownership of the markers and disposes them if the block is not tracked.
      */
-    addBlock(block: TerminalBlock, term: TerminalWidget, commandStartMarker: IMarker | undefined, endMarker: IMarker | undefined): void {
-        if (this.disposed || !this.enabled) {
+    addBlock(block: TerminalBlock, startMarker: IMarker, endMarker: IMarker): void {
+        if (this.enabled) {
+            this.initialize();
+        }
+        if (this.disposed || !this.enabled || !this.container || startMarker.isDisposed || endMarker.isDisposed) {
+            startMarker.dispose();
+            endMarker.dispose();
             return;
         }
-        this.initialize();
-        if (!commandStartMarker || commandStartMarker.isDisposed || !endMarker || endMarker.isDisposed || !this.container) {
-            return;
-        }
-
-        const currentAbsLine = this.term.buffer.active.baseY + this.term.buffer.active.cursorY;
-        const trackStart = this.term.registerMarker(commandStartMarker.line - currentAbsLine);
-        const trackEnd = this.term.registerMarker(endMarker.line - currentAbsLine);
-
-        if (!trackStart || !trackEnd) {
-            trackStart?.dispose();
-            trackEnd?.dispose();
-            return;
-        }
-
-        this.markerMap.set(block,
-            {
-                [TerminalBlockBoundary.Top]: trackStart,
-                [TerminalBlockBoundary.Bottom]: trackEnd
-            }
-        );
 
         const overlay = document.createElement('div');
         overlay.classList.add('terminal-command-overlay');
         overlay.style.display = 'none';
-        overlay.appendChild(this.createButton(block, term, overlay));
+        overlay.appendChild(this.createButton(block, overlay));
         this.container.appendChild(overlay);
 
-        this.blockOverlays.push({ element: overlay, startMarker: trackStart, endMarker: trackEnd, block: block });
+        this.blockOverlays.push({ element: overlay, startMarker, endMarker, block });
         this.update();
     }
 
-    protected createButton(block: TerminalBlock, term: TerminalWidget, overlay: HTMLElement): HTMLElement {
+    protected createButton(block: TerminalBlock, overlay: HTMLElement): HTMLElement {
         const button = document.createElement('button');
         button.classList.add('terminal-block-actions-button', 'codicon', 'codicon-ellipsis');
         const blockActionsLabel = nls.localize('theia/terminal/blockActions', 'Terminal Block Actions');
@@ -153,7 +139,7 @@ export class TerminalBlockOverlayController implements Disposable {
         button.addEventListener('click', event => {
             event.stopPropagation();
             event.preventDefault();
-            this.renderBlockMenu(event, block, term);
+            this.renderBlockMenu(event, block);
         });
         return button;
     }
@@ -179,20 +165,13 @@ export class TerminalBlockOverlayController implements Disposable {
      * Scrolls the terminal viewport to the requested boundary of a previously registered block.
      */
     scrollToBoundary(block: TerminalBlock, boundary: TerminalBlockBoundary): void {
-        const markers = this.markerMap.get(block);
-        if (!markers) {
+        const blockOverlay = this.blockOverlays.find(candidate => candidate.block === block);
+        if (!blockOverlay || blockOverlay.startMarker.isDisposed || blockOverlay.endMarker.isDisposed) {
             return;
         }
+        const { startMarker, endMarker } = blockOverlay;
         if (boundary === TerminalBlockBoundary.Top) {
-            const marker = markers[TerminalBlockBoundary.Top];
-            if (marker) {
-                this.term.scrollToLine(marker.line);
-            }
-            return;
-        }
-        const startMarker = markers[TerminalBlockBoundary.Top];
-        const endMarker = markers[TerminalBlockBoundary.Bottom];
-        if (!startMarker || !endMarker) {
+            this.term.scrollToLine(startMarker.line);
             return;
         }
         const lastBlockLine = Math.max(startMarker.line, endMarker.line - 1);
@@ -214,7 +193,6 @@ export class TerminalBlockOverlayController implements Disposable {
                 endMarker.dispose();
             }
         }
-        this.markerMap = new WeakMap<TerminalBlock, Record<TerminalBlockBoundary, IMarker | undefined>>();
         this.blockOverlays.length = 0;
     }
 
@@ -242,10 +220,9 @@ export class TerminalBlockOverlayController implements Disposable {
         const viewportY = this.term.buffer.active.viewportY;
         const termHeight = this.term.rows * rowHeight;
         for (let i = this.blockOverlays.length - 1; i >= 0; i--) {
-            const { element, startMarker, endMarker, block } = this.blockOverlays[i];
+            const { element, startMarker, endMarker } = this.blockOverlays[i];
             if (startMarker.isDisposed || endMarker.isDisposed) {
                 element.remove();
-                this.markerMap.delete(block);
                 this.blockOverlays.splice(i, 1);
                 continue;
             }
