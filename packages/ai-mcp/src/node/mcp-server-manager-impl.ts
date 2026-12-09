@@ -264,7 +264,7 @@ export class MCPServerManagerImpl implements MCPServerManager {
     }
 
     protected credentialScopeKey(description: RemoteMCPServerDescription): string {
-        // Reuse the shared `deriveCredentialScope` so this check matches the factory/store keystore key exactly.
+        // Compare the same normalized resource URL used to look up that server's credentials.
         return deriveCredentialScope(description.serverUrl, description.oauth ?? {});
     }
 

@@ -114,7 +114,7 @@ export class MCPOAuthClientProvider implements OAuthClientProvider {
     async tokens(): Promise<OAuthTokens | undefined> {
         // Asymmetry with hasUnexpiredAccessToken (autostart gate) is deliberate: this read path reports
         // literal remaining lifetime (clamped to >= 0). The SDK has its own clock-skew logic on the
-        // runtime path; MCP_OAUTH_TOKEN_EXPIRY_BUFFER_MS belongs to the autostart decision only.
+        // runtime path; the credential store's expiry buffer applies only to autostart.
         const storedTokens = await this.credentialStore.read(this.serverName, this.credentialScope, 'tokens');
         if (!storedTokens) {
             return undefined;
