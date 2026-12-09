@@ -23,6 +23,7 @@ import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { LIST_CHAT_CONTEXT_FUNCTION_ID, RESOLVE_CHAT_CONTEXT_FUNCTION_ID } from '../common/context-functions.js';
 import { TASK_CONTEXT_SUMMARY_VARIABLE_ID } from '../common/context-variables.js';
+import { GET_TASK_CONTEXT_FUNCTION_ID } from '../common/task-context-function-ids.js';
 import { TheiaAgent } from './theia-agent.js';
 
 class TestTheiaAgent extends TheiaAgent {
@@ -46,15 +47,20 @@ describe('TheiaAgent', () => {
     it('uses its own system prompt with the coding model and shared project context', () => {
         const agent = new TestTheiaAgent();
         expect(agent.languageModelRequirements).to.deep.equal([{ purpose: 'chat', identifier: 'default/code' }]);
-        expect(agent.defaultPrompt?.id).to.equal('generic-editor-system');
+        expect(agent.defaultPrompt?.id).to.equal('theia-system');
         expect(agent.defaultPrompt?.template).to.contain(`{{prompt:${AGENTS_MD_PROMPT_FRAGMENT_ID}}}`);
     });
 
     it('exposes tools for reading attached task contexts without embedding them in the system prompt', () => {
         const { defaultPrompt } = new TestTheiaAgent();
+        expect(defaultPrompt?.template).to.contain(`~{${GET_TASK_CONTEXT_FUNCTION_ID}}`);
         expect(defaultPrompt?.template).to.contain(`~{${LIST_CHAT_CONTEXT_FUNCTION_ID}}`);
         expect(defaultPrompt?.template).to.contain(`~{${RESOLVE_CHAT_CONTEXT_FUNCTION_ID}}`);
         expect(defaultPrompt?.template).not.to.contain(`{{${TASK_CONTEXT_SUMMARY_VARIABLE_ID}}}`);
+    });
+
+    it('is tagged as Alpha', () => {
+        expect(new TheiaAgent().tags).to.include('Alpha');
     });
 
     it('enables only shell execution and memory by default', () => {

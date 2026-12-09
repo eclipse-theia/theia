@@ -28,7 +28,6 @@ import {
     LIST_TASK_CONTEXTS_FUNCTION_ID,
     REWRITE_TASK_CONTEXT_FUNCTION_ID
 } from '../common/task-context-function-ids.js';
-import { LIST_CHAT_CONTEXT_FUNCTION_ID } from '../common/context-functions.js';
 
 @injectable()
 export class CreateTaskContextFunction implements ToolProvider {
@@ -102,9 +101,9 @@ export class GetTaskContextFunction implements ToolProvider {
             id: GetTaskContextFunction.ID,
             name: GetTaskContextFunction.ID,
             description: 'Read a stored task context, such as an implementation plan. Pass the stored ID when known, including IDs returned by a delegate. ' +
-                `If no ID is known, prefer a relevant attachment found through ${LIST_CHAT_CONTEXT_FUNCTION_ID}, when available, over the session fallback. ` +
-                'Use a relevant plan as your roadmap. Explain any deviations before acting on them and summarize them in your final report. ' +
-                'Re-read by ID before editing the plan or if it may have changed since you last read it.',
+                'If a relevant plan exists, read it before planning or exploring the task and use it as your roadmap instead of re-exploring. ' +
+                'Explain any deviations before acting on them and summarize them in your final report. ' +
+                'Read the latest version before editing the plan or resuming work, as the user may have edited it directly.',
             parameters: {
                 type: 'object',
                 properties: {

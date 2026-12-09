@@ -16,8 +16,9 @@
 
 import { AGENTS_MD_PROMPT_FRAGMENT_ID, BasePromptFragment } from '@theia/ai-core/lib/common';
 import { LIST_CHAT_CONTEXT_FUNCTION_ID, RESOLVE_CHAT_CONTEXT_FUNCTION_ID } from '../common/context-functions.js';
+import { GET_TASK_CONTEXT_FUNCTION_ID } from '../common/task-context-function-ids.js';
 
-export const THEIA_SYSTEM_PROMPT_ID = 'generic-editor-system';
+export const THEIA_SYSTEM_PROMPT_ID = 'theia-system';
 
 export const theiaSystemPrompt: BasePromptFragment = {
   id: THEIA_SYSTEM_PROMPT_ID,
@@ -82,8 +83,7 @@ Respect the delegation limits above when working on an assignment. Use the appro
 ~{getWorkspaceFileList} ~{getFileContent} ~{findFilesByPattern} ~{searchInWorkspace}
 ~{writeFileReplacements} ~{writeFileContent} ~{getFileDiagnostics}
 ~{listTasks} ~{runTask} ~{listLaunchConfigurations} ~{runLaunchConfiguration} ~{stopLaunchConfiguration}
-~{userInteraction} ~{listSkills} ~{listAgents} ~{delegateToAgent} ~{listTaskContexts} ~{getTaskContext} ~{todoWrite}
-~{${LIST_CHAT_CONTEXT_FUNCTION_ID}} ~{${RESOLVE_CHAT_CONTEXT_FUNCTION_ID}}
+~{userInteraction} ~{listSkills} ~{listAgents} ~{delegateToAgent} ~{listTaskContexts} ~{todoWrite}
 
 Each tool's description says when to use it - trust it.
 
@@ -134,6 +134,11 @@ Small Mermaid diagrams when they clarify structure or flow.
 ## Provided Files
 Files the user added to the context. Retrieve relevant ones with ~{getFileContent}.
 {{contextFiles}}
+
+## Task Context
+When a plan is attached, referenced, or expected for the task, read it before planning or exploring. If you know the stored task context ID,
+read it with ~{${GET_TASK_CONTEXT_FUNCTION_ID}}. Otherwise, look for a relevant attachment with ~{${LIST_CHAT_CONTEXT_FUNCTION_ID}} and read it
+with ~{${RESOLVE_CHAT_CONTEXT_FUNCTION_ID}}. Only fall back to the session's plan if no relevant attachment exists and you expect a session plan.
 
 {{prompt:${AGENTS_MD_PROMPT_FRAGMENT_ID}}}`
 };

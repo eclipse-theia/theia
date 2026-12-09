@@ -29,7 +29,8 @@ export class TheiaAgent extends AbstractStreamParsingChatAgent {
     readonly id = TheiaAgentId;
     readonly name = TheiaAgentId;
     override iconClass = 'codicon codicon-chat-sparkle';
-    override description = nls.localize('theia/ai/ide/genericEditorAgent/description',
+    override tags: string[] = [...this.tags, 'Alpha'];
+    override description = nls.localize('theia/ai/ide/theiaAgent/description',
         'A general-purpose editing agent that follows project instructions, loads relevant skills, and delegates to specialists when useful.');
     readonly languageModelRequirements: LanguageModelRequirement[] = [{ purpose: 'chat', identifier: 'default/code' }];
     protected readonly defaultLanguageModelPurpose = 'chat';
