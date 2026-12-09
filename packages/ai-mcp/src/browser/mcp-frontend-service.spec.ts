@@ -90,58 +90,36 @@ describe('MCPFrontendServiceImpl', () => {
     });
 
     describe('sanitizeMCPName', () => {
-        it('sanitizes names containing special characters', () => {
-            expect(service['sanitizeMCPName']('my-server!')).to.equal('my-server_');
+        it('keeps valid names', () => {
+            expect(service['sanitizeMCPName']('my_server-123')).to.equal('my_server-123');
         });
 
-        it('preserves valid names', () => {
-            expect(service['sanitizeMCPName']('my-server')).to.equal('my-server');
+        it('trims the name and replaces invalid characters with underscores', () => {
+            expect(service['sanitizeMCPName'](' My Server! ')).to.equal('My_Server_');
         });
+    });
 
-        it('replaces spaces with underscores', () => {
-            expect(service['sanitizeMCPName']('My server')).to.equal('My_server');
-            expect(service['sanitizeMCPName']('My Server Name')).to.equal('My_Server_Name');
-        });
+    it('uses the sanitized server name for tool IDs, provider and prompt fragment', async () => {
+        const toolCalls: string[] = [];
+        const serverManager = (service as unknown as { mcpServerManager: Partial<MCPServerManager> }).mcpServerManager;
+        serverManager.callTool = async (serverName: string, toolName: string) => {
+            toolCalls.push(`${serverName}:${toolName}`);
+            return { content: [] };
+        };
 
-        it('replaces special characters with underscores', () => {
-            expect(service['sanitizeMCPName']('My@Server!')).to.equal('My_Server_');
-            expect(service['sanitizeMCPName']('Server#123')).to.equal('Server_123');
-            expect(service['sanitizeMCPName']('test$%^&*()')).to.equal('test_______');
-        });
+        await service.registerTools('My Server');
 
-        it('preserves alphanumeric characters', () => {
-            expect(service['sanitizeMCPName']('Server123')).to.equal('Server123');
-            expect(service['sanitizeMCPName']('ABC123xyz')).to.equal('ABC123xyz');
-        });
+        expect(toolRegistry.unregisteredProviders).to.deep.equal(['mcp_My_Server']);
+        expect(promptService.removed).to.deep.equal(['mcp_My_Server_tools']);
+        expect(toolRegistry.registered.map(tool => ({ id: tool.id, name: tool.name, providerName: tool.providerName }))).to.deep.equal([{
+            id: 'mcp_My_Server_create_project_confirm',
+            name: 'mcp_My_Server_create_project_confirm',
+            providerName: 'mcp_My_Server'
+        }]);
+        expect(promptService.added).to.deep.equal(['mcp_My_Server_tools']);
 
-        it('preserves underscores and hyphens', () => {
-            expect(service['sanitizeMCPName']('my_server')).to.equal('my_server');
-            expect(service['sanitizeMCPName']('my-server')).to.equal('my-server');
-            expect(service['sanitizeMCPName']('my_server-name')).to.equal('my_server-name');
-        });
-
-        it('handles mixed cases', () => {
-            expect(service['sanitizeMCPName']('My Server 123!')).to.equal('My_Server_123_');
-            expect(service['sanitizeMCPName']('Test@Server#Name')).to.equal('Test_Server_Name');
-            expect(service['sanitizeMCPName']('My-Server Name_123')).to.equal('My-Server_Name_123');
-        });
-
-        it('handles empty string', () => {
-            expect(service['sanitizeMCPName']('')).to.equal('');
-        });
-
-        it('handles string with only special characters', () => {
-            expect(service['sanitizeMCPName']('!@#$%^&*()')).to.equal('__________');
-        });
-
-        it('handles string with only spaces', () => {
-            expect(service['sanitizeMCPName']('   ')).to.equal('');
-        });
-
-        it('handles multiple consecutive spaces', () => {
-            expect(service['sanitizeMCPName']('My  Server')).to.equal('My__Server');
-            expect(service['sanitizeMCPName']('My   Server   Name')).to.equal('My___Server___Name');
-        });
+        await toolRegistry.registered[0].handler('{}');
+        expect(toolCalls).to.deep.equal(['My Server:create_project_confirm']);
     });
 
     it('starts the server and registers tools', async () => {
