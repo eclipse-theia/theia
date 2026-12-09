@@ -312,12 +312,45 @@ describe('ContentReplacerV2Impl', () => {
                 expect(result.errors).to.be.empty;
             });
 
-            it('should indent an exact match replacement whose first line is shallower than oldContent', () => {
+            it('should not indent an exact match replacement whose first line is shallower than oldContent', () => {
                 const originalContent = 'if x:\n    foo()\n';
                 const replacements: Replacement[] = [
                     { oldContent: '    foo()\n', newContent: 'if y:\n    bar()\nbaz()\n' }
                 ];
-                const expectedContent = 'if x:\n    if y:\n        bar()\n    baz()\n';
+                const expectedContent = 'if x:\nif y:\n    bar()\nbaz()\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should not indent an exact match replacement that unwraps an indented block', () => {
+                const originalContent = 'def f():\n    if x:\n        foo()\n    bar()\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '    if x:\n        foo()\n', newContent: '    foo()\n' }
+                ];
+                const expectedContent = 'def f():\n    foo()\n    bar()\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should not indent an exact match replacement that unwraps a block at column 0', () => {
+                const originalContent = 'if x:\n    a()\n    b()\nc()\n';
+                const replacements: Replacement[] = [
+                    { oldContent: 'if x:\n    a()\n    b()\n', newContent: 'a()\nb()\n' }
+                ];
+                const expectedContent = 'a()\nb()\nc()\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should not indent an exact match replacement that unwraps a try block', () => {
+                const originalContent = 'function f() {\n    try {\n        go();\n    } catch {}\n}\n';
+                const replacements: Replacement[] = [
+                    { oldContent: '    try {\n        go();\n    } catch {}\n', newContent: '    go();\n' }
+                ];
+                const expectedContent = 'function f() {\n    go();\n}\n';
                 const result = contentReplacer.applyReplacements(originalContent, replacements);
                 expect(result.updatedContent).to.equal(expectedContent);
                 expect(result.errors).to.be.empty;
@@ -340,17 +373,6 @@ describe('ContentReplacerV2Impl', () => {
                     { oldContent: '        a()\n    return y\n', newContent: '    return z\n' }
                 ];
                 const expectedContent = 'def f():\n    if x:\n    return z\n';
-                const result = contentReplacer.applyReplacements(originalContent, replacements);
-                expect(result.updatedContent).to.equal(expectedContent);
-                expect(result.errors).to.be.empty;
-            });
-
-            it('should indent an exact match replacement by the line of oldContent with the same text as its first line', () => {
-                const originalContent = 'def f():\n    if x:\n        a()\n    b()\n';
-                const replacements: Replacement[] = [
-                    { oldContent: '        a()\n    b()\n', newContent: '    a()\nb()\nc()\n' }
-                ];
-                const expectedContent = 'def f():\n    if x:\n        a()\n    b()\n    c()\n';
                 const result = contentReplacer.applyReplacements(originalContent, replacements);
                 expect(result.updatedContent).to.equal(expectedContent);
                 expect(result.errors).to.be.empty;

@@ -368,7 +368,7 @@ export class ContentReplacerV2Impl implements ContentReplacer {
 
     /**
      * Creates the text that replaces a match: `newContent` with the line endings of `content`.
-     * Its indentation is adjusted if the match ignored whitespace, or if `newContent` is indented less than `oldContent`.
+     * Its indentation is adjusted only if the match ignored whitespace.
      */
     private createReplacement(content: string, match: MatchInfo, strategy: MatchStrategy, oldContent: string, newContent: string): string {
         // Detect the line ending style from entire original content, not just the match
@@ -378,19 +378,13 @@ export class ContentReplacerV2Impl implements ContentReplacer {
         // Convert line endings in newContent to match original
         const newContentWithCorrectLineEndings = this.convertLineEndings(newContent, originalLineEnding);
 
-        const oldBaseIndent = this.getBaseIndentation(oldContent);
         if (strategy === 'exact' || strategy === 'normalized-line-endings') {
-            // `oldContent` matched with its whitespace, so `newContent` is indented like the file,
-            // unless the model left out the indentation of `newContent`
-            const newBaseIndent = this.getBaseIndentation(newContent);
-            const oldReferenceIndent = this.getReferenceIndentation(oldContent, newContent);
-            if (this.getIndentationWidth(newBaseIndent) < this.getIndentationWidth(oldReferenceIndent)) {
-                return this.adjustIndentation(oldReferenceIndent, newBaseIndent, oldContent, newContentWithCorrectLineEndings, originalLineEnding);
-            }
+            // `oldContent` matched with its whitespace, so `newContent` is indented like the file.
+            // A shallower `newContent` is not shifted, as it cannot be told apart from an intended dedent, e.g. unwrapping a block.
             return this.clearAddedWhitespaceLines(oldContent, newContentWithCorrectLineEndings, originalLineEnding);
         }
-        return this.adjustIndentation(this.getBaseIndentation(match.matchedContent), oldBaseIndent, oldContent, newContentWithCorrectLineEndings,
-            originalLineEnding);
+        return this.adjustIndentation(this.getBaseIndentation(match.matchedContent), this.getBaseIndentation(oldContent), oldContent,
+            newContentWithCorrectLineEndings, originalLineEnding);
     }
 
     /**
@@ -451,24 +445,6 @@ export class ContentReplacerV2Impl implements ContentReplacer {
     private getBaseIndentation(content: string): string {
         const firstLine = this.splitLines(content).find(line => line.trim().length > 0);
         return firstLine ? this.getIndentation(firstLine) : '';
-    }
-
-    /**
-     * Returns the indentation of `oldContent` that the first non-empty line of `newContent` corresponds to:
-     * that of the first line of `oldContent` with the same text, or else the smallest one of `oldContent`,
-     * as `newContent` may leave out the deeper lines `oldContent` starts with
-     */
-    private getReferenceIndentation(oldContent: string, newContent: string): string {
-        const oldLines = this.splitLines(oldContent).filter(line => line.trim().length > 0);
-        const newFirstLine = this.splitLines(newContent).find(line => line.trim().length > 0)?.trim();
-        const sameLine = oldLines.find(line => line.trim() === newFirstLine);
-        if (sameLine !== undefined) {
-            return this.getIndentation(sameLine);
-        }
-        return oldLines
-            .map(line => this.getIndentation(line))
-            .reduce<string | undefined>((smallest, indent) =>
-                smallest === undefined || this.getIndentationWidth(indent) < this.getIndentationWidth(smallest) ? indent : smallest, undefined) ?? '';
     }
 
     /**
