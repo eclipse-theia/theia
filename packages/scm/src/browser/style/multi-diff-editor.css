@@ -19,13 +19,6 @@
     width: 100%;
     position: relative;
     overflow: hidden;
-    --vscode-strokeThickness: 1px;
-    --vscode-spacing-size1: 4px;
-    --vscode-spacing-size2: 8px;
-    --vscode-spacing-size3: 12px;
-    --vscode-spacing-size4: 16px;
-    --vscode-cornerRadius-medium: 4px;
-    --vscode-fontWeight-semiBold: 600;
 }
 
 .theia-multi-diff-editor .multi-diff-resource-label {

@@ -22,6 +22,7 @@ FrontendApplicationConfigProvider.set({});
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { ILogger, URI } from '@theia/core';
+import { EditorPreferences } from '@theia/editor/lib/common/editor-preferences';
 import { LabelProvider, MessageLoop, Widget } from '@theia/core/lib/browser';
 import { Container } from '@theia/core/shared/inversify';
 import { MonacoTextModelService } from '@theia/monaco/lib/browser/monaco-text-model-service';
@@ -297,7 +298,11 @@ describe('Multi-Diff Editor', () => {
             container.bind(LabelProvider).toConstantValue(mockLabelProvider);
             const logger = { error: sinon.stub() } as unknown as ILogger;
 
-            const factory = new TestFactory(container, textModelService, logger);
+            const factory = Object.assign(new TestFactory(container), {
+                textModelService,
+                logger,
+                editorPreferences: { onPreferenceChanged: () => ({ dispose: () => { } }) } as unknown as EditorPreferences
+            });
             const uri = MultiDiffEditorUri.encode({ title: 'Changes', resources: [sampleResource] });
             const editor = factory.createMultiDiffEditor(uri);
 
@@ -365,7 +370,11 @@ describe('Multi-Diff Editor', () => {
             container.bind(LabelProvider).toConstantValue(mockLabelProvider);
             const logger = { error: sinon.stub() } as unknown as ILogger;
 
-            const factory = new TestFactory(container, textModelService, logger);
+            const factory = Object.assign(new TestFactory(container), {
+                textModelService,
+                logger,
+                editorPreferences: { onPreferenceChanged: () => ({ dispose: () => { } }) } as unknown as EditorPreferences
+            });
             const uri = MultiDiffEditorUri.encode({ title: 'Changes', resources: [sampleResource] });
             const editor = factory.createMultiDiffEditor(uri);
 

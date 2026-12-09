@@ -112,7 +112,11 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
         this.widget = this.createMultiDiffEditorWidget() as MultiDiffEditorWidget;
         this.toDispose.push(this.widget);
         this.toDispose.push(this.compositeSaveable);
-        this.toDispose.push(Disposable.create(() => this.viewModelDisposables.dispose()));
+        this.toDispose.push(Disposable.create(() => {
+            this.widget.setViewModel(undefined);
+            this.viewModel = undefined;
+            this.viewModelDisposables.dispose();
+        }));
         this.toDispose.push(this.onDidChangeNavigationStateEmitter);
 
         const activeControlDisposables = new DisposableCollection();
@@ -145,7 +149,24 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
     }
 
     get saveable(): Saveable {
-        return this.compositeSaveable;
+        const composite = this.compositeSaveable;
+        return {
+            get dirty(): boolean {
+                return composite.dirty;
+            },
+            get onDirtyChanged(): Event<void> {
+                return composite.onDirtyChanged;
+            },
+            get onContentChanged(): Event<void> {
+                return composite.onContentChanged;
+            },
+            save: async options => {
+                await Promise.all(composite.saveables.filter(s => s.dirty).map(s => s.save(options)));
+            },
+            revert: async options => {
+                await Promise.all(composite.saveables.filter(s => s.dirty).map(s => s.revert?.(options)));
+            }
+        };
     }
 
     setSaveables(saveables: readonly Saveable[]): void {
@@ -161,6 +182,8 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
 
     setModel(model: unknown, modelDisposable?: Disposable): void {
         const typedModel = model as IMultiDiffEditorModel;
+        this.widget.setViewModel(undefined);
+        this.viewModel = undefined;
         this.viewModelDisposables.dispose();
         if (modelDisposable) {
             this.viewModelDisposables.push(modelDisposable);
@@ -175,7 +198,6 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
 
         const itemsAutorun = autorun(reader => {
             const items = vm.items.read(reader);
-            vm.activeDiffItem.read(reader);
             itemsDisposables.dispose();
             for (const item of items) {
                 const collapsedAutorun = autorun(innerReader => {
