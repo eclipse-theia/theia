@@ -31,6 +31,12 @@ export interface TerminalProfileStartOptions {
      * Where to place the terminal, e.g. as a split of another terminal.
      */
     readonly location?: TerminalLocationOptions;
+    /**
+     * Whether to start the terminal only once it is shown (see {@link TerminalWidget.startWhenShown}),
+     * e.g. because it is created for a view in a collapsed panel. Profiles that cannot defer the start,
+     * such as those provided by extensions, start the terminal right away.
+     */
+    readonly startWhenShown?: boolean;
 }
 
 export interface TerminalProfile {

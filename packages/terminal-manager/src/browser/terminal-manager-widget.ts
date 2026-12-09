@@ -189,14 +189,16 @@ export class TerminalManagerWidget extends BaseWidget implements StatefulWidget,
     }
 
     /**
-     * Creates and starts a terminal widget. Without `options`, the default terminal profile is used,
-     * falling back to a terminal with default options if no profile is available or it fails to start.
+     * Creates a terminal widget that starts once it is shown, because it may be created for a page or a view
+     * that is not visible yet, e.g. the default page in a collapsed panel at start-up.
+     * Without `options`, the default terminal profile is used, falling back to a terminal with default options
+     * if no profile is available or it fails to start.
      */
     async createTerminalWidget(options?: TerminalWidgetOptions): Promise<TerminalWidget> {
         const defaultProfile = options ? undefined : this.profileService.defaultProfile;
         if (defaultProfile) {
             try {
-                return await defaultProfile.start();
+                return await defaultProfile.start({ startWhenShown: true });
             } catch (error) {
                 this.logger.error('Failed to start the default terminal profile', error);
             }
@@ -205,7 +207,6 @@ export class TerminalManagerWidget extends BaseWidget implements StatefulWidget,
             created: nextTerminalCreationToken(),
             ...options,
         } as TerminalWidgetOptions);
-        // The widget may be created for a page or a view that is not visible yet, e.g. the default page in a collapsed panel at start-up
         terminalWidget.startWhenShown();
         return terminalWidget;
     }
