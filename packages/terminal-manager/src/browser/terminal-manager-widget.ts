@@ -39,6 +39,7 @@ import { TerminalWidget, TerminalWidgetOptions } from '@theia/terminal/lib/brows
 import { TerminalWidgetImpl, nextTerminalCreationToken } from '@theia/terminal/lib/browser/terminal-widget-impl';
 import { FrontendApplicationStateService } from '@theia/core/lib/browser/frontend-application-state';
 import { TerminalFrontendContribution } from '@theia/terminal/lib/browser/terminal-frontend-contribution';
+import { TerminalProfileService } from '@theia/terminal/lib/browser/terminal-profile-service';
 import { TerminalManagerPreferences } from './terminal-manager-preferences.js';
 import { TerminalManagerTreeTypes } from './terminal-manager-types.js';
 import { TerminalManagerTreeWidget } from './terminal-manager-tree-widget.js';
@@ -109,7 +110,10 @@ export class TerminalManagerWidget extends BaseWidget implements StatefulWidget,
 
     protected interceptCloseRequest = true;
 
+    protected pendingPopulateLayout: Promise<void> | undefined;
+
     @inject(TerminalFrontendContribution) protected terminalFrontendContribution: TerminalFrontendContribution;
+    @inject(TerminalProfileService) protected readonly profileService: TerminalProfileService;
     @inject(TerminalManagerTreeWidget) readonly treeWidget: TerminalManagerTreeWidget;
     @inject(SplitPositionHandler) protected readonly splitPositionHandler: SplitPositionHandler;
 
@@ -159,15 +163,44 @@ export class TerminalManagerWidget extends BaseWidget implements StatefulWidget,
     }
 
     async populateLayout(force?: boolean): Promise<void> {
-        if ((!this.stateIsSet && this.terminalWidgets.size === 0) || force) {
-            const terminalWidget = await this.createTerminalWidget();
-            this.addTerminalPage(terminalWidget);
-            this.onDidChangeTrackableWidgetsEmitter.fire(this.getTrackableWidgets());
-            this.stateIsSet = true;
+        if (!force && !this.needsDefaultTerminal()) {
+            return;
         }
+        if (!this.pendingPopulateLayout) {
+            this.pendingPopulateLayout = this.doPopulateLayout(force).finally(() => this.pendingPopulateLayout = undefined);
+        }
+        return this.pendingPopulateLayout;
     }
 
-    async createTerminalWidget(options: TerminalWidgetOptions = {}): Promise<TerminalWidget> {
+    protected async doPopulateLayout(force?: boolean): Promise<void> {
+        // The default profile can come from the workspace settings, which apply once the trust of the workspace is known.
+        await this.terminalFrontendContribution.whenProfilesApplied();
+        if (this.isDisposed || (!force && !this.needsDefaultTerminal())) {
+            return;
+        }
+        const terminalWidget = await this.createTerminalWidget();
+        this.addTerminalPage(terminalWidget);
+        this.onDidChangeTrackableWidgetsEmitter.fire(this.getTrackableWidgets());
+        this.stateIsSet = true;
+    }
+
+    protected needsDefaultTerminal(): boolean {
+        return !this.stateIsSet && this.terminalWidgets.size === 0;
+    }
+
+    /**
+     * Creates and starts a terminal widget. Without `options`, the default terminal profile is used,
+     * falling back to a terminal with default options if no profile is available or it fails to start.
+     */
+    async createTerminalWidget(options?: TerminalWidgetOptions): Promise<TerminalWidget> {
+        const defaultProfile = options ? undefined : this.profileService.defaultProfile;
+        if (defaultProfile) {
+            try {
+                return await defaultProfile.start();
+            } catch (error) {
+                this.logger.error('Failed to start the default terminal profile', error);
+            }
+        }
         const terminalWidget = await this.terminalFrontendContribution.newTerminal({
             created: nextTerminalCreationToken(),
             ...options,

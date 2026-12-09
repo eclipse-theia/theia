@@ -19,7 +19,7 @@ import * as path from 'path';
 import * as http from 'http';
 import * as https from 'https';
 import express from '../../shared/express/index.cjs';
-import yargs from '../../shared/yargs/index.cjs';
+import * as yargs from '../../shared/yargs/index.js';
 import * as fs from '../../shared/fs-extra/index.cjs';
 import { inject, named, injectable, type interfaces, postConstruct } from 'inversify';
 import { ContributionProvider, LogLevel, MaybePromise, MeasurementContext, Stopwatch, environment } from '../common/index.js';
@@ -218,8 +218,17 @@ export class BackendApplication {
         // Workaround for Electron not installing a handler to ignore SIGPIPE error
         // (https://github.com/electron/electron/issues/13254)
         process.on('SIGPIPE', () => {
-            this.logger.error(new Error('Unexpected SIGPIPE'));
+            // Ignore SIGPIPE to avoid logging to a potentially closed output stream.
         });
+
+        const handleOutputStreamError = (error: NodeJS.ErrnoException): void => {
+            if (error.code !== 'EPIPE') {
+                throw error;
+            }
+        };
+
+        process.stdout.on('error', handleOutputStreamError);
+        process.stderr.on('error', handleOutputStreamError);
 
         // Handles normal process termination.
         process.on('exit', () => this.onStop());
@@ -262,17 +271,17 @@ export class BackendApplication {
             this.app.use(handler);
         }
 
-        this.app.get('*.js', this.serveGzipped.bind(this, 'text/javascript'));
-        this.app.get('*.js.map', this.serveGzipped.bind(this, 'application/json'));
-        this.app.get('*.css', this.serveGzipped.bind(this, 'text/css'));
-        this.app.get('*.wasm', this.serveGzipped.bind(this, 'application/wasm'));
-        this.app.get('*.gif', this.serveGzipped.bind(this, 'image/gif'));
-        this.app.get('*.png', this.serveGzipped.bind(this, 'image/png'));
-        this.app.get('*.svg', this.serveGzipped.bind(this, 'image/svg+xml'));
-        this.app.get('*.eot', this.serveGzipped.bind(this, 'application/vnd.ms-fontobject'));
-        this.app.get('*.ttf', this.serveGzipped.bind(this, 'font/ttf'));
-        this.app.get('*.woff', this.serveGzipped.bind(this, 'font/woff'));
-        this.app.get('*.woff2', this.serveGzipped.bind(this, 'font/woff2'));
+        this.app.get(/\.js$/i, this.serveGzipped.bind(this, 'text/javascript'));
+        this.app.get(/\.js\.map$/i, this.serveGzipped.bind(this, 'application/json'));
+        this.app.get(/\.css$/i, this.serveGzipped.bind(this, 'text/css'));
+        this.app.get(/\.wasm$/i, this.serveGzipped.bind(this, 'application/wasm'));
+        this.app.get(/\.gif$/i, this.serveGzipped.bind(this, 'image/gif'));
+        this.app.get(/\.png$/i, this.serveGzipped.bind(this, 'image/png'));
+        this.app.get(/\.svg$/i, this.serveGzipped.bind(this, 'image/svg+xml'));
+        this.app.get(/\.eot$/i, this.serveGzipped.bind(this, 'application/vnd.ms-fontobject'));
+        this.app.get(/\.ttf$/i, this.serveGzipped.bind(this, 'font/ttf'));
+        this.app.get(/\.woff$/i, this.serveGzipped.bind(this, 'font/woff'));
+        this.app.get(/\.woff2$/i, this.serveGzipped.bind(this, 'font/woff2'));
 
         await Promise.all(this.contributionsProvider.getContributions().map(async contribution => {
             if (contribution.configure) {
@@ -508,11 +517,13 @@ export class BackendApplication {
     }
 
     protected handleUncaughtError(error: Error): void {
-        if (error) {
-            this.logger.error('Uncaught Exception: ', error.toString());
-            if (error.stack) {
-                this.logger.error(error.stack);
-            }
+        if (!error) {
+            return;
+        }
+
+        this.logger.error('Uncaught Exception: ', error.toString());
+        if (error.stack) {
+            this.logger.error(error.stack);
         }
     }
 

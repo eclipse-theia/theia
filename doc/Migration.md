@@ -169,6 +169,74 @@ Use `BundledResourceProvider.resolveExternalPath(path)` for any other bundled fi
 
 If you worked around the ripgrep problem by overriding the `@vscode/ripgrep` replacement in your own esbuild configuration, that override is no longer needed.
 
+### v1.78.0
+
+#### Express 5
+
+`@theia/core` upgraded `express` from 4.x to 5.3.0 (`@types/express` 5.0.6) and `body-parser` from 1.x to 2.4.0 (`@types/body-parser` 2.2.0). Adopters implementing `BackendApplicationContribution.configure(app)` or consuming `@theia/core/shared/express` should review the [Express 5 migration guide](https://expressjs.com/en/guide/migrating-5.html):
+
+- **Wildcard route syntax (`path-to-regexp` v8):** unnamed `*` wildcards and regex suffixes like `'*.js'` or `/:path(*)` throw at route registration time. Replace suffix patterns with regular expressions (e.g. `/\.js$/`), catch-all `'*'` with `'/{*splat}'`, and named catch-alls `/:path(*)` with `/*path` (whose `req.params.path` value is now a `string[]` of path segments).
+- **Removed `res.send(status)` signature:** use `res.sendStatus(status)` or `res.status(status).send(...)`.
+- **`req.params` typing:** `@types/express@5` types `req.params` values as `string | string[]` to reflect wildcard parameters.
+- **`req.query`:** now a read-only getter using the `simple` query parser by default.
+- **`res.sendFile` `dotfiles` default:** Express 5 (`send` v1) defaults `dotfiles` to `'ignore'` even for absolute paths and checks every path segment. Callers serving files that may live under hidden directories (such as `~/.theia/` or `.vscode/`) must pass `{ dotfiles: 'allow' }` after validating the path.
+
+#### ESM-only re-exports: `yargs` 18 and `electron-store` 12
+
+- `@theia/core/shared/yargs` now re-exports `yargs` 18 as an ES module (`index.js` / `index.d.ts`). `yargs` 18 removed the default singleton API (`yargs.option(...)`, `yargs.parse(...)`, `yargs.terminalWidth()`, `yargs.global(...)`) — invoke the factory function `yargs(argv)` instead. Because `@types/yargs@17` is still the latest published type package and continues to type the default export with singleton members, code calling `yargs.option(...)` may compile and fail at runtime.
+- `@theia/electron/shared/electron-store` and `@theia/core/electron-shared/electron-store` now re-export `electron-store` 12 as ES modules (`index.js` / `index.d.ts`) instead of CommonJS (`index.cjs`). Update any direct `.../electron-store/index.cjs` imports to the package subpath or `index.js`.
+
+#### ESLint 10 and flat configuration
+
+Theia upgraded ESLint from 8 to 10 and consolidated linting into a root `eslint.config.mjs` using ESLint's flat configuration format.
+
+- The legacy `configs/*.eslintrc.json` files (`base.eslintrc.json`, `build.eslintrc.json`, `errors.eslintrc.json`, `warnings.eslintrc.json`) have been replaced with ESM flat-config modules: `configs/base.eslint.mjs`, `configs/build.eslint.mjs`, `configs/errors.eslint.mjs`, and `configs/warnings.eslint.mjs`.
+- `eslint-plugin-import` has been replaced by `eslint-plugin-import-x` (mounted under the `import` plugin namespace so existing `eslint-disable import/...` comments remain valid).
+- The unused `configs/xss.eslintrc.json`, `eslint-plugin-react`, and `eslint-plugin-no-unsanitized` have been removed.
+- `@stylistic/eslint-plugin` was upgraded to v6, `eslint-plugin-jsdoc` to v65, and `globals` was added for environment globals.
+- Per-package `.eslintrc.{js,cjs}` files are no longer needed inside the monorepo. Adopters extending Theia's shared ESLint configuration should migrate to flat config (`eslint.config.mjs`) and import `configs/build.eslint.mjs` (or `base`/`errors`/`warnings`).
+
+#### ChatGPT authentication modes [#18156](https://github.com/eclipse-theia/theia/pull/18156)
+
+`ChatGptAuthServiceConfig` now configures OSS authentication and requires `agentName` instead of a fixed `clientId`.
+Applications that previously supplied a custom Codex client ID or callback host through that binding must move those overrides
+to `ChatGptCodexAuthServiceConfig`. The default Codex configuration inherits shared fields, such as key-store identifiers,
+from `ChatGptAuthServiceConfig`.
+Codex OAuth constants and helpers previously exported by `chatgpt-oauth` now live in `chatgpt-codex-oauth`;
+`chatgpt-oauth` describes the OSS protocol instead.
+
+Custom auth implementations must support parameterless `startLogin` and login operations bound to its returned `loginId`.
+Signing out forgets the current session and registration; there are no account-list or account-selection RPC methods.
+Backend implementations also implement `setAuthenticationMode`, signing out the previous mode on changes;
+individual protocol sessions use `ChatGptBackendAuthSession` instead.
+Backend credentials include the mode's OAuth `clientId` (fixed for Codex, issued by OpenAI for OSS) and a session identity
+that remains stable through refresh and changes on reconnect. The frontend does not select accounts or client IDs.
+`ChatGptModel` takes separate `oss` and `codex` Responses utility instances; its `initializeOpenAi` hook receives the selected credentials.
+
+#### Electron: the backend resolves the login shell environment [#18204](https://github.com/eclipse-theia/theia/pull/18204)
+
+The generated `electron-main.js` no longer runs `fix-path` before the Electron main process starts, which blocked the start for as long as the user's interactive login shell took to initialize. Instead, the backend runs the login shell once it has started, in parallel with the window and the frontend bundle, and applies the shell's `PATH` to its own `process.env`, from where every process it spawns inherits it.
+
+Until the environment is known, the backend holds the channel of every service that a frontend opens on its connection, so that terminals, tasks, debug adapters, local MCP servers and whatever else runs the user's tools see the resolved environment without waiting for it. Services that the frontend needs in order to start up, and that start no processes, are declared independent of the shell environment and are not held: those of `@theia/core`, `@theia/filesystem`, `@theia/workspace`, `@theia/preferences` and the plugin metadata services of `@theia/plugin-ext`. The plugin host itself is forked once the environment is known, while the plugin metadata is served at once. The resolution is skipped in browser deployments, on Windows and in a backend that the login shell being resolved has started.
+
+What changes for adopters:
+
+- A backend service that the frontend needs to start up, and that starts no processes, should be declared independent of the shell environment, otherwise the workbench waits for the login shell on macOS and Linux: `new RpcConnectionHandler(path, factory, { independentOfShellEnvironment: true })`, `bindBackendService(path, Service, undefined, { independentOfShellEnvironment: true })` or `messagingService.registerChannelHandler(path, handler, { independentOfShellEnvironment: true })`. A service that starts processes must not be declared independent. Frontend services bound with `bindFrontendService` are never held. At the `debug` log level, the backend logs `Held the channel '<path>' for <n> ms until the login shell environment was resolved.` for every channel it held, which shows what to declare.
+- `RpcConnectionHandler` takes an options object (`RpcConnectionHandlerOptions`) as its third argument; a proxy factory constructor passed there is still accepted.
+- The Electron main process keeps the environment of the GUI application. Main-process code that spawns the user's tools has to resolve the `PATH` itself, for example with `@theia/electron/shared/fix-path`, which stays available.
+- Backend code that spawns processes on its own before any frontend connects, for example in `BackendApplicationContribution.onStart()`, has to await `ShellEnvironmentServer.whenResolved()` (`@theia/core/lib/common/shell-environment`) before spawning. The headless plugin host, which `@theia/plugin-ext-headless` forks on its own, is started by `HostedPluginServerImpl` once the environment is known; `HostedPluginServerImpl.whenPluginServerStarted()` settles when it has been forked. Code that serves the requests of a held service needs no change.
+- `EnvVariablesServerImpl` reads `process.env` on every request instead of a snapshot taken when it was created, so that the `PATH` of the login shell is reported; its `envs` field is a getter now, and `getValue` answers from it like `getVariables`. The service is not held, as the frontend needs the configuration directory to start, so a frontend that asks for a variable before the login shell has answered gets the `PATH` of the GUI application; it used to get the `fix-path`-ed `PATH` at any time. The `${env:...}` variable of `@theia/variable-resolver` waits for the login shell before it reads, so that a task or launch configuration started early does not pass the `PATH` of the GUI application to its process. A frontend service of your own that passes variables to a process should await `ShellEnvironmentServer.whenResolved()` likewise; the frontend proxy is bound in Electron applications only, so inject it `@optional()`.
+- The login shell runs with `THEIA_RESOLVING_ENVIRONMENT=1` in its environment, which dotfiles can check to skip prompts or programs that would keep the shell from exiting. A shell that does not answer within the new `application.shellEnvironmentResolutionTimeout` preference, 10 seconds by default, is killed, the environment is left as it is, and the user is notified. The preference takes effect at the next start.
+
+#### Electron: the window loads before the backend is listening [#18205](https://github.com/eclipse-theia/theia/pull/18205)
+
+`ElectronMainApplication` no longer waits for the backend port before it loads the frontend into the main window. The backend is forked in the background, the window content loads as soon as the window exists, and the preload script asks the main process for the port as soon as the window loads, through the new `getBackendPort()` of the preload API (`TheiaCoreAPI`), which resolves once the backend is listening and the security token cookie is set.
+
+- The URL that the main process loads into a window no longer carries a `?port=` parameter, except for windows that are opened with explicit `WindowSearchParams` (remote backends). The generated `index.js` resolves the port and writes it into the URL in the preload phase, once the `frontendPreload` modules are loaded and before the `Preloader` makes the first connection, so `Endpoint`, `getCurrentPort()` and other readers of `location.search` see it as before. It does so through the `ElectronBackendPortResolver`, which a `frontendPreload` module can rebind. Only code that runs earlier, such as the top level of a `frontendPreload` module or a custom generated entry point, cannot rely on it.
+- `ElectronMainApplicationContribution.onStart` now runs before the backend has started. A contribution that awaits `application.backendPort` there delays the window until the backend is up; chain on the promise instead, as `@theia/mini-browser` does for its security token cookie.
+- Adopters with a custom preload script must expose `getBackendPort()` on `electronTheiaCore`, forwarding to the `CHANNEL_GET_BACKEND_PORT` IPC channel.
+- `TheiaMainApi.onStart` registers the handler of the `CHANNEL_GET_BACKEND_PORT` channel. An override of it that does not call `super.onStart` must register that handler itself, otherwise the frontend never gets the port and the window stays blank.
+
 ### v1.77.0
 
 #### TypeScript 6.0 [#18100](https://github.com/eclipse-theia/theia/pull/18100)
@@ -213,6 +281,7 @@ Set `"keyboard.dispatch": "keyCode"` to restore positional key-code dispatch glo
 - Review `KeyCode` consumers: `equals()` requires the same physical key and `dispatchString()`, character-only values are not modifier-only, and `toString()` preserves authored spelling. Use `dispatchString()` when a runtime match identity is required.
 - Update `KeybindingRegistry.matchKeybinding()` consumers from `match.binding` to `match.runtime.binding`; the resolved sequence is available as `match.runtime.sequence`. Pass resolved sequences (`resolveKeybinding(binding)`) or runtime interpretations to `matchKeybinding()`; raw `KeySequence.parse()` output is no longer guaranteed to match under `keyboard.dispatch: 'code'`. Subclasses that override chord handling must replace the protected `keySequence` field with `keySequenceCandidates`. Protected keybinding-tree values are runtime records containing the original scoped binding and its resolved sequence, rather than `ScopedKeybinding[]`.
 - Pass an explicit `'logical'` or `'physical'` form to `AcceleratorSource.getAccelerator`. Browser UI uses logical labels, while Electron native menus require physical accelerators.
+
 #### Theia packages are ES modules
 
 The runtime packages (`packages/*`) are now published as ES modules: their `package.json` declares `"type": "module"` and an `exports` map, and `lib` contains ES modules.
@@ -481,7 +550,7 @@ The PR makes preferences support available in the backend. Only default and user
 use Theia types (for example for scopes) and a straight-forward extension of standard IJSONSchema for properties. This means schemas from VS Code (contributed) must be converted to Theia format.
 - PrefenceSchemaService separates between adding a schema and registering a default override for a property. Also, the service uses explicit override identifiers instead of encoding the override in the preference key. The service strictly distinguishes between preference schema and the derived JSON Schema for preference files. `JSONValue` is used instead of `any` where applicable. Schema properties must be added before overrides are registered.
 `PreferenceSchemaService` now has the concept of`validScopes`. In the backend, only`Default` and `User` can be used. As a consequence, a preference provider for a particular preference scope might not be bound. Do not inject a preference provider with `@inject(PreferenceProvider) @named(<preference scope>)`, inject and use `PreferenceProviderProvider` instead.
-- `PreferenceContribution` now has a `initSchema()` method in addition to the declarative Schema contribution. It is used to register overrides.  
+- `PreferenceContribution` now has a `initSchema()` method in addition to the declarative Schema contribution. It is used to register overrides.
 
 ### v1.62.0
 

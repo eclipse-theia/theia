@@ -72,8 +72,8 @@ export class SomeClass {
 
 - `@theia/core/electron-shared/...`
   - `native-keymap` (from [`native-keymap@^2.5.0`](https://www.npmjs.com/package/native-keymap))
-  - `electron` (from [`electron@44.9.1`](https://www.npmjs.com/package/electron/v/44.9.1))
-  - `electron-store` (from [`electron-store@^8.2.0`](https://www.npmjs.com/package/electron-store))
+  - `electron` (from [`electron@45.4.1`](https://www.npmjs.com/package/electron/v/45.4.1))
+  - `electron-store` (from [`electron-store@^12.0.0`](https://www.npmjs.com/package/electron-store))
 - `@theia/core/shared/...`
   - `@lumino/algorithm` (from [`@lumino/algorithm@^2.0.5`](https://www.npmjs.com/package/@lumino/algorithm))
   - `@lumino/commands` (from [`@lumino/commands@^2.3.4`](https://www.npmjs.com/package/@lumino/commands))
@@ -84,7 +84,7 @@ export class SomeClass {
   - `@lumino/properties` (from [`@lumino/properties@^2.0.5`](https://www.npmjs.com/package/@lumino/properties))
   - `@lumino/signaling` (from [`@lumino/signaling@^2.1.6`](https://www.npmjs.com/package/@lumino/signaling))
   - `@lumino/virtualdom` (from [`@lumino/virtualdom@^2.0.5`](https://www.npmjs.com/package/@lumino/virtualdom))
-  - `@lumino/widgets` (from [`@lumino/widgets@2.7.5`](https://www.npmjs.com/package/@lumino/widgets/v/2.7.5))
+  - `@lumino/widgets` (from [`@lumino/widgets@2.11.0`](https://www.npmjs.com/package/@lumino/widgets/v/2.11.0))
   - `@theia/application-package` (from [`@theia/application-package@1.77.0`](https://www.npmjs.com/package/@theia/application-package/v/1.77.0))
   - `@theia/application-package/lib/api` (from [`@theia/application-package@1.77.0`](https://www.npmjs.com/package/@theia/application-package/v/1.77.0))
   - `@theia/application-package/lib/environment` (from [`@theia/application-package@1.77.0`](https://www.npmjs.com/package/@theia/application-package/v/1.77.0))
@@ -104,15 +104,15 @@ export class SomeClass {
   - `vscode-languageserver-protocol` (from [`vscode-languageserver-protocol@3.17.5`](https://www.npmjs.com/package/vscode-languageserver-protocol/v/3.17.5))
   - `vscode-uri` (from [`vscode-uri@3.0.8`](https://www.npmjs.com/package/vscode-uri/v/3.0.8))
   - `@parcel/watcher` (from [`@parcel/watcher@^2.6.0`](https://www.npmjs.com/package/@parcel/watcher))
-  - `dompurify` (from [`dompurify@^3.4.16`](https://www.npmjs.com/package/dompurify))
-  - `express` (from [`express@^4.22.3`](https://www.npmjs.com/package/express))
+  - `dompurify` (from [`dompurify@^3.4.18`](https://www.npmjs.com/package/dompurify))
+  - `express` (from [`express@^5.3.0`](https://www.npmjs.com/package/express))
   - `lodash.debounce` (from [`lodash.debounce@^4.0.8`](https://www.npmjs.com/package/lodash.debounce))
   - `lodash.throttle` (from [`lodash.throttle@^4.1.1`](https://www.npmjs.com/package/lodash.throttle))
-  - `markdown-it` (from [`markdown-it@^14.3.2`](https://www.npmjs.com/package/markdown-it))
+  - `markdown-it` (from [`markdown-it@^14.3.3`](https://www.npmjs.com/package/markdown-it))
   - `markdown-it-anchor` (from [`markdown-it-anchor@^9.2.1`](https://www.npmjs.com/package/markdown-it-anchor))
   - `markdown-it-emoji` (from [`markdown-it-emoji@^3.1.0`](https://www.npmjs.com/package/markdown-it-emoji))
-  - `ws` (from [`ws@^8.22.0`](https://www.npmjs.com/package/ws))
-  - `yargs` (from [`yargs@^17.7.3`](https://www.npmjs.com/package/yargs))
+  - `ws` (from [`ws@^8.23.0`](https://www.npmjs.com/package/ws))
+  - `yargs` (from [`yargs@^18.2.0`](https://www.npmjs.com/package/yargs))
 
 ## Logging Configuration
 

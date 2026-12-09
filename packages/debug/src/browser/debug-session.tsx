@@ -537,7 +537,13 @@ export class DebugSession implements CompositeTreeElement {
     async disconnect(isRestart: boolean, callback: () => void): Promise<void> {
         if (!this.isStopping) {
             this.isStopping = true;
-            await this.sendRequest('disconnect', { restart: isRestart });
+            if (!this.connection.closed) {
+                try {
+                    await this.sendRequest('disconnect', { restart: isRestart }, this.stopTimeout);
+                } catch (e) {
+                    this.handleDisconnectError(e);
+                }
+            }
             callback();
         }
     }
@@ -578,7 +584,8 @@ export class DebugSession implements CompositeTreeElement {
         const terminal = await this.doCreateTerminal({ title, cwd, env, useServerTitle: false });
         const { processId } = terminal;
         await terminal.executeCommand({ cwd, args, env });
-        return { processId: await processId };
+        // This is the PID of the shell, not of the debuggee: report it as such so that the adapter does not kill the shell when the session ends.
+        return { shellProcessId: await processId };
     }
 
     protected async doCreateTerminal(options: TerminalWidgetOptions): Promise<TerminalWidget> {

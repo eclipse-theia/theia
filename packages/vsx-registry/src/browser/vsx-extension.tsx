@@ -45,6 +45,7 @@ export namespace VSXExtensionsContextMenu {
     export const ENABLE = [...EXTENSIONS_CONTEXT_MENU, '2_enable'];
     export const COPY = [...EXTENSIONS_CONTEXT_MENU, '3_copy'];
     export const CONTRIBUTION = [...EXTENSIONS_CONTEXT_MENU, '4_contribution'];
+    export const RECOMMENDATIONS = [...EXTENSIONS_CONTEXT_MENU, '5_recommendations'];
 }
 
 @injectable()
@@ -694,7 +695,6 @@ export class VSXExtensionEditorComponent extends AbstractVSXExtensionComponent {
                     <div className='body'
                         ref={ref => { this.body = (ref || undefined); }}
                         onClick={this.openLink}
-                        // eslint-disable-next-line react/no-danger
                         dangerouslySetInnerHTML={{ __html: sanitizedReadme }}
                     />
                 </div>
