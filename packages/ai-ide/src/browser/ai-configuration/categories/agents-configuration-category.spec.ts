@@ -21,27 +21,61 @@ import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/front
 FrontendApplicationConfigProvider.set({});
 
 import { expect } from 'chai';
-import { URI } from '@theia/core';
+import { PreferenceService, URI } from '@theia/core';
 import { Agent, AgentService, CustomAgentsLocation } from '@theia/ai-core/lib/common';
+import { ChatAgent, ChatAgentService } from '@theia/ai-chat/lib/common';
+import { DEFAULT_CHAT_AGENT_PREF } from '@theia/ai-chat/lib/common/ai-chat-preferences';
+import { AiConfigurationRowTag } from '@theia/ai-core-ui/lib/browser/ai-configuration/components/ai-configuration-item-row';
 import { AiConfigurationCategoryId } from '@theia/ai-core-ui/lib/browser/ai-configuration/ai-configuration-category';
 import { AgentsConfigurationCategory } from './agents-configuration-category.js';
 
 disableJSDOM();
 
 /** Minimal agent fixture; only the fields exercised by the category are populated. */
-function agent(id: string, name: string, description = ''): Agent {
-    return { id, name, description } as unknown as Agent;
+function agent(id: string, name: string, description = '', tags?: string[]): Agent {
+    return { id, name, description, tags } as unknown as Agent;
 }
 
-function createCategory(agents: Agent[], enabledIds: Set<string>): AgentsConfigurationCategory {
+interface DefaultAgents {
+    /** Value of `ai-features.chat.defaultChatAgent`. */
+    configured?: string;
+    /** Id of the application's default agent. */
+    appDefault?: string;
+    /** Id of the fallback agent. */
+    fallback?: string;
+    /** Ids of the agents that are unavailable to the chat (disabled or hidden). */
+    unavailable?: string[];
+}
+
+function createCategory(agents: Agent[], enabledIds: Set<string>, defaults: DefaultAgents = {}): AgentsConfigurationCategory {
     const category = new AgentsConfigurationCategory();
     const agentService: Partial<AgentService> = {
         getAllAgents: () => agents,
         isEnabled: (agentId: string) => enabledIds.has(agentId)
     };
+    const find = (id: string | undefined): ChatAgent | undefined => defaults.unavailable?.includes(id ?? '')
+        ? undefined
+        : agents.find(candidate => candidate.id === id) as ChatAgent | undefined;
+    // No `getEffectiveDefaultAgent`: it logs a warning while the configured agent is unavailable.
+    const chatAgentService: Partial<ChatAgentService> = {
+        getAgent: (id: string) => find(id),
+        getDefaultAgent: () => find(defaults.appDefault),
+        getFallbackAgent: () => find(defaults.fallback)
+    };
+    const preferenceService: Partial<PreferenceService> = {
+        get: <T>(preferenceName: string): T | undefined => (preferenceName === DEFAULT_CHAT_AGENT_PREF ? defaults.configured : undefined) as T | undefined
+    };
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (category as any).agentService = agentService;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (category as any).chatAgentService = chatAgentService;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (category as any).preferenceService = preferenceService;
     return category;
+}
+
+function tagLabels(tags: ReadonlyArray<string | AiConfigurationRowTag> | undefined): string[] {
+    return (tags ?? []).map(tag => typeof tag === 'string' ? tag : tag.label);
 }
 
 describe('AgentsConfigurationCategory', () => {
@@ -67,6 +101,37 @@ describe('AgentsConfigurationCategory', () => {
             expect(children[0].status?.kind).to.equal('on');
             expect(children[1].status?.kind).to.equal('off');
         });
+
+        it('shows the agent tags as badges, without duplicates', () => {
+            const category = createCategory([agent('a', 'A', '', ['Chat', 'Alpha', 'Chat']), agent('b', 'B')], new Set());
+            const children = category.getTreeChildren();
+            expect(tagLabels(children[0].tags)).to.deep.equal(['Chat', 'Alpha']);
+            expect(tagLabels(children[1].tags)).to.deep.equal([]);
+        });
+
+        it('marks the configured default agent with a leading Default badge', () => {
+            const category = createCategory([agent('a', 'A', '', ['Chat']), agent('b', 'B', '', ['Chat'])], new Set(), { configured: 'b', fallback: 'a' });
+            const children = category.getTreeChildren();
+            expect(tagLabels(children[0].tags)).to.deep.equal(['Chat']);
+            expect(tagLabels(children[1].tags)).to.deep.equal(['Default', 'Chat']);
+            const defaultTag = children[1].tags?.[0] as AiConfigurationRowTag;
+            expect(defaultTag.showInTree).to.equal(true);
+            expect(defaultTag.title).to.contain('ai-features.chat.defaultChatAgent');
+        });
+
+        it('marks the application default when the configured agent is unavailable', () => {
+            const category = createCategory([agent('a', 'A'), agent('b', 'B'), agent('c', 'C')], new Set(),
+                { configured: 'b', unavailable: ['b'], appDefault: 'c', fallback: 'a' });
+            const children = category.getTreeChildren();
+            expect(children.map(child => tagLabels(child.tags))).to.deep.equal([[], [], ['Default']]);
+        });
+
+        it('marks the fallback agent as default when no default agent resolves', () => {
+            const category = createCategory([agent('a', 'A'), agent('b', 'B')], new Set(), { fallback: 'a' });
+            const children = category.getTreeChildren();
+            expect(tagLabels(children[0].tags)).to.deep.equal(['Default']);
+            expect(tagLabels(children[1].tags)).to.deep.equal([]);
+        });
     });
 
     describe('getSearchItems', () => {
@@ -86,6 +151,12 @@ describe('AgentsConfigurationCategory', () => {
             expect(agentItem.label).to.equal('Alpha');
             expect(agentItem.target).to.deep.equal({ categoryId: AiConfigurationCategoryId.AGENTS, itemId: 'a' });
             expect(agentItem.keywords).to.contain('a').and.to.contain('the alpha agent');
+        });
+
+        it('makes agents findable by their badges', () => {
+            const category = createCategory([agent('a', 'A', '', ['Alpha'])], new Set(), { configured: 'a' });
+            const agentItem = category.getSearchItems().find(item => item.target.itemId === 'a');
+            expect(agentItem?.keywords).to.contain('Alpha').and.to.contain('Default');
         });
     });
 

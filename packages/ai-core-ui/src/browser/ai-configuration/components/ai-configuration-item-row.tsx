@@ -18,7 +18,7 @@ import { nls } from '@theia/core';
 import { codicon } from '@theia/core/lib/browser';
 import * as React from '@theia/core/shared/react';
 import { AiConfigurationItemStatus } from '../ai-configuration-category.js';
-import { AiConfigurationKindBadge, AiConfigurationStatusBadge } from './ai-configuration-primitives.js';
+import { AiConfigurationStatusBadge, AiConfigurationTags } from './ai-configuration-primitives.js';
 import { AiConfigurationOrigin, AiConfigurationOriginBadges } from './ai-configuration-origin-badge.js';
 import { AiSettingGearButton, AiSettingSessionMarker } from './ai-configuration-setting-row.js';
 
@@ -27,6 +27,8 @@ export interface AiConfigurationRowTag {
     readonly label: string;
     /** Hover text; defaults to {@link label}. */
     readonly title?: string;
+    /** Also shows the tag in the tree, e.g. for the default agent. */
+    readonly showInTree?: boolean;
 }
 
 export interface AiConfigurationItemRowProps {
@@ -185,11 +187,7 @@ export const AiConfigurationItemRow: React.FC<AiConfigurationItemRowProps> = ({
                         }}
                     >{label}</button>
                     : <span className={`ai-configuration-item-row-label${monospaceLabel ? ' mono' : ''}`}>{label}</span>}
-                {tags && tags.length > 0 && <span className='ai-configuration-item-row-tags'>
-                    {tags.map(tag => typeof tag === 'string'
-                        ? <AiConfigurationKindBadge key={tag} label={tag} variant='outline' />
-                        : <AiConfigurationKindBadge key={tag.label} label={tag.label} title={tag.title} variant='outline' />)}
-                </span>}
+                <AiConfigurationTags tags={tags} className='ai-configuration-item-row-tags' />
                 <AiConfigurationOriginBadges origins={origins} />
                 <AiSettingSessionMarker sessionValue={sessionValue} tooltip={sessionTooltip} />
             </div>
