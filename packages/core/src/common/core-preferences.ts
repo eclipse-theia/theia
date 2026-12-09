@@ -210,7 +210,8 @@ export const corePreferenceSchema: PreferenceSchema = {
         'http.noProxy': {
             type: 'array',
             items: { type: 'string' },
-            description: nls.localize('theia/core/http/noProxy', 'Specifies domain names for which proxy settings should be ignored for HTTP/HTTPS requests.'),
+            description: nls.localize('theia/core/http/noProxy', 'Specifies domain names for which proxy settings should be ignored for HTTP/HTTPS requests. ' +
+                'When set, the `no_proxy` and `NO_PROXY` environment variables are ignored.'),
             default: [],
             scope: PreferenceScope.User
         },

@@ -29,12 +29,12 @@ function validateProxyURL(proxyURL: string | undefined): URL | undefined {
 }
 
 /**
- * Joins the `noProxy` rules with the rules of the `no_proxy` or `NO_PROXY` environment variable.
+ * Returns the `noProxy` rules or, without them, the rules of the `no_proxy` or `NO_PROXY` environment variable.
  */
 function getNoProxy(env: typeof process.env, noProxy: string[] = []): string {
-    const rules = [...noProxy, ...(env.no_proxy || env.NO_PROXY || '').split(',')]
-        .map(rule => rule.trim())
-        .filter(rule => rule);
+    const trim = (values: string[]): string[] => values.map(value => value.trim()).filter(value => value);
+    const configured = trim(noProxy);
+    const rules = configured.length ? configured : trim((env.no_proxy || env.NO_PROXY || '').split(','));
     // undici only bypasses all hosts if `*` is the whole value
     return rules.includes('*') ? '*' : rules.join(',');
 }
@@ -83,7 +83,7 @@ function getDirectAgent(requestTls: tls.ConnectionOptions): Agent | undefined {
 export interface ProxySettings {
     proxyUrl?: string;
     strictSSL?: boolean;
-    /** Hosts that bypass the proxy, in addition to those of the `no_proxy` or `NO_PROXY` environment variable. */
+    /** Hosts that bypass the proxy. If set, the `no_proxy` and `NO_PROXY` environment variables are ignored. */
     noProxy?: string[];
     /** Sent as `Proxy-Authorization` when the proxy URL carries no credentials of its own. */
     proxyAuthorization?: string;
@@ -107,7 +107,8 @@ export function getProxyAgent(rawRequestURL: string, env: typeof process.env, op
 /**
  * Creates a dispatcher that decides per request whether it goes through the proxy, so that redirects are covered as well.
  * The proxy is `proxyUrl` or, without it, the proxy of the `HTTP_PROXY` or `HTTPS_PROXY` environment variable.
- * Requests to loopback hosts, and to the hosts of `noProxy` and of the `no_proxy` environment variable bypass the proxy.
+ * Requests to loopback hosts and to the hosts of `noProxy` bypass the proxy. Without `noProxy`, the hosts of the
+ * `no_proxy` or `NO_PROXY` environment variable bypass it instead.
  *
  * @returns `undefined` if neither a proxy, `strictSSL` nor `ca` require a custom dispatcher.
  */

@@ -19,8 +19,8 @@ import { shouldBypassProxy } from '../common/proxy-util.js';
 
 /**
  * Creates a custom fetch function that routes requests through the given HTTP proxy or, without it, the proxy of the
- * `HTTP_PROXY` or `HTTPS_PROXY` environment variable. Requests to the hosts of `noProxy` and of the `no_proxy`
- * environment variable bypass the proxy. The decision is made per request, so it covers redirects as well.
+ * `HTTP_PROXY` or `HTTPS_PROXY` environment variable. Requests to the hosts of `noProxy` or, without it, of the
+ * `no_proxy` environment variable bypass the proxy. The decision is made per request, so it covers redirects as well.
  * Returns `undefined` if no proxy is configured.
  *
  * @param proxyUrl - The proxy URL to use, e.g. from the `http.proxy` preference, or `undefined` for the environment variables.
