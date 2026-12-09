@@ -36,6 +36,7 @@ import { DebugExtImpl } from '../../../plugin/debug/debug-ext.js';
 import { LocalizationExtImpl } from '../../../plugin/localization-ext.js';
 import { TelemetryExtImpl } from '../../../plugin/telemetry-ext.js';
 import { SecretsExtImpl } from '../../../plugin/secrets-ext.js';
+import { OutputChannelRegistryExtImpl } from '../../../plugin/output-channel-registry.js';
 import pluginHostModule from './worker-plugin-module.js';
 import { VsCodeExtensionLoader } from './vscode-extension-loader.js';
 
@@ -152,6 +153,7 @@ const clipboardExt = container.get(ClipboardExt);
 const webviewExt = container.get(WebviewsExtImpl);
 const localizationExt = container.get(LocalizationExtImpl);
 const telemetryExt = container.get(TelemetryExtImpl);
+const outputChannelRegistryExt = container.get(OutputChannelRegistryExtImpl);
 const storageProxy = container.get(KeyValueStorageProxy);
 const secretsExt = container.get(SecretsExtImpl);
 
@@ -167,7 +169,8 @@ const apiFactory = createAPIFactory(
     clipboardExt,
     webviewExt,
     localizationExt,
-    telemetryExt
+    telemetryExt,
+    outputChannelRegistryExt
 );
 let defaultApi: typeof theia;
 

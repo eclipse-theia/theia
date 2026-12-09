@@ -266,6 +266,10 @@ export interface PluginManagerInitializeParams {
      * @experimental
      */
     telemetryLevel?: TelemetryLevel
+    /**
+     * The global log level the plugin host starts with, a value of the `LogLevel` enum of the plugin API. Defaults to `Info` when absent.
+     */
+    logLevel?: number
 }
 
 export interface PluginManagerStartParams {

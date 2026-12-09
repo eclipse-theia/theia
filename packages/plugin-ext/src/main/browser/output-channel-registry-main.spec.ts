@@ -53,6 +53,8 @@ describe('OutputChannelRegistryMainImpl', () => {
     let channels: Map<string, FakeOutputChannel>;
     let createdChannels: string[];
     let forwardedLogLevels: [string, number][];
+    let forwardedGlobalLogLevels: number[];
+    let globalLogLevelChanged: Emitter<OutputChannelLogLevel>;
     let channelAdded: Emitter<{ name: string }>;
     let channelDeleted: Emitter<{ name: string }>;
     let channelLogLevelChanged: Emitter<FakeOutputChannel>;
@@ -82,6 +84,8 @@ describe('OutputChannelRegistryMainImpl', () => {
         channels = new Map();
         createdChannels = [];
         forwardedLogLevels = [];
+        forwardedGlobalLogLevels = [];
+        globalLogLevelChanged = new Emitter();
         channelAdded = new Emitter();
         channelDeleted = new Emitter();
         channelLogLevelChanged = new Emitter();
@@ -89,7 +93,7 @@ describe('OutputChannelRegistryMainImpl', () => {
         const container = new Container();
         container.bind(OutputChannelManager).toConstantValue({
             globalLogLevel: OutputChannelLogLevel.Info,
-            onDidChangeGlobalLogLevel: new Emitter<OutputChannelLogLevel>().event,
+            onDidChangeGlobalLogLevel: globalLogLevelChanged.event,
             onDidChangeChannelLogLevel: channelLogLevelChanged.event,
             onChannelAdded: channelAdded.event,
             onChannelDeleted: channelDeleted.event,
@@ -111,13 +115,23 @@ describe('OutputChannelRegistryMainImpl', () => {
         container.bind(RPCProtocol).toConstantValue({
             getProxy<T>(_proxyId: unknown): T {
                 return {
-                    $setGlobalLogLevel: () => { },
+                    $setGlobalLogLevel: (logLevel: number) => { forwardedGlobalLogLevels.push(logLevel); },
                     $setLogLevel: (name: string, logLevel: number) => { forwardedLogLevels.push([name, logLevel]); }
                 } as unknown as T;
             }
         } as RPCProtocol);
         container.bind(OutputChannelRegistryMainImpl).toSelf();
         registry = container.get(OutputChannelRegistryMainImpl);
+    });
+
+    it('should not send the global log level on construction, the plugin host gets it through $init', () => {
+        expect(forwardedGlobalLogLevels).to.be.empty;
+    });
+
+    it('should send every change of the global log level to the plugin host', () => {
+        globalLogLevelChanged.fire(OutputChannelLogLevel.Debug);
+        globalLogLevelChanged.fire(OutputChannelLogLevel.Trace);
+        expect(forwardedGlobalLogLevels).to.deep.equal([OutputChannelLogLevel.Debug, OutputChannelLogLevel.Trace]);
     });
 
     it('should delete a channel after the output that was appended before', async () => {
