@@ -54,6 +54,7 @@ describe('OutputChannelRegistryMainImpl', () => {
     let createdChannels: string[];
     let forwardedLogLevels: [string, number][];
     let forwardedGlobalLogLevels: number[];
+    let globalLogLevel: OutputChannelLogLevel;
     let globalLogLevelChanged: Emitter<OutputChannelLogLevel>;
     let channelAdded: Emitter<{ name: string }>;
     let channelDeleted: Emitter<{ name: string }>;
@@ -85,6 +86,7 @@ describe('OutputChannelRegistryMainImpl', () => {
         createdChannels = [];
         forwardedLogLevels = [];
         forwardedGlobalLogLevels = [];
+        globalLogLevel = OutputChannelLogLevel.Info;
         globalLogLevelChanged = new Emitter();
         channelAdded = new Emitter();
         channelDeleted = new Emitter();
@@ -92,14 +94,14 @@ describe('OutputChannelRegistryMainImpl', () => {
 
         const container = new Container();
         container.bind(OutputChannelManager).toConstantValue({
-            globalLogLevel: OutputChannelLogLevel.Info,
+            get globalLogLevel(): OutputChannelLogLevel { return globalLogLevel; },
             onDidChangeGlobalLogLevel: globalLogLevelChanged.event,
             onDidChangeChannelLogLevel: channelLogLevelChanged.event,
             onChannelAdded: channelAdded.event,
             onChannelDeleted: channelDeleted.event,
             getChannel,
             deleteChannel,
-            getLogLevel: (channel: FakeOutputChannel) => channel.logLevel ?? OutputChannelLogLevel.Info
+            getLogLevel: (channel: FakeOutputChannel) => channel.logLevel ?? globalLogLevel
         } as unknown as OutputChannelManager);
         container.bind(CommandService).toConstantValue({
             // the handlers do what the ones of the `OutputContribution` do
@@ -184,9 +186,22 @@ describe('OutputChannelRegistryMainImpl', () => {
         expect(channels.get('log')!.logLevel).to.be.undefined;
     });
 
+    it('should send the global log level that changed while a log channel was deleted when it is created again', async () => {
+        await registry.$registerLogChannel('log');
+        deleteChannel('log');
+        globalLogLevel = OutputChannelLogLevel.Debug;
+        globalLogLevelChanged.fire(globalLogLevel);
+        forwardedLogLevels = [];
+
+        registry.$append('log', 'text', pluginInfo);
+        await commandsExecuted();
+        expect(forwardedLogLevels).to.deep.equal([['log', OutputChannelLogLevel.Debug]]);
+    });
+
     it('should reset the log level of a channel that is registered again right after it was disposed', async () => {
         await registry.$registerLogChannel('log');
         getChannel('log').logLevel = OutputChannelLogLevel.Trace;
+        forwardedLogLevels = [];
         registry.$dispose('log');
         registry.$registerLogChannel('log');
         await commandsExecuted();
@@ -196,6 +211,7 @@ describe('OutputChannelRegistryMainImpl', () => {
 
     it('should not reset the log level of the plugin host when it disposed the channel itself', async () => {
         await registry.$registerLogChannel('log');
+        forwardedLogLevels = [];
         registry.$dispose('log');
         await commandsExecuted();
         expect(forwardedLogLevels).to.be.empty;
