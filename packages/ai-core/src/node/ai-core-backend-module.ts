@@ -123,7 +123,8 @@ export default new ContainerModule(bind => {
     // and the provider managers resolving them live in connection-scoped child containers.
     bind(ModelSnapshotStoreImpl).toSelf().inSingletonScope();
     bind(ModelSnapshotStore).toService(ModelSnapshotStoreImpl);
-    bind(OAuthCredentialFileStore).to(OAuthCredentialFileStoreImpl).inSingletonScope();
+    bind(OAuthCredentialFileStoreImpl).toSelf().inSingletonScope();
+    bind(OAuthCredentialFileStore).toService(OAuthCredentialFileStoreImpl);
     bind(ModelDiscoveryFetcherImpl).toSelf().inSingletonScope();
     bind(ModelDiscoveryFetcher).toService(ModelDiscoveryFetcherImpl);
     bind(ConnectionContainerModule).toConstantValue(aiCoreConnectionModule);
