@@ -15,6 +15,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { Container } from '@theia/core/shared/inversify';
 import { OutputChannelRegistryMain, PluginInfo } from '../common/plugin-api-rpc.js';
 import { ProxyIdentifier, RPCProtocol } from '../common/rpc-protocol.js';
 import { OutputChannelRegistryExtImpl } from './output-channel-registry.js';
@@ -45,7 +46,10 @@ describe('OutputChannelRegistryExtImpl', () => {
     beforeEach(() => {
         registeredLogChannels = [];
         disposedChannels = [];
-        registry = new OutputChannelRegistryExtImpl(rpc);
+        const container = new Container();
+        container.bind(RPCProtocol).toConstantValue(rpc);
+        container.bind(OutputChannelRegistryExtImpl).toSelf();
+        registry = container.get(OutputChannelRegistryExtImpl);
     });
 
     it('should register log channels with the main side', () => {
