@@ -15,23 +15,30 @@
 // *****************************************************************************
 
 import { createTerminalTestContainer } from './test/terminal-test-container.js';
+import { expect } from 'chai';
 import { BackendApplication } from '@theia/core/lib/node/backend-application';
 import { IShellTerminalServer } from '../common/shell-terminal-protocol.js';
 import * as http from 'http';
 import * as https from 'https';
 import { terminalsPath } from '../common/terminal-protocol.js';
 import { TestWebSocketChannelSetup } from '@theia/core/lib/node/messaging/test/test-web-socket-channel';
+import { Channel } from '@theia/core';
+import { Process, ProcessManager, TaskTerminalProcess, TaskTerminalProcessFactory, TerminalProcessOptions } from '@theia/process/lib/node';
 
 describe('Terminal Backend Contribution', function (): void {
 
     this.timeout(10000);
     let server: http.Server | https.Server;
     let shellTerminalServer: IShellTerminalServer;
+    let taskTerminalProcessFactory: TaskTerminalProcessFactory;
+    let processManager: ProcessManager;
 
     beforeEach(async () => {
         const container = createTerminalTestContainer();
         const application = container.get(BackendApplication);
         shellTerminalServer = container.get(IShellTerminalServer);
+        taskTerminalProcessFactory = container.get(TaskTerminalProcessFactory);
+        processManager = container.get(ProcessManager);
         server = await application.start(3000, 'localhost');
     });
 
@@ -39,6 +46,8 @@ describe('Terminal Backend Contribution', function (): void {
         const s = server;
         server = undefined!;
         shellTerminalServer = undefined!;
+        taskTerminalProcessFactory = undefined!;
+        processManager = undefined!;
         s.close();
     });
 
@@ -50,7 +59,7 @@ describe('Terminal Backend Contribution', function (): void {
 
             connectionProvider.listen(path, (path2, channel) => {
                 channel.onError(reject);
-                channel.onClose(event => reject(new Error(`channel is closed with '${event.code}' code and '${event.reason}' reason}`)));
+                channel.onClose(event => reject(new Error(`channel is closed with '${event.code}' code and '${event.reason}' reason`)));
                 if (path2 === path) {
                     resolve();
                     channel.close();
@@ -60,4 +69,68 @@ describe('Terminal Backend Contribution', function (): void {
         });
     });
 
+    it('preserves the terminal output when the channel is opened after the process is closed but before it is unregistered', async () => {
+        const marker = 'THEIA_OUTPUT_MARKER';
+        const term = await startTaskTerminalProcess({ command: 'echo', args: [marker] });
+        await waitForProcessClose(term);
+
+        // The exited task terminal is still registered, so it can be attached (see #9409)
+        await shellTerminalServer.attach(term.id);
+        expect(processManager.get(term.id)).to.not.be.undefined;
+
+        const data = await openTerminalChannel(term.id, async () => {
+            // The frontend calls onAttachAttempted only once the channel is open (see #18346);
+            // only then the exited task terminal is unregistered.
+            await shellTerminalServer.onAttachAttempted(term.id);
+            expect(processManager.get(term.id)).to.be.undefined;
+        });
+        expect(data).to.contain(marker);
+    });
+
+    async function startTaskTerminalProcess(options: TerminalProcessOptions): Promise<TaskTerminalProcess> {
+        const term = taskTerminalProcessFactory(options);
+        await new Promise<void>(resolve => term.onStart(() => resolve()));
+        return term;
+    }
+
+    function waitForProcessClose(process: Process): Promise<void> {
+        if (process.closed) {
+            return Promise.resolve();
+        }
+        return new Promise<void>(resolve => process.onClose(() => resolve()));
+    }
+
+    /**
+     * Opens a terminal channel and returns the received data once the channel is closed.
+     * The onOpen callback runs as soon as the channel is open.
+     */
+    function openTerminalChannel(
+        terminalId: number,
+        onOpen?: (channel: Channel) => void | Promise<void>
+    ): Promise<string> {
+        return new Promise((resolve, reject) => {
+            const path = `${terminalsPath}/${terminalId}`;
+            const { connectionProvider } = new TestWebSocketChannelSetup({ server, path });
+            const data: string[] = [];
+
+            connectionProvider.listen(path, (_path, channel) => {
+                channel.onError(reject);
+
+                channel.onClose(() => onOpenPromise.then(() => resolve(data.join(''))));
+
+                channel.onMessage(e => {
+                    data.push(e().readString());
+                });
+
+                const onOpenPromise = onOpen
+                    ? Promise.resolve()
+                        .then(() => onOpen(channel))
+                        .catch(err => {
+                            channel.close();
+                            reject(err);
+                        })
+                    : Promise.resolve();
+            }, false);
+        });
+    }
 });
