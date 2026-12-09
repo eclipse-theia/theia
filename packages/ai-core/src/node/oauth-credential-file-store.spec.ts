@@ -20,26 +20,39 @@ import { tmpdir } from 'os';
 import * as path from 'path';
 import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
 import { FileUri } from '@theia/core/lib/common/file-uri';
-import { Container } from '@theia/core/shared/inversify';
-import { OAuthCredentialFileStoreImpl } from './oauth-credential-file-store.js';
+import { Container, injectable } from '@theia/core/shared/inversify';
+import aiCoreBackendModule from './ai-core-backend-module.js';
+import { OAuthCredentialFileStore, OAuthCredentialFileStoreImpl } from './oauth-credential-file-store.js';
 
 const SERVICE = 'chatgpt_codex';
 
 describe('OAuthCredentialFileStore', () => {
     let profile: string;
     let directory: string;
-    let store: OAuthCredentialFileStoreImpl;
+    let container: Container;
+    let store: OAuthCredentialFileStore;
 
     beforeEach(async () => {
         profile = await fs.mkdtemp(path.join(tmpdir(), 'theia-oauth-'));
         directory = path.join(profile, 'oauth-credentials');
-        const container = new Container();
+        container = new Container();
         container.bind(EnvVariablesServer).toConstantValue({ getConfigDirUri: async () => FileUri.create(profile).toString() });
-        container.bind(OAuthCredentialFileStoreImpl).toSelf();
-        store = container.get(OAuthCredentialFileStoreImpl);
+        container.load(aiCoreBackendModule);
+        store = container.get(OAuthCredentialFileStore);
     });
 
     afterEach(async () => fs.rm(profile, { recursive: true, force: true }));
+
+    it('resolves the singleton implementation and honors a rebind', () => {
+        expect(store).to.equal(container.get(OAuthCredentialFileStoreImpl));
+
+        @injectable()
+        class CustomStore extends OAuthCredentialFileStoreImpl { }
+        container.rebind(OAuthCredentialFileStoreImpl).to(CustomStore).inSingletonScope();
+        const customStore = container.get(OAuthCredentialFileStoreImpl);
+        expect(customStore).to.be.instanceOf(CustomStore);
+        expect(container.get(OAuthCredentialFileStore)).to.equal(customStore);
+    });
 
     it('replaces only the selected private file and removes it idempotently', async () => {
         expect(await store.read(SERVICE)).to.be.undefined;
