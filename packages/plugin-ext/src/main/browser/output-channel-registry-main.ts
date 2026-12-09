@@ -53,6 +53,16 @@ export class OutputChannelRegistryMainImpl implements OutputChannelRegistryMain,
                 this.proxy.$setLogLevel(channel.name, this.outputChannelManager.getLogLevel(channel));
             }
         }));
+        this.toDispose.push(this.outputChannelManager.onChannelAdded(({ name }) => {
+            if (this.logChannelNames.has(name)) {
+                this.outputChannelManager.getChannel(name).markAsLogChannel();
+            }
+        }));
+        this.toDispose.push(this.outputChannelManager.onChannelDeleted(({ name }) => {
+            if (this.logChannelNames.has(name)) {
+                this.proxy.$setLogLevel(name, this.outputChannelManager.globalLogLevel);
+            }
+        }));
     }
 
     dispose(): void {
@@ -71,7 +81,7 @@ export class OutputChannelRegistryMainImpl implements OutputChannelRegistryMain,
 
     $dispose(name: string): PromiseLike<void> {
         this.logChannelNames.delete(name);
-        this.outputChannelManager.deleteChannel(name);
+        this.commandService.executeCommand(OutputCommands.DISPOSE.id, { name });
         return Promise.resolve();
     }
 
@@ -86,9 +96,9 @@ export class OutputChannelRegistryMainImpl implements OutputChannelRegistryMain,
     }
 
     async $registerLogChannel(name: string): Promise<void> {
+        this.logChannelNames.add(name);
         const channel = this.outputChannelManager.getChannel(name);
         channel.markAsLogChannel();
-        this.logChannelNames.add(name);
         if (channel.logLevel !== undefined) {
             // the channel already existed with its own log level
             this.proxy.$setLogLevel(name, channel.logLevel);
