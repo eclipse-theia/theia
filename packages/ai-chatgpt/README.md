@@ -65,7 +65,10 @@ with the dynamic-client bootstrap again; the client ID is a backend OAuth detail
 Models are registered only while the current account is connected and has token-sharing permission. The status bar identifies the current
 account or reports disabled token sharing. Access tokens are renewed near expiry; refresh includes `resource=https://api.openai.com/v1`,
 omits `scope`, and retains the latest replacement refresh token. Requests consume your ChatGPT token-sharing budget, not OpenAI API-key credits.
-All frontends attached to one backend share the current session; different users must use separate backend credential stores.
+All frontends attached to one backend share the current session; different users must use separate backend configuration directories.
+OAuth credentials are stored as unencrypted JSON in `oauth-credentials/` under the backend's Theia user configuration
+ directory (`chatgpt_codex.json` for Codex and `chatgpt_theia.json` for the default OSS configuration). On POSIX systems
+ the directory and files are owner-only. Existing keyring credentials are not migrated; sign in again after upgrading.
 Set `ai-features.chatGpt.enabled` to `false` to disable the provider, remove its models and hide its status bar item; the configured model list is preserved.
 
 ### Backend application configuration (OSS)
@@ -85,7 +88,7 @@ export default new ContainerModule((bind, unbind, isBound, rebind) => {
     rebind(ChatGptAuthServiceConfig).toConstantValue({
         ...DEFAULT_CHATGPT_AUTH_SERVICE_CONFIG,
         agentName: 'Your application',
-        keyStoreService: 'your-application-chatgpt'
+        storageId: 'your-application'
     });
 });
 ```
@@ -96,18 +99,17 @@ export default new ContainerModule((bind, unbind, isBound, rebind) => {
 | `callbackHost` | `127.0.0.1` |
 | `callbackPort` | `1455` |
 | `callbackPath` | `/auth/callback` |
-| `keyStoreService` | `theia-chatgpt` |
-| `keyStoreAccount` | `default` |
+| `storageId` | `theia` |
 
 The redirect URI is derived as `http://<callbackHost>:<callbackPort><callbackPath>` and is used consistently for authorization,
 code exchange and the loopback listener. OpenAI requires the HTTP loopback host `127.0.0.1`; `localhost` and `::1` are not accepted.
 The scheme, host and callback path must match the saved client's registration on reconnect; only the port may vary.
-Changing key store identifiers selects a different credential store and does not migrate existing credentials.
+Changing `storageId` selects a different credential file (`chatgpt_<storageId>.json`) without migrating credentials.
+Use a lowercase identifier with letters, digits, hyphens or underscores for a readable filename. `codex` is reserved for Codex.
 
 For Codex, rebind `ChatGptCodexAuthServiceConfig` from `@theia/ai-chatgpt/lib/node/chatgpt-codex-auth-service`.
 It has the same fields plus `clientId`; its defaults derive from the OSS config but use the legacy client ID, `localhost`,
-and a `:codex` suffix on `keyStoreAccount`. A custom client must use its registered redirect URI. Changing these identifiers
-selects a different credential store; only the default suffix convention supports importing credentials stored by Theia 1.77.
+and `storageId: 'codex'`. A custom client must use its registered redirect URI and a storage identifier distinct from OSS.
 
 Backend consumers use the `ChatGptBackendAuthService` interface symbol from the same module, which application authors can rebind
 for a custom auth implementation. The frontend RPC service remains a narrow facade: it never exposes credentials or backend client registration.

@@ -17,12 +17,11 @@
 import { OAuthClientProvider, OAuthDiscoveryState } from '@modelcontextprotocol/sdk/client/auth.js';
 import { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { checkResourceAllowed } from '@modelcontextprotocol/sdk/shared/auth-utils.js';
-import { KeyStoreService } from '@theia/core/lib/common/key-store';
 import { nls } from '@theia/core/lib/common/nls';
 import { MCPOAuthConfig, MCPOAuthFrontendDelegate } from '../common/mcp-oauth.js';
 import { MCPOAuthCallbackService } from './mcp-oauth-callback-service.js';
 import { MCPOAuthAuthorizationRequiredError, MCPOAuthAuthorizationServerError } from './mcp-oauth-errors.js';
-import { MCP_OAUTH_KEYSTORE_SERVICE, mcpOAuthAccountPrefix, normalizeOAuthUrl, StoredOAuthTokens, StoredOAuthValue } from './mcp-oauth-keystore.js';
+import { MCPOAuthCredentialStore, normalizeOAuthUrl, StoredOAuthTokens } from './mcp-oauth-credential-store.js';
 
 /**
  * Constructor options for {@link MCPOAuthClientProvider}. Using an options object prevents silent
@@ -35,7 +34,7 @@ export interface MCPOAuthClientProviderOptions {
     callbackUrl: string;
     stateValue: string;
     credentialScope: string;
-    keyStore: KeyStoreService;
+    credentialStore: MCPOAuthCredentialStore;
     frontendDelegate: MCPOAuthFrontendDelegate;
     callbackService: MCPOAuthCallbackService;
     /**
@@ -54,10 +53,9 @@ export class MCPOAuthClientProvider implements OAuthClientProvider {
     protected readonly callbackUrl: string;
     protected readonly stateValue: string;
     protected readonly credentialScope: string;
-    protected readonly keyStore: KeyStoreService;
+    protected readonly credentialStore: MCPOAuthCredentialStore;
     protected readonly frontendDelegate: MCPOAuthFrontendDelegate;
     protected readonly callbackService: MCPOAuthCallbackService;
-    protected readonly accountPrefix: string;
     protected readonly interactive: boolean;
     protected active = true;
     protected codeVerifierValue: string | undefined;
@@ -68,11 +66,10 @@ export class MCPOAuthClientProvider implements OAuthClientProvider {
         this.callbackUrl = options.callbackUrl;
         this.stateValue = options.stateValue;
         this.credentialScope = options.credentialScope;
-        this.keyStore = options.keyStore;
+        this.credentialStore = options.credentialStore;
         this.frontendDelegate = options.frontendDelegate;
         this.callbackService = options.callbackService;
         this.interactive = options.interactive;
-        this.accountPrefix = mcpOAuthAccountPrefix(this.serverName, this.credentialScope);
     }
 
     get redirectUrl(): string {
@@ -111,14 +108,14 @@ export class MCPOAuthClientProvider implements OAuthClientProvider {
             console.debug(`Ignoring dynamic MCP OAuth client information for server "${this.serverName}" because a static clientId is configured.`);
             return Promise.resolve();
         }
-        return this.write('client', this.publicClientInformation(clientInformation));
+        return this.credentialStore.write(this.serverName, this.credentialScope, 'client', this.publicClientInformation(clientInformation));
     }
 
     async tokens(): Promise<OAuthTokens | undefined> {
         // Asymmetry with hasUnexpiredAccessToken (autostart gate) is deliberate: this read path reports
         // literal remaining lifetime (clamped to >= 0). The SDK has its own clock-skew logic on the
         // runtime path; MCP_OAUTH_TOKEN_EXPIRY_BUFFER_MS belongs to the autostart decision only.
-        const storedTokens = await this.read<StoredOAuthTokens>('tokens');
+        const storedTokens = await this.credentialStore.read(this.serverName, this.credentialScope, 'tokens');
         if (!storedTokens) {
             return undefined;
         }
@@ -132,7 +129,7 @@ export class MCPOAuthClientProvider implements OAuthClientProvider {
         // Check `saved_at` BEFORE `expires_in`. Only tokens persisted by this provider include `saved_at`;
         // without this check, a hand-edited `{ access_token: "stale", refresh_token: "..." }` would fall
         // into the `expires_in === undefined -> trust forever` branch and reuse a stale token forever.
-        if (saved_at === undefined) {
+        if (typeof saved_at !== 'number' || !Number.isFinite(saved_at)) {
             // Force a refresh: SDK contract for `expires_in: 0` is "expired now -> refresh via refresh_token".
             return { ...tokens, expires_in: 0 };
         }
@@ -152,7 +149,8 @@ export class MCPOAuthClientProvider implements OAuthClientProvider {
     }
 
     saveTokens(tokens: OAuthTokens): Promise<void> {
-        return this.write('tokens', { ...tokens, saved_at: Date.now() } as StoredOAuthTokens);
+        const stored: StoredOAuthTokens = { ...tokens, saved_at: Date.now() };
+        return this.credentialStore.write(this.serverName, this.credentialScope, 'tokens', stored);
     }
 
     async redirectToAuthorization(authorizationUrl: URL): Promise<void> {
@@ -257,11 +255,11 @@ export class MCPOAuthClientProvider implements OAuthClientProvider {
                 'Discovered MCP OAuth authorization server {0} does not match configured authorization server {1}.',
                 state.authorizationServerUrl, this.config.authorizationServer));
         }
-        await this.write('discovery', state);
+        await this.credentialStore.write(this.serverName, this.credentialScope, 'discovery', state);
     }
 
     async discoveryState(): Promise<OAuthDiscoveryState | undefined> {
-        const discovery = await this.read<OAuthDiscoveryState>('discovery');
+        const discovery = await this.credentialStore.read(this.serverName, this.credentialScope, 'discovery');
         if (!discovery) {
             return undefined;
         }
@@ -278,25 +276,12 @@ export class MCPOAuthClientProvider implements OAuthClientProvider {
     }
 
     async invalidateCredentials(scope: 'all' | 'client' | 'tokens' | 'verifier' | 'discovery'): Promise<void> {
-        if (scope === 'all') {
-            // Preserves `codeVerifierValue` like the scoped variants below: the SDK calls
-            // invalidateCredentials('all') to self-heal invalid_client/unauthorized_client and then retries
-            // the code exchange, which still needs the in-memory PKCE verifier of the in-flight round-trip.
-            await Promise.all([
-                this.delete('client'),
-                this.delete('tokens'),
-                this.delete('discovery')
-            ]);
-            return;
-        }
         if (scope === 'verifier') {
-            // Verifier invalidation is in-memory only because PKCE verifiers are never persisted.
             this.codeVerifierValue = undefined;
-            return;
+        } else {
+            // Preserve the verifier while the SDK retries the code exchange after invalidation.
+            await this.credentialStore.invalidate(this.serverName, this.credentialScope, scope);
         }
-        // 'client' / 'tokens' / 'discovery' deliberately preserve `codeVerifierValue`: dropping the
-        // verifier here would break an in-flight `redirectToAuthorization` round-trip mid-handshake.
-        await this.delete(scope);
     }
 
     getServerName(): string {
@@ -308,7 +293,7 @@ export class MCPOAuthClientProvider implements OAuthClientProvider {
     }
 
     protected async readClientInformation(): Promise<OAuthClientInformationMixed | undefined> {
-        const clientInformation = await this.read<OAuthClientInformationMixed>('client');
+        const clientInformation = await this.credentialStore.read(this.serverName, this.credentialScope, 'client');
         return clientInformation && this.publicClientInformation(clientInformation);
     }
 
@@ -319,33 +304,5 @@ export class MCPOAuthClientProvider implements OAuthClientProvider {
         }
         const { client_secret, ...publicClientInformation } = clientInformation;
         return publicClientInformation;
-    }
-
-    protected async read<T extends StoredOAuthValue>(key: string): Promise<T | undefined> {
-        const value = await this.keyStore.getPassword(MCP_OAUTH_KEYSTORE_SERVICE, this.account(key));
-        if (!value) {
-            return undefined;
-        }
-        try {
-            return JSON.parse(value) as T;
-        } catch (error) {
-            // Self-heal corrupt entries (e.g. partial write, manual edit of the credential store) so the
-            // SDK can re-acquire the value. The warn is deliberate: silent deletion leaves no audit trail.
-            console.warn(`Discarding corrupt MCP OAuth value for server "${this.serverName}" key "${key}".`, error);
-            await this.delete(key);
-            return undefined;
-        }
-    }
-
-    protected write(key: string, value: StoredOAuthValue): Promise<void> {
-        return this.keyStore.setPassword(MCP_OAUTH_KEYSTORE_SERVICE, this.account(key), JSON.stringify(value));
-    }
-
-    protected delete(key: string): Promise<boolean> {
-        return this.keyStore.deletePassword(MCP_OAUTH_KEYSTORE_SERVICE, this.account(key));
-    }
-
-    protected account(key: string): string {
-        return `${this.accountPrefix}:${key}`;
     }
 }

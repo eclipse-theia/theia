@@ -18,7 +18,7 @@
 import http from 'http';
 import { randomUUID } from 'crypto';
 import { Disposable, Emitter, Event, ILogger } from '@theia/core';
-import { KeyStoreService } from '@theia/core/lib/common/key-store';
+import { OAuthCredentialFileStore } from '@theia/ai-core/lib/node/oauth-credential-file-store';
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { createProxyFetch, getProxyUrl } from '@theia/ai-core/lib/node';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
@@ -63,6 +63,7 @@ interface RegisteredAccount {
 
 export interface StoredSession {
     version: 1;
+    hostId?: string;
     account?: RegisteredAccount;
 }
 
@@ -102,8 +103,8 @@ export class ChatGptAuthServiceImpl implements ChatGptBackendAuthSession {
     @inject(ChatGptAuthServiceConfig)
     protected readonly config: ChatGptAuthServiceConfig;
 
-    @inject(KeyStoreService)
-    protected readonly keyStoreService: KeyStoreService;
+    @inject(OAuthCredentialFileStore)
+    protected readonly credentialFiles: OAuthCredentialFileStore;
 
     @inject(ILogger) @named('ai-chatgpt:ChatGptAuthServiceImpl')
     protected readonly logger: ILogger;
@@ -112,12 +113,11 @@ export class ChatGptAuthServiceImpl implements ChatGptBackendAuthSession {
     protected pendingLogin: PendingLogin | undefined;
     protected session: StoredSession | undefined;
     protected sessionLoading: Promise<StoredSession> | undefined;
-    protected hostIdLoading: Promise<string> | undefined;
     protected refreshInProgress: { sessionId: string; promise: Promise<void> } | undefined;
     protected disconnecting: Promise<void> = Promise.resolve();
     protected credentialsGeneration = 0;
-    protected keyStoreUpdates: Promise<unknown> = Promise.resolve();
-    /** Hides the old session immediately, including while its initial key store read is pending. */
+    protected credentialUpdates: Promise<unknown> = Promise.resolve();
+    /** Hides the old session immediately, including while its initial credential file read is pending. */
     protected sessionHidden = false;
     protected readonly idTokenVerifier = new ChatGptIdTokenVerifier();
     protected readonly onAuthStateChangedEmitter = new Emitter<ChatGptAuthState>();
@@ -132,7 +132,7 @@ export class ChatGptAuthServiceImpl implements ChatGptBackendAuthSession {
         if (this.config.callbackHost !== '127.0.0.1'
             || !Number.isInteger(this.config.callbackPort) || this.config.callbackPort < 1 || this.config.callbackPort > 65535
             || !/^\/[A-Za-z0-9/_-]*$/.test(this.config.callbackPath)
-            || !nonBlank(this.config.agentName) || !nonBlank(this.config.keyStoreService) || !nonBlank(this.config.keyStoreAccount)) {
+            || !nonBlank(this.config.agentName) || !nonBlank(this.config.storageId) || this.config.storageId === 'codex') {
             throw new Error('Invalid ChatGPT backend authentication configuration.');
         }
     }
@@ -156,7 +156,8 @@ export class ChatGptAuthServiceImpl implements ChatGptBackendAuthSession {
         this.pendingLogin = pending;
         try {
             await this.disconnecting;
-            const [session, hostId] = await Promise.all([this.readSession(), this.getHostId()]);
+            const hostId = await this.getHostId();
+            const session = await this.readSession();
             if (!this.isPending(pending)) {
                 throw new Error('The ChatGPT sign in was cancelled.');
             }
@@ -277,16 +278,11 @@ export class ChatGptAuthServiceImpl implements ChatGptBackendAuthSession {
         this.suspend();
         const disconnected = this.disconnecting.catch(() => undefined).then(async () => {
             const account = (await this.readSession()).account;
-            await this.enqueueKeyStoreUpdate(async () => {
-                if (!account) {
-                    const stored = await this.keyStoreService.getPassword(this.config.keyStoreService, this.config.keyStoreAccount);
-                    // Leave incompatible data untouched, particularly released Codex credentials in the shared legacy slot.
-                    if (stored && !this.parseSession(stored)) {
-                        return;
-                    }
+            await this.enqueueCredentialUpdate(async () => {
+                const next: StoredSession = { version: 1, hostId: this.session?.hostId };
+                if (next.hostId || account || await this.readStoredSession() !== undefined) {
+                    await this.credentialFiles.write(this.storageService, JSON.stringify(next));
                 }
-                const next: StoredSession = { version: 1 };
-                await this.keyStoreService.setPassword(this.config.keyStoreService, this.config.keyStoreAccount, JSON.stringify(next));
                 this.session = next;
             });
             if (account?.tokens) {
@@ -341,32 +337,29 @@ export class ChatGptAuthServiceImpl implements ChatGptBackendAuthSession {
         return this.idTokenVerifier.getRevocationEndpoint();
     }
 
-    protected enqueueKeyStoreUpdate<T>(update: () => Promise<T>): Promise<T> {
-        const result = this.keyStoreUpdates.then(update, update);
-        this.keyStoreUpdates = result.catch(() => undefined);
+    protected enqueueCredentialUpdate<T>(update: () => Promise<T>): Promise<T> {
+        const result = this.credentialUpdates.then(update, update);
+        this.credentialUpdates = result.catch(() => undefined);
         return result;
     }
 
     protected async getHostId(): Promise<string> {
-        if (!this.hostIdLoading) {
-            const request = this.enqueueKeyStoreUpdate(async () => {
-                const account = `${this.config.keyStoreAccount}:agent-host`;
-                const existing = await this.keyStoreService.getPassword(this.config.keyStoreService, account);
-                if (nonBlank(existing)) {
-                    return existing!;
-                }
-                const id = `urn:uuid:${randomUUID()}`;
-                await this.keyStoreService.setPassword(this.config.keyStoreService, account, id);
-                return id;
-            }).catch(() => {
-                if (this.hostIdLoading === request) {
-                    this.hostIdLoading = undefined;
-                }
-                throw new Error('Could not persist the ChatGPT application host id.');
-            });
-            this.hostIdLoading = request;
+        const existing = (await this.readSession()).hostId;
+        if (existing) {
+            return existing;
         }
-        return this.hostIdLoading;
+        return this.enqueueCredentialUpdate(async () => {
+            if (this.session!.hostId) {
+                return this.session!.hostId;
+            }
+            const hostId = `urn:uuid:${randomUUID()}`;
+            const next: StoredSession = { ...this.session!, hostId };
+            await this.credentialFiles.write(this.storageService, JSON.stringify(next));
+            this.session = next;
+            return hostId;
+        }).catch(() => {
+            throw new Error('Could not persist the ChatGPT application host id.');
+        });
     }
 
     protected async startCallbackServer(pending: PendingLogin): Promise<http.Server | undefined> {
@@ -616,7 +609,7 @@ export class ChatGptAuthServiceImpl implements ChatGptBackendAuthSession {
     }
 
     protected async loadSession(): Promise<StoredSession> {
-        await this.keyStoreUpdates;
+        await this.credentialUpdates;
         let loaded: StoredSession | undefined;
         try {
             const stored = await this.readStoredSession();
@@ -631,8 +624,12 @@ export class ChatGptAuthServiceImpl implements ChatGptBackendAuthSession {
         return this.session;
     }
 
+    protected get storageService(): string {
+        return `chatgpt_${this.config.storageId}`;
+    }
+
     protected readStoredSession(): Promise<string | undefined> {
-        return this.keyStoreService.getPassword(this.config.keyStoreService, this.config.keyStoreAccount);
+        return this.credentialFiles.read(this.storageService);
     }
 
     /** Versioned protocol-local storage never imports unreleased multi-account formats. */
@@ -642,9 +639,10 @@ export class ChatGptAuthServiceImpl implements ChatGptBackendAuthSession {
             if (!parsed || parsed.version !== 1 || parsed.accounts !== undefined || parsed.activeClientId !== undefined) {
                 return undefined;
             }
+            const hostId = nonBlank(parsed.hostId);
             const account = parsed.account;
             if (account === undefined) {
-                return { version: 1 };
+                return { version: 1, hostId };
             }
             if (!account || !isConcreteClientId(account.clientId) || !nonBlank(account.subject)
                 || (account.accountLabel !== undefined && typeof account.accountLabel !== 'string')
@@ -659,7 +657,7 @@ export class ChatGptAuthServiceImpl implements ChatGptBackendAuthSession {
                 return undefined;
             }
             return {
-                version: 1, account: {
+                version: 1, hostId, account: {
                     clientId: account.clientId, subject: account.subject, accountLabel: account.accountLabel,
                     idTokenHint: account.idTokenHint, planType: account.planType,
                     tokens: tokens ? this.toTokenSet(tokens, tokens.sessionId) : undefined
@@ -676,22 +674,22 @@ export class ChatGptAuthServiceImpl implements ChatGptBackendAuthSession {
         await this.readSession();
         const isCurrent = (): boolean => session ? this.isCurrentSession(session.clientId, session.sessionId)
             : generation === this.credentialsGeneration && (!pending || this.isPending(pending));
-        return this.enqueueKeyStoreUpdate(async () => {
+        return this.enqueueCredentialUpdate(async () => {
             if (!isCurrent()) {
                 return false;
             }
-            const previous = await this.keyStoreService.getPassword(this.config.keyStoreService, this.config.keyStoreAccount);
+            const previous = await this.readStoredSession();
             if (!isCurrent()) {
                 return false;
             }
             const next = JSON.parse(JSON.stringify(this.session)) as StoredSession;
             update(next);
-            await this.keyStoreService.setPassword(this.config.keyStoreService, this.config.keyStoreAccount, JSON.stringify(next));
+            await this.credentialFiles.write(this.storageService, JSON.stringify(next));
             if (!isCurrent()) {
                 if (previous !== undefined) {
-                    await this.keyStoreService.setPassword(this.config.keyStoreService, this.config.keyStoreAccount, previous);
+                    await this.credentialFiles.write(this.storageService, previous);
                 } else {
-                    await this.keyStoreService.deletePassword(this.config.keyStoreService, this.config.keyStoreAccount);
+                    await this.credentialFiles.delete(this.storageService);
                 }
                 return false;
             }
