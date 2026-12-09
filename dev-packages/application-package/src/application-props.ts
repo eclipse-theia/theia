@@ -234,11 +234,11 @@ export namespace BackendApplicationConfig {
         readonly configurationFolder?: string;
 
         /**
-         * When `true`, proxy-related user preferences (`http.proxy`, `http.proxyStrictSSL`,
+         * When `true`, proxy-related user preferences (`http.proxy`, `http.noProxy`, `http.proxyStrictSSL`,
          * `http.proxyAuthorization`, `http.systemCertificates`) will be read from the backend PreferenceService and applied
          * to the backend's NodeRequestService. When `false` (the default), proxy settings can only
          * be configured via CLI flags (`--proxy-url`, etc.) or environment variables (`HTTP_PROXY`,
-         * `HTTPS_PROXY`).
+         * `HTTPS_PROXY`, `NO_PROXY`).
          *
          * Enable this for desktop/Electron deployments where the user is trusted. Leave disabled
          * for cloud deployments where proxy configuration should be controlled by the operator.
