@@ -48,5 +48,5 @@ function hasPendingElementsToAccept(changeSet: ChangeSet): boolean | undefined {
 }
 
 function acceptablePendingElements(changeSet: ChangeSet): ChangeSetElement[] {
-    return changeSet.getElements().filter(e => e.apply && (e.state === undefined || e.state === 'pending'));
+    return changeSet.getElements().filter(e => !e.readOnly && e.apply && (e.state === undefined || e.state === 'pending'));
 }

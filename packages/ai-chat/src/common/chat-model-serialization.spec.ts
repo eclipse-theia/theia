@@ -19,7 +19,7 @@ import { ChatAgentLocation } from './chat-agents.js';
 import { MutableChatModel } from './chat-model.js';
 import { ParsedChatRequest, ParsedChatRequestTextPart, ParsedChatRequestVariablePart, ParsedChatRequestFunctionPart, ParsedChatRequestAgentPart } from './parsed-chat-request.js';
 import { ToolRequest } from '@theia/ai-core';
-import { SerializableTextPart, SerializableVariablePart, SerializableFunctionPart, SerializableAgentPart } from './chat-model-serialization.js';
+import { SerializableTextPart, SerializableVariablePart, SerializableFunctionPart, SerializableAgentPart, ChatSessionImportInfo } from './chat-model-serialization.js';
 
 describe('ChatModel Serialization and Restoration', () => {
 
@@ -736,6 +736,23 @@ describe('ChatModel Serialization and Restoration', () => {
 
             const restored = new MutableChatModel(serialized);
             expect(restored.getAllRequests()[0].response.languageModel).to.equal('anthropic/claude-opus-4-8');
+        });
+    });
+
+    describe('ChatSessionImportInfo.label', () => {
+        const base = { exportDate: '2026-12-02T12:15:30.000Z', originalSessionId: 'old-id' };
+
+        it('should combine application name and version', () => {
+            expect(ChatSessionImportInfo.label({ ...base, applicationName: 'Source App', applicationVersion: '1.2.3' })).to.equal('Imported from Source App 1.2.3');
+        });
+
+        it('should use the application name alone', () => {
+            expect(ChatSessionImportInfo.label({ ...base, applicationName: 'Source App' })).to.equal('Imported from Source App');
+        });
+
+        it('should fall back to a plain marker without an application name', () => {
+            expect(ChatSessionImportInfo.label(base)).to.equal('Imported');
+            expect(ChatSessionImportInfo.label({ ...base, applicationVersion: '1.2.3' })).to.equal('Imported');
         });
     });
 });

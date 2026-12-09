@@ -632,6 +632,7 @@ export interface CommandContentData {
     commandId?: string;
     commandLabel?: string;
     arguments?: unknown[];
+    disabled?: boolean;
 }
 
 export interface HorizontalLayoutContentData {
@@ -821,6 +822,8 @@ export interface CommandChatResponseContent extends ChatResponseContent {
     command?: Command;
     customCallback?: CustomCallback;
     arguments?: unknown[];
+    /** If true, the command cannot be run by the user, e.g. for content of an imported chat. */
+    disabled?: boolean;
 }
 
 /**
@@ -3020,7 +3023,7 @@ export const COMMAND_CHAT_RESPONSE_COMMAND: Command = {
 export class CommandChatResponseContentImpl implements CommandChatResponseContent {
     readonly kind = 'command';
 
-    constructor(public command?: Command, public customCallback?: CustomCallback, protected args?: unknown[]) { }
+    constructor(public command?: Command, public customCallback?: CustomCallback, protected args?: unknown[], public readonly disabled?: boolean) { }
 
     get arguments(): unknown[] {
         return this.args ?? [];
@@ -3036,7 +3039,8 @@ export class CommandChatResponseContentImpl implements CommandChatResponseConten
             data: {
                 commandId: this.command?.id,
                 commandLabel: this.customCallback?.label,
-                arguments: this.args
+                arguments: this.args,
+                ...(this.disabled ? { disabled: true } : {})
             }
         };
     }

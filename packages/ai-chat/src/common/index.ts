@@ -23,6 +23,7 @@ export * from './chat-model-util.js';
 export * from './chat-request-parser.js';
 export * from './chat-service.js';
 export * from './chat-session-store.js';
+export * from './chat-session-archive.js';
 export * from './custom-chat-agent.js';
 export * from './parsed-chat-request.js';
 export * from './context-variables.js';

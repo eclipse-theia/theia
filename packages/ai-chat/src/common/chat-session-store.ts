@@ -15,7 +15,7 @@
 // *****************************************************************************
 
 import { ChatModel } from './chat-model.js';
-import { SerializedChatData } from './chat-model-serialization.js';
+import { ChatSessionImportInfo, SerializedChatData } from './chat-model-serialization.js';
 import { ChatAgentLocation } from './chat-agents.js';
 
 export const ChatSessionStore = Symbol('ChatSessionStore');
@@ -32,6 +32,8 @@ export interface ChatModelWithMetadata {
     rootSessionId?: string;
     /** ID of the immediate parent session that delegated this one. */
     parentSessionId?: string;
+    /** Set when the session was imported from an exported archive. */
+    importedFrom?: ChatSessionImportInfo;
 }
 
 export interface ChatSessionStore {
@@ -83,4 +85,6 @@ export interface ChatSessionMetadata {
     rootSessionId?: string;
     /** ID of the immediate parent session that delegated this one. */
     parentSessionId?: string;
+    /** Set when the session was imported from an exported archive. */
+    importedFrom?: ChatSessionImportInfo;
 }
