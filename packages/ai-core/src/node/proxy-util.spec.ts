@@ -15,11 +15,105 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { getProxyUrl } from './proxy-util.js';
+import * as http from 'http';
+import * as net from 'net';
+import { createProxyFetch, getProxyUrl } from './proxy-util.js';
+
+const proxyEnvVariables = ['http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY', 'no_proxy', 'NO_PROXY'];
+
+describe('createProxyFetch', () => {
+    /** A host that is not a loopback host, the proxy tunnels it to the target server. */
+    const proxiedHost = 'example.test';
+    const savedEnv: Record<string, string | undefined> = {};
+    let target: http.Server;
+    let proxy: http.Server;
+    let targetPort: number;
+    let proxyURL: string;
+    /** The `host:port` of each CONNECT request the proxy received. */
+    let tunnels: string[];
+
+    before(async () => {
+        target = http.createServer((req, res) => res.end('ok'));
+        proxy = http.createServer();
+        proxy.on('connect', (req: http.IncomingMessage, socket: net.Socket, head: Buffer) => {
+            tunnels.push(req.url!);
+            const upstream = net.connect(targetPort, '127.0.0.1', () => {
+                socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+                upstream.write(head);
+                upstream.pipe(socket);
+                socket.pipe(upstream);
+            });
+            upstream.on('error', () => socket.destroy());
+            socket.on('error', () => upstream.destroy());
+        });
+        targetPort = await listen(target);
+        proxyURL = `http://127.0.0.1:${await listen(proxy)}`;
+    });
+
+    after(() => {
+        target.closeAllConnections();
+        proxy.closeAllConnections();
+        target.close();
+        proxy.close();
+    });
+
+    beforeEach(() => {
+        tunnels = [];
+        for (const key of proxyEnvVariables) {
+            savedEnv[key] = process.env[key];
+            delete process.env[key];
+        }
+    });
+
+    afterEach(() => {
+        for (const key of proxyEnvVariables) {
+            if (savedEnv[key] !== undefined) {
+                process.env[key] = savedEnv[key];
+            } else {
+                delete process.env[key];
+            }
+        }
+    });
+
+    it('should return undefined when no proxy is configured', () => {
+        expect(createProxyFetch()).to.be.undefined;
+    });
+
+    it('should use the given proxy', async () => {
+        const response = await createProxyFetch(proxyURL)!(`http://${proxiedHost}/`);
+        expect(await response.text()).to.equal('ok');
+        expect(tunnels).to.deep.equal([`${proxiedHost}:80`]);
+    });
+
+    it('should use the proxy of the environment variables when no proxy is given', async () => {
+        process.env.HTTP_PROXY = proxyURL;
+        const response = await createProxyFetch()!(`http://${proxiedHost}/`);
+        expect(await response.text()).to.equal('ok');
+        expect(tunnels).to.deep.equal([`${proxiedHost}:80`]);
+    });
+
+    it('should bypass the proxy for the noProxy hosts', async () => {
+        const proxyFetch = createProxyFetch(proxyURL, [proxiedHost])!;
+        // the request fails without the proxy because the host does not resolve
+        await proxyFetch(`http://${proxiedHost}/`).catch(() => undefined);
+        expect(tunnels).to.be.empty;
+    });
+
+    it('should bypass the proxy for the hosts of the NO_PROXY environment variable when no noProxy hosts are given', async () => {
+        process.env.NO_PROXY = proxiedHost;
+        await createProxyFetch(proxyURL)!(`http://${proxiedHost}/`).catch(() => undefined);
+        expect(tunnels).to.be.empty;
+    });
+});
+
+async function listen(server: http.Server): Promise<number> {
+    await new Promise<void>(resolve => server.listen(0, resolve));
+    return (server.address() as net.AddressInfo).port;
+}
 
 describe('getProxyUrl', () => {
     const savedEnv: Record<string, string | undefined> = {};
-    const envVars = ['http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY', 'no_proxy', 'NO_PROXY'];
+    const envVars = proxyEnvVariables;
 
     beforeEach(() => {
         for (const key of envVars) {
