@@ -45,7 +45,7 @@ import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { ChangeSetElementArgs, ChangeSetFileElementFactory, ChangeSetFileElement } from '@theia/ai-chat/lib/browser/change-set-file-element';
-import { ChangeSetFileService } from '@theia/ai-chat/lib/browser/change-set-file-service';
+import { MonacoWorkspace } from '@theia/monaco/lib/browser/monaco-workspace';
 import { URI } from '@theia/core/lib/common/uri';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { withWorkspaceServiceDefaults } from '@theia/workspace/lib/browser/test/with-workspace-service-defaults';
@@ -124,7 +124,7 @@ describe('File Changeset Functions Cancellation Tests', () => {
             get: <T>(preferenceName: string, defaultValue: T) => (preferenceValues[preferenceName] ?? defaultValue) as T
         } as unknown as PreferenceService);
         container.bind(FileService).toConstantValue(mockFileService);
-        container.bind(ChangeSetFileService).toConstantValue({ read: async () => undefined } as unknown as ChangeSetFileService);
+        container.bind(MonacoWorkspace).toConstantValue({ getTextDocument: () => undefined } as unknown as MonacoWorkspace);
         container.bind(ChangeSetFileElementFactory).toConstantValue(mockFileChangeFactory);
         container.bind(FileChangeSetTitleProvider).to(DefaultFileChangeSetTitleProvider).inSingletonScope();
         container.bind(ReplaceContentInFileFunctionHelper).toSelf();
@@ -452,7 +452,9 @@ describe('File Changeset Functions with an existing change set element', () => {
             read: async () => ({ value: { toString: () => fileContent } })
         } as unknown as FileService);
         // the text of the file's open editor, including unsaved changes (undefined: not open)
-        container.bind(ChangeSetFileService).toConstantValue({ read: async () => editorContent } as unknown as ChangeSetFileService);
+        container.bind(MonacoWorkspace).toConstantValue({
+            getTextDocument: () => editorContent === undefined ? undefined : { getText: () => editorContent }
+        } as unknown as MonacoWorkspace);
         container.bind(ChangeSetFileElementFactory).toConstantValue((args: ChangeSetElementArgs) => {
             createdElements.push(args);
             return {
@@ -499,13 +501,27 @@ describe('File Changeset Functions with an existing change set element', () => {
         expect(written).to.deep.equal(['alpha\nBETA\nGAMMA\n']);
     });
 
+    it('writeFileReplacements reads a file that is not open in an editor with its encoding', async () => {
+        // A windows-1252 file: FileService.read decodes it with the file's encoding, while readFile's buffer decodes as UTF-8.
+        container.rebind(FileService).toConstantValue({
+            exists: async () => true,
+            read: async () => ({ value: 'café\nbeta\ngamma\n' }),
+            readFile: async () => ({ value: { toString: () => 'caf�\nbeta\ngamma\n' } })
+        } as unknown as FileService);
+
+        await container.get(WriteFileReplacements).getTool().handler(replaceGamma, ctx);
+
+        expect(written).to.deep.equal(['café\nbeta\nGAMMA\n']);
+    });
+
     it('suggestFileReplacements builds on a pending suggestion', async () => {
         setExistingElement('pending', 'ALPHA\nbeta\ngamma\n');
         fileContent = 'alpha\nbeta\ngamma\n';
 
-        await container.get(SuggestFileReplacements).getTool().handler(replaceGamma, ctx);
+        const result = await container.get(SuggestFileReplacements).getTool().handler(replaceGamma, ctx);
 
         expect(createdElements.map(e => e.targetState)).to.deep.equal(['ALPHA\nbeta\nGAMMA\n']);
+        expect(result).to.not.include('removed from the change set');
     });
 
     it('suggestFileReplacements starts from the file once the earlier suggestion is no longer pending', async () => {
@@ -515,6 +531,35 @@ describe('File Changeset Functions with an existing change set element', () => {
         await container.get(SuggestFileReplacements).getTool().handler(replaceGamma, ctx);
 
         expect(createdElements.map(e => e.targetState)).to.deep.equal(['ALPHA\nBETA\nGAMMA\n']);
+    });
+
+    it('suggestFileReplacements tells the agent that it replaced a suggestion the file has moved away from', async () => {
+        setExistingElement('stale', 'ALPHA\nbeta\ngamma\n');
+        fileContent = 'alpha\nBETA\ngamma\n';
+
+        const result = await container.get(SuggestFileReplacements).getTool().handler(replaceGamma, ctx);
+
+        expect(result).to.include('The earlier suggestion for this file was removed from the change set');
+        expect(result).to.include('suggest again any earlier changes that are still missing');
+    });
+
+    it('suggestFileReplacements does not report an applied suggestion as removed', async () => {
+        setExistingElement('applied', 'ALPHA\nbeta\ngamma\n');
+        fileContent = 'ALPHA\nbeta\ngamma\n';
+
+        const result = await container.get(SuggestFileReplacements).getTool().handler(replaceGamma, ctx);
+
+        expect(createdElements.map(e => e.targetState)).to.deep.equal(['ALPHA\nbeta\nGAMMA\n']);
+        expect(result).to.not.include('removed from the change set');
+    });
+
+    it('only the suggestion tools offer the reset parameter', () => {
+        const write = container.get(WriteFileReplacements).getTool();
+        const suggest = container.get(SuggestFileReplacements).getTool();
+
+        expect(write.parameters.properties).to.not.have.property('reset');
+        expect(write.description).to.not.include('reset');
+        expect(suggest.parameters.properties).to.have.property('reset');
     });
 
     it('getProposedFileState does not report an applied change as pending', async () => {
@@ -567,7 +612,7 @@ describe('File Changeset Functions access control', () => {
             watch: () => ({ dispose: () => { } }),
             onDidFilesChange: () => ({ dispose: () => { } })
         } as unknown as FileService);
-        container.bind(ChangeSetFileService).toConstantValue({ read: async () => undefined } as unknown as ChangeSetFileService);
+        container.bind(MonacoWorkspace).toConstantValue({ getTextDocument: () => undefined } as unknown as MonacoWorkspace);
         container.bind(PreferenceService).toConstantValue({ get: <T>(_path: string, defaultValue: T) => defaultValue });
         container.bind(AiConfigurationService).toConstantValue({
             get: <T>(_name: string, fallback?: T) => fallback,
