@@ -79,6 +79,7 @@ export class GetSkillFileContent implements ToolProvider {
                 `${LIST_SKILLS_FUNCTION_ID} or in the available_skills. ` +
                 'If the returned skill references another available skill by its exact name or with /<skill-name> syntax, load that skill with this same tool ' +
                 'when relevant or requested. ' +
+                'If the skill refers to one of its own files (e.g. references/REFERENCE.md), pass that path relative to the skill directory as path. ' +
                 'Pass skill names without the leading slash. The skill name must match one of the discovered skills.',
             parameters: {
                 type: 'object',
@@ -86,6 +87,11 @@ export class GetSkillFileContent implements ToolProvider {
                     skillName: {
                         type: 'string',
                         description: 'The exact name of the skill to retrieve, without a leading slash (e.g., \'pdf-processing\')'
+                    },
+                    path: {
+                        type: 'string',
+                        description: 'Optional path of a file of the skill, relative to the skill directory (e.g., \'references/REFERENCE.md\'). ' +
+                            'Omit it to read SKILL.md.'
                     }
                 },
                 required: ['skillName']
@@ -97,6 +103,7 @@ export class GetSkillFileContent implements ToolProvider {
     private async getSkillFileContent(arg_string: string): Promise<string> {
         const args = JSON.parse(arg_string);
         const skillName: string = args.skillName;
+        const relativePath: unknown = args.path;
 
         const skill = this.skillService.getSkill(skillName);
 
@@ -104,13 +111,40 @@ export class GetSkillFileContent implements ToolProvider {
             return JSON.stringify({ error: `Skill not found: ${skillName}` });
         }
 
+        const skillFileUri = URI.fromFilePath(skill.location);
+        const trimmedPath = typeof relativePath === 'string' ? relativePath.trim() : '';
+        if (trimmedPath) {
+            const resourceUri = this.resolveSkillResource(skillFileUri, trimmedPath);
+            if (!resourceUri) {
+                return JSON.stringify({ error: `Path must be relative and stay within the directory of skill '${skillName}': ${trimmedPath}` });
+            }
+            try {
+                return (await this.fileService.read(resourceUri)).value;
+            } catch (error) {
+                return JSON.stringify({ error: `Failed to load skill file '${trimmedPath}': ${error}` });
+            }
+        }
+
         try {
-            const skillFileUri = URI.fromFilePath(skill.location);
             const fileContent = await this.fileService.read(skillFileUri);
             const parsed = parseSkillFile(fileContent.value);
             return parsed.content;
         } catch (error) {
             return JSON.stringify({ error: `Failed to load skill content: ${error}` });
         }
+    }
+
+    /** Resolves `relativePath` against the skill directory, or returns `undefined` if it would leave it. */
+    protected resolveSkillResource(skillFileUri: URI, relativePath: string): URI | undefined {
+        const posixPath = relativePath.replace(/\\/g, '/');
+        if (posixPath.startsWith('/') || /^[a-zA-Z]:/.test(posixPath)) {
+            return undefined;
+        }
+        const skillDirectory = skillFileUri.parent;
+        const resourceUri = skillDirectory.withPath(skillDirectory.path.join(posixPath).normalize());
+        if (resourceUri.isEqual(skillDirectory) || !skillDirectory.isEqualOrParent(resourceUri)) {
+            return undefined;
+        }
+        return resourceUri;
     }
 }
