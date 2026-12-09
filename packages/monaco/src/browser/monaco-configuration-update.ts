@@ -15,13 +15,15 @@
 // *****************************************************************************
 
 import { PreferenceScope, PreferenceService } from '@theia/core/lib/common/preferences';
-import { ConfigurationTarget, IConfigurationOverrides, IConfigurationUpdateOverrides } from '@theia/monaco-editor-core/esm/vs/platform/configuration/common/configuration.js';
+import {
+    ConfigurationTarget, IConfigurationOverrides, IConfigurationUpdateOverrides, isConfigurationOverrides, isConfigurationUpdateOverrides
+} from '@theia/monaco-editor-core/esm/vs/platform/configuration/common/configuration.js';
 
 /**
  * Maps the target that Monaco passes to `IConfigurationService.updateValue` to a preference scope.
  * `undefined` for the targets that have no scope to write to.
  */
-export function toPreferenceScope(target: ConfigurationTarget): PreferenceScope | undefined {
+function toPreferenceScope(target: ConfigurationTarget): PreferenceScope | undefined {
     switch (target) {
         case ConfigurationTarget.APPLICATION:
         case ConfigurationTarget.USER:
@@ -44,12 +46,12 @@ export function updateValueFromMonaco(
     preferences: PreferenceService, key: string, value: any,
     arg3?: ConfigurationTarget | IConfigurationOverrides | IConfigurationUpdateOverrides, arg4?: ConfigurationTarget
 ): Promise<void> {
-    const overrides = typeof arg3 === 'object' && arg3 ? arg3 : undefined;
-    const target = typeof arg3 === 'number' ? arg3 : arg4;
+    const overrides = isConfigurationUpdateOverrides(arg3)
+        ? { resource: arg3.resource, overrideIdentifier: arg3.overrideIdentifiers?.[0] }
+        : isConfigurationOverrides(arg3) ? arg3 : undefined;
+    const target = overrides ? arg4 : arg3 as ConfigurationTarget | undefined;
     const resourceUri = overrides?.resource?.toString();
-    const overrideIdentifier = (overrides && 'overrideIdentifier' in overrides
-        ? overrides.overrideIdentifier
-        : (overrides as IConfigurationUpdateOverrides | undefined)?.overrideIdentifiers?.[0]) ?? undefined;
+    const overrideIdentifier = overrides?.overrideIdentifier ?? undefined;
     const scope = target === undefined ? undefined : toPreferenceScope(target);
     if (scope === undefined || (scope === PreferenceScope.Folder && !resourceUri)) {
         return preferences.updateValue(key, value, resourceUri, overrideIdentifier);
