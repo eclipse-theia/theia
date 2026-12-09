@@ -16,4 +16,4 @@
 
 export const ArchitectAgentId = 'Architect';
 export const ExploreAgentId = 'explore';
-export const GenericEditorAgentId = 'generic-editor';
+export const TheiaAgentId = 'Theia';

@@ -14,36 +14,51 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { AGENTS_MD_PROMPT_FRAGMENT_ID, BasePromptFragment, parseCapabilitiesFromTemplate } from '@theia/ai-core/lib/common';
+import { ChatAgentLocation, ChatAgentServiceImpl, ChatRequestParserImpl } from '@theia/ai-chat/lib/common';
+import {
+    AGENTS_MD_PROMPT_FRAGMENT_ID, BasePromptFragment, DefaultAIVariableService, ToolInvocationRegistryImpl, parseCapabilitiesFromTemplate
+} from '@theia/ai-core/lib/common';
+import { Logger } from '@theia/core';
 import { expect } from 'chai';
+import * as sinon from 'sinon';
 import { LIST_CHAT_CONTEXT_FUNCTION_ID, RESOLVE_CHAT_CONTEXT_FUNCTION_ID } from '../common/context-functions.js';
 import { TASK_CONTEXT_SUMMARY_VARIABLE_ID } from '../common/context-variables.js';
-import { GenericEditorAgent } from './generic-editor-agent.js';
+import { TheiaAgent } from './theia-agent.js';
 
-class TestGenericEditorAgent extends GenericEditorAgent {
+class TestTheiaAgent extends TheiaAgent {
     get defaultPrompt(): BasePromptFragment | undefined {
         return this.prompts.find(prompt => prompt.id === this.systemPromptId)?.defaultVariant;
     }
 }
 
-describe('GenericEditorAgent', () => {
+describe('TheiaAgent', () => {
+    it('can be mentioned as @Theia in chat', async () => {
+        const agent = new TestTheiaAgent();
+        const agentService = sinon.createStubInstance(ChatAgentServiceImpl);
+        agentService.getAgents.returns([agent]);
+        const parser = new ChatRequestParserImpl(agentService, sinon.createStubInstance(DefaultAIVariableService),
+            sinon.createStubInstance(ToolInvocationRegistryImpl), sinon.createStubInstance(Logger));
+
+        const { parts } = await parser.parseChatRequest({ text: '@Theia Help me edit this file' }, ChatAgentLocation.Panel, { variables: [] });
+        expect(parts[0]).to.include({ kind: 'agent', agentId: 'Theia', agentName: 'Theia' });
+    });
+
     it('uses its own system prompt with the coding model and shared project context', () => {
-        const agent = new TestGenericEditorAgent();
-        expect(agent.id).to.equal('generic-editor');
+        const agent = new TestTheiaAgent();
         expect(agent.languageModelRequirements).to.deep.equal([{ purpose: 'chat', identifier: 'default/code' }]);
         expect(agent.defaultPrompt?.id).to.equal('generic-editor-system');
         expect(agent.defaultPrompt?.template).to.contain(`{{prompt:${AGENTS_MD_PROMPT_FRAGMENT_ID}}}`);
     });
 
     it('exposes tools for reading attached task contexts without embedding them in the system prompt', () => {
-        const { defaultPrompt } = new TestGenericEditorAgent();
+        const { defaultPrompt } = new TestTheiaAgent();
         expect(defaultPrompt?.template).to.contain(`~{${LIST_CHAT_CONTEXT_FUNCTION_ID}}`);
         expect(defaultPrompt?.template).to.contain(`~{${RESOLVE_CHAT_CONTEXT_FUNCTION_ID}}`);
         expect(defaultPrompt?.template).not.to.contain(`{{${TASK_CONTEXT_SUMMARY_VARIABLE_ID}}}`);
     });
 
     it('enables only shell execution and memory by default', () => {
-        const { defaultPrompt } = new TestGenericEditorAgent();
+        const { defaultPrompt } = new TestTheiaAgent();
         expect(parseCapabilitiesFromTemplate(defaultPrompt!.template)).to.deep.equal([
             { fragmentId: 'shell-execution', defaultEnabled: true },
             { fragmentId: 'github', defaultEnabled: false },

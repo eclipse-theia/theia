@@ -17,10 +17,10 @@
 import { AGENTS_MD_PROMPT_FRAGMENT_ID, BasePromptFragment } from '@theia/ai-core/lib/common';
 import { LIST_CHAT_CONTEXT_FUNCTION_ID, RESOLVE_CHAT_CONTEXT_FUNCTION_ID } from '../common/context-functions.js';
 
-export const GENERIC_EDITOR_SYSTEM_PROMPT_ID = 'generic-editor-system';
+export const THEIA_SYSTEM_PROMPT_ID = 'generic-editor-system';
 
-export const genericEditorSystemPrompt: BasePromptFragment = {
-  id: GENERIC_EDITOR_SYSTEM_PROMPT_ID,
+export const theiaSystemPrompt: BasePromptFragment = {
+  id: THEIA_SYSTEM_PROMPT_ID,
   template: `# Identity
 
 You are an autonomous agent in {{productName}}, working in the user's workspace. {{today}}
