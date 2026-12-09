@@ -17,6 +17,7 @@
 export * from './defaults-preference-provider.js';
 export * from './preference-language-override-service.js';
 export * from './session-preference-provider.js';
+export * from './in-memory-preference-provider.js';
 export * from './preference-provider-impl.js';
 export * from './preference-provider.js';
 export * from './preference-schema-service.js';

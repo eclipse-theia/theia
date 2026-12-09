@@ -14,10 +14,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { JSONObject, JSONValue } from '@lumino/coreutils';
-import { injectable, postConstruct } from 'inversify';
-import { PreferenceProvider, PreferenceProviderDataChange } from './preference-provider.js';
-import { PreferenceProviderImpl } from './preference-provider-impl.js';
+import { injectable } from 'inversify';
+import { InMemoryPreferenceProvider } from './in-memory-preference-provider.js';
 import { PreferenceScope } from './preference-scope.js';
 
 /**
@@ -26,45 +24,13 @@ import { PreferenceScope } from './preference-scope.js';
  * and are dropped when the process exits.
  */
 @injectable()
-export class SessionPreferenceProvider extends PreferenceProviderImpl implements PreferenceProvider {
-    protected readonly preferences = new Map<string, JSONValue>();
+export class SessionPreferenceProvider extends InMemoryPreferenceProvider {
 
-    @postConstruct()
-    protected init(): void {
-        this._ready.resolve();
+    constructor() {
+        super(PreferenceScope.Session);
     }
 
     override canHandleScope(scope: PreferenceScope): boolean {
         return scope === PreferenceScope.Session;
-    }
-
-    getPreferences(): JSONObject {
-        const result: JSONObject = {};
-        for (const [name, value] of this.preferences) {
-            result[name] = value;
-        }
-        return result;
-    }
-
-    override async setPreference(key: string, value: JSONValue | undefined, _resourceUri?: string, overrideIdentifier?: string): Promise<boolean> {
-        const storageKey = overrideIdentifier ? `[${overrideIdentifier}].${key}` : key;
-        const oldValue = this.preferences.get(storageKey);
-        if (value === undefined) {
-            if (!this.preferences.has(storageKey)) {
-                return false;
-            }
-            this.preferences.delete(storageKey);
-        } else {
-            this.preferences.set(storageKey, value);
-        }
-        const change: PreferenceProviderDataChange = {
-            preferenceName: key,
-            newValue: value,
-            oldValue,
-            scope: PreferenceScope.Session,
-            overrideIdentifier
-        };
-        await this.emitPreferencesChangedEvent([change]);
-        return true;
     }
 }

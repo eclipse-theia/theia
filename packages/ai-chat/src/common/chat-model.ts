@@ -41,6 +41,7 @@ import { MarkdownString, MarkdownStringImpl } from '@theia/core/lib/common/markd
 import { Position } from '@theia/core/shared/vscode-languageserver-protocol';
 import { ChangeSet, ChangeSetElement, ChangeSetImpl, ChatUpdateChangeSetEvent } from './change-set.js';
 import { ChatAgentLocation } from './chat-agents.js';
+import { ChatModelPreferences } from './chat-model-preferences.js';
 import {
     SerializedChatModel,
     SerializableChatRequestData,
@@ -351,6 +352,10 @@ export interface ChatModel {
     readonly context: ChatContextManager;
     readonly suggestions: readonly ChatSuggestion[];
     readonly settings?: ChatSessionSettings;
+    /**
+     * Settings that apply only to this chat, over the application's preferences.
+     */
+    readonly preferences: ChatModelPreferences;
     readonly changeSet: ChangeSet;
     /**
      * Aggregated status of this session, derived from the state of its last request.
@@ -1198,8 +1203,12 @@ export class MutableChatModel implements ChatModel, Disposable {
         return this._location;
     }
 
+    /**
+     * @param preferences the chat's preferences. The model owns them and disposes them with itself.
+     */
     constructor(
-        locationOrSerializedData: ChatAgentLocation | SerializedChatModel = ChatAgentLocation.Panel
+        locationOrSerializedData: ChatAgentLocation | SerializedChatModel,
+        readonly preferences: ChatModelPreferences
     ) {
         // Check if we're restoring from serialized data
         if (this.isSerializedChatModel(locationOrSerializedData)) {
@@ -1215,6 +1224,8 @@ export class MutableChatModel implements ChatModel, Disposable {
         }
 
         this.toDispose.pushAll([
+            preferences.service,
+            preferences.layer,
             this._onDidChangeEmitter,
             this._contextManager.onDidChange(this._onDidChangeEmitter.fire, this._onDidChangeEmitter),
             this._hierarchy.onDidChange(event => {

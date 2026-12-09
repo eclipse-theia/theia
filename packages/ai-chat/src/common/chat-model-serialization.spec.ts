@@ -20,6 +20,7 @@ import { MutableChatModel } from './chat-model.js';
 import { ParsedChatRequest, ParsedChatRequestTextPart, ParsedChatRequestVariablePart, ParsedChatRequestFunctionPart, ParsedChatRequestAgentPart } from './parsed-chat-request.js';
 import { ToolRequest } from '@theia/ai-core';
 import { SerializableTextPart, SerializableVariablePart, SerializableFunctionPart, SerializableAgentPart } from './chat-model-serialization.js';
+import { createChatModelPreferencesStub } from './test/chat-model-preferences-stub.js';
 
 describe('ChatModel Serialization and Restoration', () => {
 
@@ -39,7 +40,7 @@ describe('ChatModel Serialization and Restoration', () => {
 
     describe('Simple tree serialization', () => {
         it('should serialize a chat with a single request', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             model.addRequest(createParsedRequest('Hello'));
 
             const serialized = model.toSerializable();
@@ -52,7 +53,7 @@ describe('ChatModel Serialization and Restoration', () => {
         });
 
         it('should serialize a chat with multiple sequential requests', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             model.addRequest(createParsedRequest('First'));
             model.addRequest(createParsedRequest('Second'));
             model.addRequest(createParsedRequest('Third'));
@@ -76,7 +77,7 @@ describe('ChatModel Serialization and Restoration', () => {
 
     describe('Tree serialization with alternatives (edited messages)', () => {
         it('should serialize a chat with edited messages', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
 
             // Add first request
             const req1 = model.addRequest(createParsedRequest('Original message'));
@@ -106,7 +107,7 @@ describe('ChatModel Serialization and Restoration', () => {
         });
 
         it('should serialize nested alternatives (edited multiple times)', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
 
             // Add first request
             const req1 = model.addRequest(createParsedRequest('First'));
@@ -143,12 +144,12 @@ describe('ChatModel Serialization and Restoration', () => {
     describe('Tree restoration from serialized data', () => {
         it('should restore a simple chat session', () => {
             // Create and serialize
-            const model1 = new MutableChatModel(ChatAgentLocation.Panel);
+            const model1 = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             model1.addRequest(createParsedRequest('Hello'));
             const serialized = model1.toSerializable();
 
             // Restore
-            const model2 = new MutableChatModel(serialized);
+            const model2 = new MutableChatModel(serialized, createChatModelPreferencesStub());
 
             expect(model2.getRequests()).to.have.lengthOf(1);
             expect(model2.getRequests()[0].request.text).to.equal('Hello');
@@ -156,14 +157,14 @@ describe('ChatModel Serialization and Restoration', () => {
 
         it('should restore chat with multiple sequential requests', () => {
             // Create and serialize
-            const model1 = new MutableChatModel(ChatAgentLocation.Panel);
+            const model1 = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             model1.addRequest(createParsedRequest('First'));
             model1.addRequest(createParsedRequest('Second'));
             model1.addRequest(createParsedRequest('Third'));
             const serialized = model1.toSerializable();
 
             // Restore
-            const model2 = new MutableChatModel(serialized);
+            const model2 = new MutableChatModel(serialized, createChatModelPreferencesStub());
 
             const requests = model2.getRequests();
             expect(requests).to.have.lengthOf(3);
@@ -174,7 +175,7 @@ describe('ChatModel Serialization and Restoration', () => {
 
         it('should restore chat with edited messages (alternatives)', () => {
             // Create and serialize
-            const model1 = new MutableChatModel(ChatAgentLocation.Panel);
+            const model1 = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const req1 = model1.addRequest(createParsedRequest('Original'));
             req1.response.complete();
 
@@ -188,7 +189,7 @@ describe('ChatModel Serialization and Restoration', () => {
             expect(serialized.requests).to.have.lengthOf(2);
 
             // Restore
-            const model2 = new MutableChatModel(serialized);
+            const model2 = new MutableChatModel(serialized, createChatModelPreferencesStub());
 
             // Check that both alternatives are restored
             const restoredBranch = model2.getBranch(serialized.requests[0].id);
@@ -200,7 +201,7 @@ describe('ChatModel Serialization and Restoration', () => {
 
         it('should restore the correct active branch indices', () => {
             // Create and serialize
-            const model1 = new MutableChatModel(ChatAgentLocation.Panel);
+            const model1 = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const req1 = model1.addRequest(createParsedRequest('Original'));
             req1.response.complete();
 
@@ -215,7 +216,7 @@ describe('ChatModel Serialization and Restoration', () => {
             const serialized = model1.toSerializable();
 
             // Restore
-            const model2 = new MutableChatModel(serialized);
+            const model2 = new MutableChatModel(serialized, createChatModelPreferencesStub());
 
             const restoredBranch = model2.getBranch(serialized.requests[0].id);
             expect(restoredBranch).to.not.be.undefined;
@@ -255,7 +256,7 @@ describe('ChatModel Serialization and Restoration', () => {
             };
 
             // Should restore without errors
-            const model = new MutableChatModel(serializedData);
+            const model = new MutableChatModel(serializedData, createChatModelPreferencesStub());
             expect(model.getRequests()).to.have.lengthOf(1);
             expect(model.getRequests()[0].request.text).to.equal('Hello');
         });
@@ -263,7 +264,7 @@ describe('ChatModel Serialization and Restoration', () => {
 
     describe('Per-request capability selections', () => {
         it('should serialize and restore serverToolSelections alongside the other capability selections', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const parsedRequest: ParsedChatRequest = {
                 request: {
                     text: 'Fetch a URL',
@@ -283,7 +284,7 @@ describe('ChatModel Serialization and Restoration', () => {
                 google: ['url_context']
             });
 
-            const restored = new MutableChatModel(serialized);
+            const restored = new MutableChatModel(serialized, createChatModelPreferencesStub());
             const restoredRequest = restored.getRequests()[0];
             expect(restoredRequest.request.serverToolSelections).to.deep.equal({
                 anthropic: ['web_fetch', 'web_search'],
@@ -297,7 +298,7 @@ describe('ChatModel Serialization and Restoration', () => {
     describe('Complete round-trip with complex tree', () => {
         it('should serialize and restore a complex tree structure', () => {
             // Create a complex chat with multiple edits
-            const model1 = new MutableChatModel(ChatAgentLocation.Panel);
+            const model1 = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
 
             // Level 1
             const req1 = model1.addRequest(createParsedRequest('Level 1 - Original'));
@@ -328,7 +329,7 @@ describe('ChatModel Serialization and Restoration', () => {
             expect(serialized.hierarchy).to.be.an('object');
 
             // Restore
-            const model2 = new MutableChatModel(serialized);
+            const model2 = new MutableChatModel(serialized, createChatModelPreferencesStub());
 
             // Verify all requests are present
             const allRequests = model2.getAllRequests();
@@ -345,20 +346,20 @@ describe('ChatModel Serialization and Restoration', () => {
 
         it('should preserve all requests across multiple serialization/restoration cycles', () => {
             // Create initial model
-            let model = new MutableChatModel(ChatAgentLocation.Panel);
+            let model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const req1 = model.addRequest(createParsedRequest('Request 1'));
             req1.response.complete();
 
             // Cycle 1
             let serialized = model.toSerializable();
-            model = new MutableChatModel(serialized);
+            model = new MutableChatModel(serialized, createChatModelPreferencesStub());
 
             // Add more requests
             model.addRequest(createParsedRequest('Request 2'));
 
             // Cycle 2
             serialized = model.toSerializable();
-            model = new MutableChatModel(serialized);
+            model = new MutableChatModel(serialized, createChatModelPreferencesStub());
 
             // Add an edit
             const branch = model.getBranches()[0];
@@ -367,7 +368,7 @@ describe('ChatModel Serialization and Restoration', () => {
 
             // Final cycle
             serialized = model.toSerializable();
-            const finalModel = new MutableChatModel(serialized);
+            const finalModel = new MutableChatModel(serialized, createChatModelPreferencesStub());
 
             // Verify all requests are preserved
             expect(finalModel.getBranches()[0].items).to.have.lengthOf(2);
@@ -378,7 +379,7 @@ describe('ChatModel Serialization and Restoration', () => {
 
     describe('ParsedChatRequest serialization', () => {
         it('should serialize and restore a simple text request', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             model.addRequest(createParsedRequest('Hello world'));
 
             const serialized = model.toSerializable();
@@ -388,7 +389,7 @@ describe('ChatModel Serialization and Restoration', () => {
             const textPart = serialized.requests[0].parsedRequest!.parts[0] as SerializableTextPart;
             expect(textPart.text).to.equal('Hello world');
 
-            const restored = new MutableChatModel(serialized);
+            const restored = new MutableChatModel(serialized, createChatModelPreferencesStub());
             const restoredRequest = restored.getRequests()[0];
             expect(restoredRequest.message.parts).to.have.lengthOf(1);
             expect(restoredRequest.message.parts[0].kind).to.equal('text');
@@ -396,7 +397,7 @@ describe('ChatModel Serialization and Restoration', () => {
         });
 
         it('should serialize and restore a request with variable references', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const parsedRequest: ParsedChatRequest = {
                 request: { text: 'Use #file and #selection' },
                 parts: [
@@ -452,7 +453,7 @@ describe('ChatModel Serialization and Restoration', () => {
             expect(varPart1.variableDescription).to.equal('Current file');
             expect(serialized.requests[0].parsedRequest!.variables).to.have.lengthOf(2);
 
-            const restored = new MutableChatModel(serialized);
+            const restored = new MutableChatModel(serialized, createChatModelPreferencesStub());
             const restoredRequest = restored.getRequests()[0];
             expect(restoredRequest.message.parts).to.have.lengthOf(4);
             expect(restoredRequest.message.parts[1].kind).to.equal('var');
@@ -466,7 +467,7 @@ describe('ChatModel Serialization and Restoration', () => {
         });
 
         it('should serialize and restore a request with agent references', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const parsedRequest: ParsedChatRequest = {
                 request: { text: '@codeAgent help me' },
                 parts: [
@@ -489,7 +490,7 @@ describe('ChatModel Serialization and Restoration', () => {
             expect(agentPart1.agentId).to.equal('code-agent-id');
             expect(agentPart1.agentName).to.equal('codeAgent');
 
-            const restored = new MutableChatModel(serialized);
+            const restored = new MutableChatModel(serialized, createChatModelPreferencesStub());
             const restoredRequest = restored.getRequests()[0];
             expect(restoredRequest.message.parts[0].kind).to.equal('agent');
             const agentPart = restoredRequest.message.parts[0] as ParsedChatRequestAgentPart;
@@ -498,7 +499,7 @@ describe('ChatModel Serialization and Restoration', () => {
         });
 
         it('should serialize and restore a request with tool requests', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const toolRequest: ToolRequest = {
                 id: 'tool-1',
                 name: 'search',
@@ -531,7 +532,7 @@ describe('ChatModel Serialization and Restoration', () => {
             expect(serialized.requests[0].parsedRequest!.toolRequests).to.have.lengthOf(1);
             expect(serialized.requests[0].parsedRequest!.toolRequests[0].id).to.equal('tool-1');
 
-            const restored = new MutableChatModel(serialized);
+            const restored = new MutableChatModel(serialized, createChatModelPreferencesStub());
             const restoredRequest = restored.getRequests()[0];
             expect(restoredRequest.message.parts[1].kind).to.equal('function');
             const funcPart = restoredRequest.message.parts[1] as ParsedChatRequestFunctionPart;
@@ -541,7 +542,7 @@ describe('ChatModel Serialization and Restoration', () => {
         });
 
         it('should handle complex mixed requests with all part types', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const toolRequest: ToolRequest = {
                 id: 'analyze-tool',
                 name: 'analyze',
@@ -576,7 +577,7 @@ describe('ChatModel Serialization and Restoration', () => {
             expect(parsedReqData.parts[2].kind).to.equal('var');
             expect(parsedReqData.parts[4].kind).to.equal('function');
 
-            const restored = new MutableChatModel(serialized);
+            const restored = new MutableChatModel(serialized, createChatModelPreferencesStub());
             const restoredMsg = restored.getRequests()[0].message;
             expect(restoredMsg.parts).to.have.lengthOf(5);
             expect(restoredMsg.parts[0].kind).to.equal('agent');
@@ -609,7 +610,7 @@ describe('ChatModel Serialization and Restoration', () => {
                 responses: []
             };
 
-            const model = new MutableChatModel(serializedData);
+            const model = new MutableChatModel(serializedData, createChatModelPreferencesStub());
             const request = model.getRequests()[0];
             expect(request.message.parts).to.have.lengthOf(1);
             expect(request.message.parts[0].kind).to.equal('text');
@@ -631,7 +632,7 @@ describe('ChatModel Serialization and Restoration', () => {
                 handler: async () => 'tool result'
             };
 
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const parsedRequest: ParsedChatRequest = {
                 request: { text: 'Use ~my-tool' },
                 parts: [
@@ -648,7 +649,7 @@ describe('ChatModel Serialization and Restoration', () => {
             expect(serialized.requests[0].parsedRequest!.toolRequests).to.have.lengthOf(1);
             expect(serialized.requests[0].parsedRequest!.toolRequests[0].id).to.equal('my-tool');
 
-            const restored = new MutableChatModel(serialized);
+            const restored = new MutableChatModel(serialized, createChatModelPreferencesStub());
             const restoredRequest = restored.getRequests()[0];
 
             // Verify placeholder was created
@@ -666,7 +667,7 @@ describe('ChatModel Serialization and Restoration', () => {
         });
 
         it('should preserve variable arguments during serialization', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const varPartWithArg = new ParsedChatRequestVariablePart(
                 { start: 0, endExclusive: 10 },
                 'file',
@@ -692,7 +693,7 @@ describe('ChatModel Serialization and Restoration', () => {
             expect(serializedVar.variableValue).to.equal('file content of main.ts');
             expect(serializedVar.variableDescription).to.equal('File variable');
 
-            const restored = new MutableChatModel(serialized);
+            const restored = new MutableChatModel(serialized, createChatModelPreferencesStub());
             const restoredPart = restored.getRequests()[0].message.parts[0] as ParsedChatRequestVariablePart;
             expect(restoredPart.variableArg).to.equal('main.ts');
             expect(restoredPart.resolution?.variable.id).to.equal('f');
@@ -703,30 +704,30 @@ describe('ChatModel Serialization and Restoration', () => {
 
     describe('Session settings and response model serialization', () => {
         it('should serialize and restore the per-session model override', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             model.addRequest(createParsedRequest('Hello'));
             model.setSettings({ commonSettings: { modelId: 'anthropic/claude-opus-4-8' } });
 
             const serialized = model.toSerializable();
             expect(serialized.settings?.commonSettings?.modelId).to.equal('anthropic/claude-opus-4-8');
 
-            const restored = new MutableChatModel(serialized);
+            const restored = new MutableChatModel(serialized, createChatModelPreferencesStub());
             expect(restored.settings?.commonSettings?.modelId).to.equal('anthropic/claude-opus-4-8');
         });
 
         it('should leave settings undefined when none were set', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             model.addRequest(createParsedRequest('Hello'));
 
             const serialized = model.toSerializable();
             expect(serialized.settings).to.be.undefined;
 
-            const restored = new MutableChatModel(serialized);
+            const restored = new MutableChatModel(serialized, createChatModelPreferencesStub());
             expect(restored.settings).to.be.undefined;
         });
 
         it('should serialize and restore the language model recorded on a response', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const request = model.addRequest(createParsedRequest('Hello'));
             request.response.setLanguageModel('anthropic/claude-opus-4-8');
             request.response.complete();
@@ -734,7 +735,7 @@ describe('ChatModel Serialization and Restoration', () => {
             const serialized = model.toSerializable();
             expect(serialized.responses[0].languageModel).to.equal('anthropic/claude-opus-4-8');
 
-            const restored = new MutableChatModel(serialized);
+            const restored = new MutableChatModel(serialized, createChatModelPreferencesStub());
             expect(restored.getAllRequests()[0].response.languageModel).to.equal('anthropic/claude-opus-4-8');
         });
     });

@@ -16,7 +16,9 @@
 
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { MaybePromise, ProgressService, URI, generateUuid, Event, nls } from '@theia/core';
-import { ChatAgent, ChatAgentLocation, ChatService, ChatSession, MutableChatModel, MutableChatRequestModel, ParsedChatRequestTextPart } from '../common/index.js';
+import {
+    ChatAgent, ChatAgentLocation, ChatService, ChatSession, ChatModelPreferencesFactory, MutableChatModel, MutableChatRequestModel, ParsedChatRequestTextPart
+} from '../common/index.js';
 
 import { ChatSessionSummaryAgent } from '../common/chat-session-summary-agent.js';
 import { Deferred } from '@theia/core/lib/common/promise-util';
@@ -51,6 +53,7 @@ export class TaskContextService {
     protected pendingSummaries = new Map<string, Promise<Summary>>();
 
     @inject(ChatService) protected readonly chatService: ChatService;
+    @inject(ChatModelPreferencesFactory) protected readonly chatPreferencesFactory: ChatModelPreferencesFactory;
     @inject(AgentService) protected readonly agentService: AgentService;
     @inject(PromptService) protected readonly promptService: PromptService;
     @inject(TaskContextStorageService) protected readonly storageService: TaskContextStorageService;
@@ -125,7 +128,7 @@ export class TaskContextService {
             && candidate.id === ChatSessionSummaryAgent.ID
         );
         if (!agent) { throw new Error('Unable to identify agent for summary.'); }
-        const model = new MutableChatModel(ChatAgentLocation.Panel);
+        const model = new MutableChatModel(ChatAgentLocation.Panel, this.chatPreferencesFactory());
 
         const messages = session.model.getRequests().filter((candidate): candidate is MutableChatRequestModel => candidate instanceof MutableChatRequestModel);
         messages.forEach(message => model['_hierarchy'].append(message));
@@ -135,8 +138,13 @@ export class TaskContextService {
             parts: [new ParsedChatRequestTextPart({ start: 0, endExclusive: prompt.text.length }, prompt.text)],
             toolRequests: prompt.functionDescriptions ?? new Map()
         }, agent.id);
-        await agent.invoke(summaryRequest);
-        return summaryRequest.response.response.asDisplayString();
+        try {
+            await agent.invoke(summaryRequest);
+            return summaryRequest.response.response.asDisplayString();
+        } finally {
+            // The model only serves this summary. Disposing it removes its listeners; the session's requests stay as they are.
+            model.dispose();
+        }
     }
 
     protected async getSystemPrompt(session: ChatSession, promptId: string = CHAT_SESSION_SUMMARY_PROMPT.id): Promise<ResolvedPromptFragment | undefined> {
