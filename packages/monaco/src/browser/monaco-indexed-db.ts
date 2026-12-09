@@ -22,6 +22,7 @@ import { injectable } from '@theia/core/shared/inversify';
 import type { ThemeMix } from './textmate/monaco-theme-types.js';
 import { Theme } from '@theia/core/lib/common/theme';
 import { Emitter, Event, isObject } from '@theia/core';
+import { PreferenceScope } from '@theia/core/lib/common/preferences/preference-scope';
 
 let _monacoDB: Promise<idb.IDBPDatabase> | undefined;
 if ('indexedDB' in window) {
@@ -35,6 +36,8 @@ if ('indexedDB' in window) {
 }
 
 export const monacoDB = _monacoDB;
+
+const COLOR_THEME_PREFERENCE_KEY = 'workbench.colorTheme';
 
 export interface MonacoThemeState {
     id: string,
@@ -102,9 +105,52 @@ export function stateToTheme(state: MonacoThemeState): Theme {
 
 @injectable()
 export class ThemeServiceWithDB extends ThemeService {
+    /**
+     * IDs of the VS Code built-in themes that were renamed in VS Code 1.146.0, mapped to their new IDs.
+     */
+    static readonly RENAMED_THEME_IDS: ReadonlyMap<string, string> = new Map([
+        ['Default Dark Modern', 'Dark Modern'],
+        ['Default Light Modern', 'Light Modern'],
+        ['Default Dark+', 'Dark+'],
+        ['Default Light+', 'Light+']
+    ]);
+
     protected onDidRetrieveThemeEmitter = new Emitter<MonacoThemeState>();
     get onDidRetrieveTheme(): Event<MonacoThemeState> {
         return this.onDidRetrieveThemeEmitter.event;
+    }
+
+    protected override init(): void {
+        super.init();
+        this.preferences.ready.then(() => this.migrateColorThemePreference());
+    }
+
+    /**
+     * @returns the current ID of a theme whose ID was renamed, otherwise the given ID
+     */
+    migrateThemeId(themeId: string): string {
+        return ThemeServiceWithDB.RENAMED_THEME_IDS.get(themeId) ?? themeId;
+    }
+
+    /**
+     * Replaces a renamed theme ID in the `workbench.colorTheme` preference of the user and workspace settings.
+     */
+    protected async migrateColorThemePreference(): Promise<void> {
+        const inspection = this.preferences.inspect<string>(COLOR_THEME_PREFERENCE_KEY);
+        const values: [PreferenceScope, string | undefined][] = [
+            [PreferenceScope.User, inspection?.globalValue],
+            [PreferenceScope.Workspace, inspection?.workspaceValue]
+        ];
+        for (const [scope, value] of values) {
+            if (typeof value === 'string' && this.migrateThemeId(value) !== value) {
+                await this.preferences.set(COLOR_THEME_PREFERENCE_KEY, this.migrateThemeId(value), scope);
+            }
+        }
+    }
+
+    protected override getConfiguredTheme(): Theme | undefined {
+        const configuredId = this.preferences.get<string>(COLOR_THEME_PREFERENCE_KEY);
+        return typeof configuredId === 'string' ? this.themes[this.migrateThemeId(configuredId)] : undefined;
     }
 
     override loadUserTheme(): void {
@@ -112,7 +158,8 @@ export class ThemeServiceWithDB extends ThemeService {
     }
 
     protected async loadUserThemeWithDB(): Promise<void> {
-        const themeId = window.localStorage.getItem(ThemeService.STORAGE_KEY) ?? this.defaultTheme.id;
+        const storedThemeId = window.localStorage.getItem(ThemeService.STORAGE_KEY);
+        const themeId = storedThemeId ? this.migrateThemeId(storedThemeId) : this.defaultTheme.id;
         const theme = this.themes[themeId] ?? await getThemes().then(themes => {
             const matchingTheme = themes.find(candidate => candidate.id === themeId);
             if (matchingTheme) {

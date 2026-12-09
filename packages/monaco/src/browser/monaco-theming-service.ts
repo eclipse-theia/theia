@@ -22,7 +22,7 @@ import * as plistparser from 'fast-plist';
 import URI from '@theia/core/lib/common/uri';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import { MonacoThemeRegistry } from './textmate/monaco-theme-registry.js';
-import { getThemes, putTheme, MonacoThemeState, stateToTheme, ThemeServiceWithDB } from './monaco-indexed-db.js';
+import { deleteTheme, getThemes, putTheme, MonacoThemeState, stateToTheme, ThemeServiceWithDB } from './monaco-indexed-db.js';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import * as monaco from '@theia/monaco-editor-core';
 import { ILogger } from '@theia/core';
@@ -179,6 +179,11 @@ export class MonacoThemingService {
         try {
             const themes = await getThemes();
             for (const state of themes) {
+                if (this.themeService.migrateThemeId(state.id) !== state.id) {
+                    // the theme is registered under its new ID once its plugin is loaded
+                    deleteTheme(state.id);
+                    continue;
+                }
                 this.monacoThemeRegistry.setTheme(state.data.name!, state.data);
                 this.doRegisterParsedTheme(state);
             }
