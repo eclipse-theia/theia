@@ -25,10 +25,9 @@ import URI from '../uri.js';
 import { PreferenceLanguageOverrideService } from './preference-language-override-service.js';
 import { PreferenceProvider, PreferenceProviderDataChange, PreferenceProviderDataChanges, PreferenceResolveResult, PreferenceUtils } from './preference-provider.js';
 import { PreferenceSchemaService } from './preference-schema.js';
-import { PreferenceScope } from './preference-scope.js';
+import { BuiltInPreferenceScopeDescriptor, PreferenceScope, PreferenceScopeDescriptor, PreferenceScopeId } from './preference-scope.js';
 import { PreferenceConfigurations } from './preference-configurations.js';
 import { deepFreeze } from '../objects.js';
-import { unreachable } from '../types.js';
 import { ILogger } from '../logger.js';
 
 type AtLeastOneKey<T> = {
@@ -52,10 +51,12 @@ export type PreferenceGetOptions<T> = AtLeastOneKey<PreferenceGetOptionsRaw<T>>;
 /**
  * Representation of a preference change. A preference value can be set to `undefined` for a specific scope.
  * This means that the value from a more general scope will be used.
+ *
+ * @typeParam S the scopes of the preference service that reports the change.
  */
-export interface PreferenceChange {
+export interface PreferenceChange<S extends PreferenceScopeId = PreferenceScope> {
     readonly preferenceName: string;
-    readonly scope: PreferenceScope;
+    readonly scope: S;
     /**
      * URIs of the scopes in which this change applies.
      */
@@ -94,18 +95,23 @@ export class PreferenceChangeImpl implements PreferenceChange {
     }
 }
 
-export type PreferenceChanges = PreferenceChange[];
+export type PreferenceChanges<S extends PreferenceScopeId = PreferenceScope> = PreferenceChange<S>[];
 
-export const PreferenceService = Symbol('PreferenceService');
 /**
- * Service to manage preferences including, among others, getting and setting preference values as well
- * as listening to preference changes.
- *
- * Depending on your use case you might also want to look at {@link createPreferenceProxy} with which
- * you can easily create a typesafe schema-based interface for your preferences. Internally the proxy
- * uses the PreferenceService so both approaches are compatible.
+ * The IDs of the scopes described by `D`.
  */
-export interface PreferenceService extends Disposable {
+export type PreferenceScopeOf<D extends PreferenceScopeDescriptor> = D['id'];
+
+/**
+ * A preference service over any set of scopes. `D` is the union of the descriptors of its scopes, which give each
+ * scope's ID and the key under which {@link GenericPreferenceService.inspect} reports the value in that scope.
+ *
+ * {@link PreferenceService} is this service over the built-in scopes. Code that works with a preference service whatever
+ * its scopes takes `GenericPreferenceService<PreferenceScopeDescriptor>`, which accepts a `PreferenceService` too.
+ *
+ * @typeParam D the descriptors of the service's scopes.
+ */
+export interface GenericPreferenceService<D extends PreferenceScopeDescriptor> extends Disposable {
     /**
      * Promise indicating whether the service successfully initialized.
      */
@@ -146,7 +152,7 @@ export interface PreferenceService extends Disposable {
      * @returns a promise which resolves to `undefined` when setting the preference was successful. Otherwise it rejects
      * with an error.
      */
-    set(preferenceName: string, value: any, scope?: PreferenceScope, resourceUri?: string, overrideIdentifier?: string): Promise<void>;
+    set(preferenceName: string, value: any, scope?: PreferenceScopeOf<D>, resourceUri?: string, overrideIdentifier?: string): Promise<void>;
 
     /**
      * Determines and applies the changes necessary to apply `value` to either the `resourceUri` supplied or the active session.
@@ -163,11 +169,11 @@ export interface PreferenceService extends Disposable {
     /**
      * Registers a callback which will be called whenever a preference is changed.
      */
-    onPreferenceChanged: Event<PreferenceChange>;
+    onPreferenceChanged: Event<PreferenceChange<PreferenceScopeOf<D>>>;
     /**
      * Registers a callback which will be called whenever one or more preferences are changed.
      */
-    onPreferencesChanged: Event<PreferenceChanges>;
+    onPreferencesChanged: Event<PreferenceChanges<PreferenceScopeOf<D>>>;
     /**
      * Retrieve the stored value for the given preference and resourceUri in all available scopes.
      *
@@ -178,13 +184,13 @@ export interface PreferenceService extends Disposable {
      *
      * @return an object containing the value of the given preference for all scopes.
      */
-    inspect<T extends JSONValue>(preferenceName: string, resourceUri?: string, overrideIdentifier?: string): PreferenceInspection<T> | undefined;
+    inspect<T extends JSONValue>(preferenceName: string, resourceUri?: string, overrideIdentifier?: string): GenericPreferenceInspection<D, T> | undefined;
     /**
-     * For behavior, see {@link PreferenceService.inspect}.
+     * For behavior, see {@link GenericPreferenceService.inspect}.
      *
      * @returns the value in the scope specified.
      */
-    inspectInScope<T extends JSONValue>(preferenceName: string, scope: PreferenceScope, resourceUri?: string, overrideIdentifier?: string): T | undefined
+    inspectInScope<T extends JSONValue>(preferenceName: string, scope: PreferenceScopeOf<D>, resourceUri?: string, overrideIdentifier?: string): T | undefined
 
     /**
      * Retrieve the stored value for the given preference and resourceUri.
@@ -210,11 +216,68 @@ export interface PreferenceService extends Disposable {
      * @returns the uri of the configuration resource for the given scope and optional resource uri it it exists,
      * `undefined` otherwise.
      */
-    getConfigUri(scope: PreferenceScope, resourceUri?: string, sectionName?: string): URI | undefined;
+    getConfigUri(scope: PreferenceScopeOf<D>, resourceUri?: string, sectionName?: string): URI | undefined;
+}
+
+export const PreferenceService = Symbol('PreferenceService');
+/**
+ * Service to manage preferences including, among others, getting and setting preference values as well
+ * as listening to preference changes.
+ *
+ * Depending on your use case you might also want to look at {@link createPreferenceProxy} with which
+ * you can easily create a typesafe schema-based interface for your preferences. Internally the proxy
+ * uses the PreferenceService so both approaches are compatible.
+ */
+export interface PreferenceService extends GenericPreferenceService<BuiltInPreferenceScopeDescriptor> {
+    /**
+     * Retrieve the stored value for the given preference and resourceUri in all available scopes.
+     *
+     * @param preferenceName the preference identifier.
+     * @param resourceUri the uri of the resource for which the preference is stored.
+     * @param overrideIdentifier the identifier of the override to use.
+     * Values for the override are returned where defined, values of the base preference otherwise.
+     *
+     * @return an object containing the value of the given preference for all scopes.
+     */
+    inspect<T extends JSONValue>(preferenceName: string, resourceUri?: string, overrideIdentifier?: string): PreferenceInspection<T> | undefined;
+}
+
+/**
+ * Return type of {@link GenericPreferenceService.inspect}: the value in each scope, as `${key}Value` for the scope's
+ * inspection key, and the value that applies.
+ * The value in a scope is `undefined` when the scope doesn't set the preference or the service doesn't have the scope.
+ *
+ * When the scopes aren't known, i.e. for `PreferenceScopeDescriptor`, only `preferenceName` and `value` are typed.
+ * Use {@link GenericPreferenceInspection.getValue} to read the value in a scope.
+ *
+ * @typeParam D the descriptors of the service's scopes.
+ */
+export type GenericPreferenceInspection<D extends PreferenceScopeDescriptor, T = JSONValue> = (string extends D['inspectionKey'] ? unknown : {
+    readonly [K in D['inspectionKey'] as `${K}Value`]?: T | undefined;
+}) & {
+    /**
+     * The preference identifier.
+     */
+    readonly preferenceName: string;
+    /**
+     * The value that is active, i.e. the value that {@link GenericPreferenceService.get} returns.
+     * Object values are merged across scopes.
+     */
+    readonly value: T | undefined;
+};
+
+export namespace GenericPreferenceInspection {
+    /**
+     * @returns the value that `inspection` reports for the scope with the given inspection key.
+     */
+    export function getValue<T>(inspection: GenericPreferenceInspection<PreferenceScopeDescriptor, T>, inspectionKey: string): T | undefined {
+        return (inspection as unknown as Record<string, T | undefined>)[`${inspectionKey}Value`];
+    }
 }
 
 /**
  * Return type of the {@link PreferenceService.inspect} call.
+ * It is the {@link GenericPreferenceInspection} of the built-in scopes, with the fields spelled out.
  */
 export interface PreferenceInspection<T = JSONValue> {
     /**
@@ -242,7 +305,8 @@ export interface PreferenceInspection<T = JSONValue> {
      */
     sessionValue?: T | undefined,
     /**
-     * The value that is active, i.e. the value set in the lowest scope available.
+     * The value that is active, i.e. the value that {@link PreferenceService.get} returns.
+     * Object values are merged across scopes.
      */
     value: T | undefined;
 }
@@ -295,7 +359,7 @@ export class PreferenceServiceImpl implements PreferenceService {
                     ));
                     await provider.ready;
                 } else {
-                    this.logger.warn(`No preference provider bound for ${PreferenceScope[scope]}`);
+                    this.logger.warn(`No preference provider bound for ${PreferenceScope.getName(scope)}`);
                 }
             }
             this._ready.resolve();
@@ -345,13 +409,21 @@ export class PreferenceServiceImpl implements PreferenceService {
 
     protected reconcilePreferences(changes: PreferenceProviderDataChanges): void {
         const changesToEmit: PreferenceChanges = [];
+        // Precedence is the position in the list of valid scopes, not the value of the scope.
+        const scopes = this.schemaService.validScopes;
 
         for (const change of changes) {
-            for (const scope of [...this.schemaService.validScopes].reverse()) {
+            const changePosition = scopes.indexOf(change.scope);
+            if (changePosition < 0) {
+                // Values in scopes that aren't valid here are never resolved.
+                continue;
+            }
+            for (let position = scopes.length - 1; position >= 0; position--) {
+                const scope = scopes[position];
                 const provider = this.getProvider(scope);
                 if (provider) {
                     const scopeValue: JSONValue | undefined = provider.get(change.preferenceName, undefined, change.overrideIdentifier);
-                    if (scope > change.scope && scopeValue !== undefined) {
+                    if (position > changePosition && scopeValue !== undefined) {
                         const preference = this.schemaService.getSchemaProperty(change.preferenceName);
                         if (!preference?.type || preference.type === 'object' || preference.type === 'array'
                             || Array.isArray(preference.type) && preference.type.some(candidate => candidate === 'object' || candidate === 'array')) {
@@ -361,7 +433,7 @@ export class PreferenceServiceImpl implements PreferenceService {
                         break;
                     }
                     // Handle changes in the same scope
-                    if (scope === change.scope) {
+                    if (position === changePosition) {
                         const hasNewValue = change.newValue !== undefined || scope === PreferenceScope.Default;
                         const isResetToUndefined = change.newValue === undefined && scopeValue === undefined; // is reset to undefined (no default value)
                         if (hasNewValue || isResetToUndefined) {
@@ -370,7 +442,7 @@ export class PreferenceServiceImpl implements PreferenceService {
                         }
                     }
                     // Handle fallback to more general scope when preference is reset
-                    if (scope < change.scope && change.newValue === undefined && scopeValue !== undefined) {
+                    if (position < changePosition && change.newValue === undefined && scopeValue !== undefined) {
                         // preference is changed to `undefined`, use the value from a more general scope
                         changesToEmit.push(new PreferenceChangeImpl({ ...change, scope }, this.getAffectedOverrides(change)));
                         break;
@@ -434,7 +506,7 @@ export class PreferenceServiceImpl implements PreferenceService {
             await this.evictSessionOverride(preferenceName, resolvedScope, overrideIdentifier);
             return;
         }
-        throw new Error(`Unable to write to ${PreferenceScope[resolvedScope]} Settings.`);
+        throw new Error(`Unable to write to ${PreferenceScope.getName(resolvedScope)} Settings.`);
     }
 
     /**
@@ -463,15 +535,15 @@ export class PreferenceServiceImpl implements PreferenceService {
     }
 
     inspect<T extends JSONValue>(preferenceName: string, resourceUri?: string, overrideIdentifier?: string): PreferenceInspection<T> | undefined {
-        const defaultValue = this.inspectInScope<T>(preferenceName, PreferenceScope.Default, resourceUri, overrideIdentifier);
-        const globalValue = this.inspectInScope<T>(preferenceName, PreferenceScope.User, resourceUri, overrideIdentifier);
-        const workspaceValue = this.inspectInScope<T>(preferenceName, PreferenceScope.Workspace, resourceUri, overrideIdentifier);
-        const workspaceFolderValue = this.inspectInScope<T>(preferenceName, PreferenceScope.Folder, resourceUri, overrideIdentifier);
-        const sessionValue = this.inspectInScope<T>(preferenceName, PreferenceScope.Session, resourceUri, overrideIdentifier);
-
-        const valueApplied = sessionValue ?? workspaceFolderValue ?? workspaceValue ?? globalValue ?? defaultValue;
-
-        return { preferenceName, defaultValue, globalValue, workspaceValue, workspaceFolderValue, sessionValue, value: valueApplied };
+        // The applied value is what `get` returns: `null` counts as a value, objects merge across scopes,
+        // and a language-specific value in any scope takes precedence over the plain value.
+        const { value } = this.resolve<T>(preferenceName, undefined, resourceUri, overrideIdentifier);
+        const inspection: Record<string, unknown> = { preferenceName };
+        for (const scope of PreferenceScope.getScopes()) {
+            inspection[`${PreferenceScope.getInspectionKey(scope)}Value`] = this.inspectInScope<T>(preferenceName, scope, resourceUri, overrideIdentifier);
+        }
+        inspection.value = value;
+        return inspection as unknown as PreferenceInspection<T>;
     }
 
     inspectInScope<T extends JSONValue>(preferenceName: string, scope: PreferenceScope, resourceUri?: string, overrideIdentifier?: string): T | undefined {
@@ -483,19 +555,7 @@ export class PreferenceServiceImpl implements PreferenceService {
     }
 
     protected getScopedValueFromInspection<T>(inspection: PreferenceInspection<T>, scope: PreferenceScope): T | undefined {
-        switch (scope) {
-            case PreferenceScope.Default:
-                return inspection.defaultValue;
-            case PreferenceScope.User:
-                return inspection.globalValue;
-            case PreferenceScope.Workspace:
-                return inspection.workspaceValue;
-            case PreferenceScope.Folder:
-                return inspection.workspaceFolderValue;
-            case PreferenceScope.Session:
-                return inspection.sessionValue;
-        }
-        unreachable(scope, 'Not all PreferenceScope enum variants handled.');
+        return GenericPreferenceInspection.getValue(inspection, PreferenceScope.getInspectionKey(scope));
     }
 
     async updateValue(preferenceName: string, value: any, resourceUri?: string, overrideIdentifier?: string): Promise<void> {

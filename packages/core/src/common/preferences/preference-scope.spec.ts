@@ -19,16 +19,20 @@ import { PreferenceScope } from './preference-scope.js';
 
 describe('PreferenceScope', () => {
 
-    it('getScopes() should return numbers from broadest to narrowest', () => {
+    it('getScopes() should return the scopes from lowest to highest precedence', () => {
         expect(PreferenceScope.getScopes()).deep.equal([0, 1, 2, 3, 4]);
     });
 
-    it('getReversedScopes() should return numbers from narrowest to broadest', () => {
+    it('getReversedScopes() should return the scopes from highest to lowest precedence', () => {
         expect(PreferenceScope.getReversedScopes()).deep.equal([4, 3, 2, 1, 0]);
     });
 
     it('getScopeNames() should return the names of scopes broader than the current one', () => {
         expect(PreferenceScope.getScopeNames(PreferenceScope.Workspace)).deep.equal(['Default', 'User', 'Workspace']);
+    });
+
+    it('getName() returns the name of the scope', () => {
+        expect(PreferenceScope.getName(PreferenceScope.Folder)).to.equal('Folder');
     });
 
     it('is() returns whether a value is a preference scope', () => {
@@ -46,5 +50,6 @@ describe('PreferenceScope', () => {
         expect(PreferenceScope.is(-1)).to.be.false;
         expect(PreferenceScope.is({})).to.be.false;
         expect(PreferenceScope.is('Default')).to.be.false;
+        expect(PreferenceScope.is('chat')).to.be.false;
     });
 });

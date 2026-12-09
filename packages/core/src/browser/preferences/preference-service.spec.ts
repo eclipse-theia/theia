@@ -22,7 +22,9 @@ let disableJSDOM = enableJSDOM();
 
 import * as assert from 'assert';
 import { Container } from 'inversify';
-import { PreferenceChange, PreferenceChanges, PreferenceProvider, PreferenceScope, PreferenceService, PreferenceServiceImpl } from '../../common/preferences/index.js';
+import {
+    PreferenceChange, PreferenceChanges, PreferenceProvider, PreferenceScope, PreferenceService, PreferenceServiceImpl, ValidPreferenceScopes
+} from '../../common/preferences/index.js';
 import { PreferenceSchema, PreferenceSchemaService } from '../../common/preferences/preference-schema.js';
 import { FrontendApplicationConfigProvider } from '../frontend-application-config-provider.js';
 import { bindMockPreferenceProviders, MockPreferenceProvider } from './test/index.js';
@@ -662,6 +664,90 @@ describe('Preference Service', () => {
             assert.strictEqual(false, preferences.get('editor.insertSpaces', { override: 'go' }));
             assert.strictEqual(false, preferences.get('editor.formatOnSave'));
             assert.strictEqual(true, preferences.get('editor.formatOnSave', { override: 'go' }));
+        });
+    });
+
+    describe('inspect().value', () => {
+        beforeEach(() => {
+            prefSchema.addSchema({
+                scope: PreferenceScope.Folder,
+                properties: {
+                    'test.nullable': { type: ['string', 'null'] },
+                    'test.object': { type: 'object' },
+                    'test.overridable': { type: 'number', overridable: true }
+                }
+            });
+        });
+
+        it('treats null as a value', () => {
+            getProvider(PreferenceScope.User).setPreference('test.nullable', 'user');
+            getProvider(PreferenceScope.Workspace).setPreference('test.nullable', null); // eslint-disable-line no-null/no-null
+            expect(prefService.get('test.nullable')).to.equal(null); // eslint-disable-line no-null/no-null
+            expect(prefService.inspect('test.nullable')?.value).to.equal(null); // eslint-disable-line no-null/no-null
+        });
+
+        it('merges object values across scopes like get', () => {
+            getProvider(PreferenceScope.User).setPreference('test.object', { user: true, shared: 'user' });
+            getProvider(PreferenceScope.Workspace).setPreference('test.object', { workspace: true, shared: 'workspace' });
+            const expected = { user: true, workspace: true, shared: 'workspace' };
+            expect(prefService.get('test.object')).to.deep.equal(expected);
+            expect(prefService.inspect('test.object')?.value).to.deep.equal(expected);
+        });
+
+        it('prefers a language-specific value in any scope over the plain value, like get', () => {
+            prefSchema.registerOverrideIdentifier('json');
+            getProvider(PreferenceScope.User).setPreference('test.overridable', 2, undefined, 'json');
+            getProvider(PreferenceScope.Workspace).setPreference('test.overridable', 8);
+            expect(prefService.get('test.overridable', { override: 'json' })).to.equal(2);
+            const inspection = prefService.inspect('test.overridable', undefined, 'json');
+            expect(inspection?.value).to.equal(2);
+            expect(inspection?.globalValue).to.equal(2);
+            expect(inspection?.workspaceValue).to.equal(8);
+        });
+    });
+
+    describe('scope order', () => {
+        let container: Container;
+        let service: PreferenceServiceImpl;
+
+        beforeEach(async () => {
+            container = createTestContainer();
+            // User takes precedence over Workspace here, against the order of the enum.
+            container.rebind(ValidPreferenceScopes).toConstantValue([PreferenceScope.Default, PreferenceScope.Workspace, PreferenceScope.User]);
+            container.get<PreferenceSchemaService>(PreferenceSchemaService).addSchema({
+                scope: PreferenceScope.Folder,
+                properties: {
+                    'test.number': { type: 'number' }
+                }
+            });
+            service = container.get<PreferenceService>(PreferenceService) as PreferenceServiceImpl;
+            for (const scope of [PreferenceScope.User, PreferenceScope.Workspace]) {
+                (container.getNamed(PreferenceProvider, scope) as MockPreferenceProvider).markReady();
+            }
+            await service.ready;
+        });
+
+        function provider(scope: PreferenceScope): MockPreferenceProvider {
+            return container.getNamed(PreferenceProvider, scope) as MockPreferenceProvider;
+        }
+
+        it('resolves by position in the list of valid scopes', () => {
+            provider(PreferenceScope.User).setPreference('test.number', 2);
+            provider(PreferenceScope.Workspace).setPreference('test.number', 1);
+            expect(service.get('test.number')).to.equal(2);
+            expect(service.inspect('test.number')?.value).to.equal(2);
+        });
+
+        it('does not report a change that a scope of higher precedence shadows', async () => {
+            await provider(PreferenceScope.User).setPreference('test.number', 2);
+            const changes: PreferenceChange[] = [];
+            const listener = service.onPreferenceChanged(change => changes.push(change));
+            try {
+                await provider(PreferenceScope.Workspace).setPreference('test.number', 1);
+            } finally {
+                listener.dispose();
+            }
+            expect(changes).to.be.empty;
         });
     });
 
