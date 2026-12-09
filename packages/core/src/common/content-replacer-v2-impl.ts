@@ -436,7 +436,7 @@ export class ContentReplacerV2Impl implements ContentReplacer {
      * Adjusts the indentation of `newContent` for an exact match that was extended to the start of its line.
      * Only the first line of `oldContent` was found without the indentation of the file, so the first line is shifted
      * like in a whitespace-insensitive match. The following lines are kept if `oldContent` has non-empty following lines,
-     * since these matched exactly and are indented like the file, or if all of them are indented at least as deep as the line of the match.
+     * since these matched exactly and are indented like the file, or if one of them is indented at least as deep as the line of the match.
      * Otherwise they are shifted like the first line.
      */
     private adjustExtendedMatchIndentation(targetIndent: string, referenceIndent: string, oldContent: string, newContent: string, lineEnding: string): string {
@@ -449,7 +449,10 @@ export class ContentReplacerV2Impl implements ContentReplacer {
     }
 
     /**
-     * Tells whether the lines of `newContent` after the first one are indented like the file
+     * Tells whether the lines of `newContent` after the first one are indented like the file.
+     * For a single-line `oldContent`, a following line that is at least as deep as the line of the match tells that they are,
+     * so shallower lines next to it are taken as intended dedents, e.g. a closing brace or a new top-level block.
+     * Lines written relative to an unindented `oldContent` cannot be told apart from that, and are kept too.
      */
     private followsFileIndentation(targetIndent: string, oldContent: string, followingLines: string[]): boolean {
         const oldContentHasFollowingLines = this.splitLines(oldContent).slice(1).some(line => line.trim().length > 0);
@@ -457,7 +460,7 @@ export class ContentReplacerV2Impl implements ContentReplacer {
             return true;
         }
         const targetWidth = this.getIndentationWidth(targetIndent);
-        return followingLines.every(line => line.trim().length === 0 || this.getIndentationWidth(this.getIndentation(line)) >= targetWidth);
+        return followingLines.some(line => line.trim().length > 0 && this.getIndentationWidth(this.getIndentation(line)) >= targetWidth);
     }
 
     /**

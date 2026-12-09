@@ -492,6 +492,50 @@ describe('ContentReplacerV2Impl', () => {
                 expect(result.errors).to.be.empty;
             });
 
+            it('should keep a dedenting line added after a single-line exact match if a line after it is as deep as the line of the match', () => {
+                const originalContent = 'class A:\n    x = 1\n';
+                const replacements: Replacement[] = [
+                    { oldContent: 'x = 1', newContent: 'x = 1\n\ndef g():\n    pass' }
+                ];
+                const expectedContent = 'class A:\n    x = 1\n\ndef g():\n    pass\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should keep a dedenting line added after a single-line exact match if a line before it is indented like the line of the match', () => {
+                const originalContent = 'class A:\n    x = 1\n';
+                const replacements: Replacement[] = [
+                    { oldContent: 'x = 1', newContent: 'x = 1\n    y = 2\n\ndef g():\n    pass' }
+                ];
+                const expectedContent = 'class A:\n    x = 1\n    y = 2\n\ndef g():\n    pass\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should keep a closing brace and the lines added after a single-line exact match that starts after the indentation of a line', () => {
+                const originalContent = 'class A {\n    m() {\n        foo();\n    }\n}\n';
+                const replacements: Replacement[] = [
+                    { oldContent: 'foo();', newContent: 'foo();\n    }\n\n    n() {\n        bar();' }
+                ];
+                const expectedContent = 'class A {\n    m() {\n        foo();\n    }\n\n    n() {\n        bar();\n    }\n}\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
+            it('should keep lines added after a single-line exact match if one of them is as deep as the line of the match, even if they are written relative to it', () => {
+                const originalContent = 'root:\n  actor: X\n';
+                const replacements: Replacement[] = [
+                    { oldContent: 'actor: X', newContent: 'actor: X\nin:\n  a: 1' }
+                ];
+                const expectedContent = 'root:\n  actor: X\nin:\n  a: 1\n';
+                const result = contentReplacer.applyReplacements(originalContent, replacements);
+                expect(result.updatedContent).to.equal(expectedContent);
+                expect(result.errors).to.be.empty;
+            });
+
             it('should indent each exact match that starts after the indentation of a line by the indentation of its line', () => {
                 const originalContent = 'a:\n  k: v\n  b:\n      k: v\n';
                 const replacements: Replacement[] = [
