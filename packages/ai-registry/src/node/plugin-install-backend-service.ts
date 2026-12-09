@@ -17,7 +17,7 @@
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
-import { AsyncSubscription, subscribe } from '@theia/core/shared/@parcel/watcher';
+import { AsyncSubscription, Options as WatcherOptions, subscribe } from '@theia/core/shared/@parcel/watcher';
 import { getNativeParcelWatcherBackend } from '@theia/core/lib/node/parcel-watcher-backend';
 import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
 import { Disposable, ILogger, nls } from '@theia/core';
@@ -618,7 +618,7 @@ export class PluginInstallBackendServiceImpl implements PluginInstallBackendServ
                 if (events.length > 0) {
                     this.scheduleNotify();
                 }
-            }, { backend: getNativeParcelWatcherBackend() }))
+            }, this.watcherOptions()))
             .then(subscription => {
                 // Superseded while the subscription was pending - do not leak an orphaned watcher.
                 if (!this.watching || this.subscription) {
@@ -631,6 +631,11 @@ export class PluginInstallBackendServiceImpl implements PluginInstallBackendServ
                 this.watching = false;
                 this.logger.warn('Could not watch the plugins directory for changes.', error);
             });
+    }
+
+    /** Options for the registry watcher. The default uses the native backend without probing Watchman. */
+    protected watcherOptions(): WatcherOptions {
+        return { backend: getNativeParcelWatcherBackend() };
     }
 
     protected stopWatching(): void {

@@ -17,7 +17,7 @@
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
-import { AsyncSubscription, subscribe } from '@theia/core/shared/@parcel/watcher';
+import { AsyncSubscription, Options as WatcherOptions, subscribe } from '@theia/core/shared/@parcel/watcher';
 import { getNativeParcelWatcherBackend } from '@theia/core/lib/node/parcel-watcher-backend';
 import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
 import { Disposable, ILogger, PreferenceService } from '@theia/core';
@@ -481,7 +481,7 @@ export class SkillInstallBackendServiceImpl implements SkillInstallBackendServic
                 if (events.length > 0) {
                     this.scheduleNotify();
                 }
-            }, { backend: getNativeParcelWatcherBackend() }))
+            }, this.watcherOptions()))
             .then(subscription => {
                 // A disconnect (stopWatching) or a concurrent ensureWatching may have run
                 // while the subscription was pending; tear it down if we were superseded so
@@ -496,6 +496,11 @@ export class SkillInstallBackendServiceImpl implements SkillInstallBackendServic
                 this.watching = false;
                 this.logger.warn('Could not watch the skills directory for changes.', error);
             });
+    }
+
+    /** Options for the registry watcher. The default uses the native backend without probing Watchman. */
+    protected watcherOptions(): WatcherOptions {
+        return { backend: getNativeParcelWatcherBackend() };
     }
 
     protected stopWatching(): void {
