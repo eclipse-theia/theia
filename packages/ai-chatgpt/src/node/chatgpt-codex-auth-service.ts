@@ -15,10 +15,9 @@
 // *****************************************************************************
 
 import { inject, injectable } from '@theia/core/shared/inversify';
-import { randomUUID } from 'crypto';
 import { createProxyFetch, getProxyUrl } from '@theia/ai-core/lib/node';
 import { ChatGptCredentials } from '../common/index.js';
-import { StoredSession, ChatGptAuthServiceImpl, TokenGrant, TokenRequestError, TokenSet } from './chatgpt-auth-service-impl.js';
+import { ChatGptAuthServiceImpl, TokenGrant, TokenRequestError, TokenSet } from './chatgpt-auth-service-impl.js';
 import { ChatGptAuthServiceConfig } from './chatgpt-auth-service.js';
 import { AuthorizationCode, AuthorizationOptions } from './chatgpt-oauth.js';
 import * as codex from './chatgpt-codex-oauth.js';
@@ -37,7 +36,7 @@ export class ChatGptCodexAuthService extends ChatGptAuthServiceImpl {
     protected override readonly config: ChatGptCodexAuthServiceConfig;
 
     protected override validateConfig(): void {
-        if (!this.config.clientId.trim() || !['localhost', '127.0.0.1'].includes(this.config.callbackHost)
+        if (!this.config.clientId.trim() || !this.config.storageId.trim() || !['localhost', '127.0.0.1'].includes(this.config.callbackHost)
             || !Number.isInteger(this.config.callbackPort) || this.config.callbackPort < 1 || this.config.callbackPort > 65535
             || !/^\/[A-Za-z0-9/_-]*$/.test(this.config.callbackPath)) {
             throw new Error('Invalid Codex backend authentication configuration.');
@@ -103,48 +102,5 @@ export class ChatGptCodexAuthService extends ChatGptAuthServiceImpl {
     protected override revokeTokens(): Promise<void> {
         // The legacy client did not revoke tokens remotely; OSS discovery must never see a Codex token.
         return Promise.resolve();
-    }
-
-    protected override async readStoredSession(): Promise<string | undefined> {
-        const existing = await super.readStoredSession();
-        if (existing !== undefined) {
-            return existing;
-        }
-        // Import released single-account credentials once, without altering the original slot.
-        const legacyAccount = this.config.keyStoreAccount.replace(/:codex$/, '');
-        const stored = await this.keyStoreService.getPassword(this.config.keyStoreService, legacyAccount);
-        const legacy = stored ? this.parseLegacyCredentials(stored) : undefined;
-        if (!legacy) {
-            return undefined;
-        }
-        const value = JSON.stringify(legacy);
-        await this.enqueueKeyStoreUpdate(() => this.keyStoreService.setPassword(this.config.keyStoreService, this.config.keyStoreAccount, value));
-        return value;
-    }
-
-    protected parseLegacyCredentials(stored: string): StoredSession | undefined {
-        try {
-            const value = JSON.parse(stored) as {
-                version?: unknown; accessToken?: string; refreshToken?: string; accountId?: string; expiresAt?: number; accountLabel?: string; planType?: string
-            };
-            if (!value || value.version !== undefined || typeof value.accessToken !== 'string' || !value.accessToken.trim()
-                || typeof value.accountId !== 'string' || !value.accountId.trim() || typeof value.refreshToken !== 'string'
-                || typeof value.expiresAt !== 'number' || !Number.isFinite(value.expiresAt)
-                || (value.accountLabel !== undefined && typeof value.accountLabel !== 'string')
-                || (value.planType !== undefined && typeof value.planType !== 'string')) {
-                return undefined;
-            }
-            return {
-                version: 1, account: {
-                    clientId: this.config.clientId, subject: value.accountId, accountLabel: value.accountLabel, planType: value.planType,
-                    tokens: {
-                        accessToken: value.accessToken, refreshToken: value.refreshToken || undefined, expiresAt: value.expiresAt,
-                        scope: 'resource.invoke chatgpt.tokens.use.direct', sessionId: randomUUID()
-                    }
-                }
-            };
-        } catch {
-            return undefined;
-        }
     }
 }

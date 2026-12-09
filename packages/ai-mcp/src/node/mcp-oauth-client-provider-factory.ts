@@ -15,11 +15,10 @@
 // *****************************************************************************
 
 import { inject, injectable } from '@theia/core/shared/inversify';
-import { KeyStoreService } from '@theia/core/lib/common/key-store';
 import { MCPOAuthConfig, MCPOAuthFrontendDelegate } from '../common/mcp-oauth.js';
 import { MCPOAuthCallbackService } from './mcp-oauth-callback-service.js';
 import { MCPOAuthClientProvider } from './mcp-oauth-client-provider.js';
-import { deriveCredentialScope } from './mcp-oauth-keystore.js';
+import { deriveCredentialScope, MCPOAuthCredentialStore } from './mcp-oauth-credential-store.js';
 
 /**
  * Connection-scoped factory for {@link MCPOAuthClientProvider}. Wires each provider to the shared
@@ -30,8 +29,8 @@ import { deriveCredentialScope } from './mcp-oauth-keystore.js';
 @injectable()
 export class MCPOAuthClientProviderFactory {
 
-    @inject(KeyStoreService)
-    protected readonly keyStore: KeyStoreService;
+    @inject(MCPOAuthCredentialStore)
+    protected readonly credentialStore: MCPOAuthCredentialStore;
 
     @inject(MCPOAuthFrontendDelegate)
     protected readonly frontendDelegate: MCPOAuthFrontendDelegate;
@@ -50,7 +49,7 @@ export class MCPOAuthClientProviderFactory {
             callbackUrl,
             stateValue: state,
             credentialScope: deriveCredentialScope(serverUrl, config),
-            keyStore: this.keyStore,
+            credentialStore: this.credentialStore,
             frontendDelegate: this.frontendDelegate,
             callbackService: this.callbackService,
             interactive: options.interactive
