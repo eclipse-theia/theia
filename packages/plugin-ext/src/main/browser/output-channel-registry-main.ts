@@ -46,7 +46,6 @@ export class OutputChannelRegistryMainImpl implements OutputChannelRegistryMain,
     @postConstruct()
     protected init(): void {
         this.proxy = this.rpc.getProxy(MAIN_RPC_CONTEXT.OUTPUT_CHANNEL_REGISTRY_EXT);
-        this.proxy.$setGlobalLogLevel(this.outputChannelManager.globalLogLevel);
         this.toDispose.push(this.outputChannelManager.onDidChangeGlobalLogLevel(logLevel => this.proxy.$setGlobalLogLevel(logLevel)));
         this.toDispose.push(this.outputChannelManager.onDidChangeChannelLogLevel(channel => {
             if (this.logChannelNames.has(channel.name)) {

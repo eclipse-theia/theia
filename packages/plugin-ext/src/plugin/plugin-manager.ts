@@ -38,6 +38,7 @@ import * as types from './types-impl.js';
 import { join } from './path.js';
 import { EnvExtImpl } from './env.js';
 import { TelemetryExtImpl } from './telemetry-ext.js';
+import { OutputChannelRegistryExtImpl } from './output-channel-registry.js';
 import { PreferenceRegistryExtImpl } from './preference-registry.js';
 import { InternalStorageExt, Memento, GlobalState } from './plugin-storage.js';
 import { ExtPluginApi } from '../common/plugin-ext-api-contribution.js';
@@ -482,6 +483,9 @@ export class PluginManagerExtImpl extends AbstractPluginManagerExtImpl<PluginMan
     @inject(TelemetryExtImpl)
     protected readonly telemetryExt: TelemetryExtImpl;
 
+    @inject(OutputChannelRegistryExtImpl)
+    protected readonly outputChannelRegistryExt: OutputChannelRegistryExtImpl;
+
     private supportedActivationEvents: Set<string>;
 
     async $init(params: PluginManagerInitializeParams): Promise<void> {
@@ -499,6 +503,7 @@ export class PluginManagerExtImpl extends AbstractPluginManagerExtImpl<PluginMan
         this.preferencesManager.init(params.preferences);
         // must be in place before activation: plugins create their telemetry loggers during `activate()`
         this.telemetryExt.setLevel(params.telemetryLevel ?? 'off');
+        this.outputChannelRegistryExt.setGlobalLogLevel(params.logLevel ?? types.LogLevel.Info);
 
         if (params.extApi) {
             this.host.initExtApi(params.extApi);

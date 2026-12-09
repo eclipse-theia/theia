@@ -121,6 +121,15 @@ describe('OutputChannelRegistryExtImpl', () => {
         expect(registry.globalLogLevel).to.equal(LogLevel.Trace);
     });
 
+    it('should apply the global log level it is initialized with like one it is sent', () => {
+        const events: LogLevel[] = [];
+        registry.onDidChangeGlobalLogLevel(level => events.push(level));
+        registry.setGlobalLogLevel(LogLevel.Debug);
+        registry.$setGlobalLogLevel(LogLevel.Debug);
+        expect(events).to.deep.equal([LogLevel.Debug]);
+        expect(registry.createOutputChannel('log', pluginInfo, { log: true }).logLevel).to.equal(LogLevel.Debug);
+    });
+
     it('should set the log level of a channel by name', () => {
         const channel = registry.createOutputChannel('log', pluginInfo, { log: true });
         registry.$setLogLevel('log', LogLevel.Error);

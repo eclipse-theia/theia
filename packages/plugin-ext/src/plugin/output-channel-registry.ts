@@ -16,6 +16,7 @@
 
 import * as theia from '@theia/plugin';
 import { Emitter, Event } from '@theia/core/lib/common/event';
+import { inject, injectable } from '@theia/core/shared/inversify';
 import { PLUGIN_RPC_CONTEXT as Ext, OutputChannelRegistryExt, OutputChannelRegistryMain, PluginInfo } from '../common/plugin-api-rpc.js';
 import { RPCProtocol } from '../common/rpc-protocol.js';
 import { isObject } from '../common/types.js';
@@ -23,6 +24,7 @@ import { LogLevel } from './types-impl.js';
 import { LogOutputChannelImpl } from './output-channel/log-output-channel.js';
 import { OutputChannelImpl } from './output-channel/output-channel-item.js';
 
+@injectable()
 export class OutputChannelRegistryExtImpl implements OutputChannelRegistryExt {
 
     proxy: OutputChannelRegistryMain;
@@ -37,7 +39,7 @@ export class OutputChannelRegistryExtImpl implements OutputChannelRegistryExt {
     protected readonly globalLogLevelChangeEmitter = new Emitter<theia.LogLevel>();
     readonly onDidChangeGlobalLogLevel: Event<theia.LogLevel> = this.globalLogLevelChangeEmitter.event;
 
-    constructor(rpc: RPCProtocol) {
+    constructor(@inject(RPCProtocol) rpc: RPCProtocol) {
         this.proxy = rpc.getProxy(Ext.OUTPUT_CHANNEL_REGISTRY_MAIN);
     }
 
@@ -95,6 +97,10 @@ export class OutputChannelRegistryExtImpl implements OutputChannelRegistryExt {
     }
 
     $setGlobalLogLevel(logLevel: number): void {
+        this.setGlobalLogLevel(logLevel);
+    }
+
+    setGlobalLogLevel(logLevel: theia.LogLevel): void {
         if (this._globalLogLevel !== logLevel) {
             this._globalLogLevel = logLevel;
             this.globalLogLevelChangeEmitter.fire(logLevel);
