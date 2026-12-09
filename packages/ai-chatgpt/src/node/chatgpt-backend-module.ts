@@ -58,7 +58,7 @@ export default new ContainerModule(bind => {
     bind(ChatGptAuthServiceImpl).toSelf().inSingletonScope();
     bind(ChatGptCodexAuthServiceConfig).toDynamicValue(ctx => {
         const config = ctx.container.get<ChatGptAuthServiceConfig>(ChatGptAuthServiceConfig);
-        return { ...config, clientId: CODEX_CLIENT_ID, callbackHost: 'localhost', keyStoreAccount: `${config.keyStoreAccount}:codex` };
+        return { ...config, clientId: CODEX_CLIENT_ID, callbackHost: 'localhost', storageId: 'codex' };
     }).inSingletonScope();
     bind(ChatGptCodexAuthService).toSelf().inSingletonScope();
     bind(ChatGptAuthServiceRouter).toSelf().inSingletonScope();

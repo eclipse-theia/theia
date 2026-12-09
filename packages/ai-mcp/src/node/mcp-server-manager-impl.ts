@@ -19,8 +19,7 @@ import { MCPServer } from './mcp-server.js';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { CallToolResult, ListResourcesResult, ReadResourceResult } from '@modelcontextprotocol/sdk/types.js';
 import { MCPOAuthClientProviderFactory } from './mcp-oauth-client-provider-factory.js';
-import { MCPOAuthCredentialStore } from './mcp-oauth-credential-store.js';
-import { deriveCredentialScope, normalizeOAuthUrl } from './mcp-oauth-keystore.js';
+import { deriveCredentialScope, MCPOAuthCredentialStore, normalizeOAuthUrl } from './mcp-oauth-credential-store.js';
 import { PreferenceUtils, ILogger } from '@theia/core';
 import { JSONObject } from '@theia/core/shared/@lumino/coreutils';
 

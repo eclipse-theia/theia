@@ -14,46 +14,46 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { OAuthDiscoveryState } from '@modelcontextprotocol/sdk/client/auth.js';
+import { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
+import { OAuthCredentialFileStore } from '@theia/ai-core/lib/node/oauth-credential-file-store';
+import { ILogger, isObject } from '@theia/core';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
-import { KeyStoreService } from '@theia/core/lib/common/key-store';
 import { MCPOAuthConfig } from '../common/mcp-oauth.js';
-import { ILogger } from '@theia/core';
-import {
-    deriveCredentialScope,
-    MCP_OAUTH_KEYSTORE_SERVICE,
-    MCP_OAUTH_TOKEN_EXPIRY_BUFFER_MS,
-    mcpOAuthAccount,
-    parseStoredTokens,
-    StoredOAuthTokens
-} from './mcp-oauth-keystore.js';
 
-/**
- * Reads and clears MCP OAuth credentials in the keystore without needing an active provider — used
- * for the autostart-eligibility check ({@link hasTokens}) and credential cleanup ({@link clear}).
- */
+/** Normalize URLs the same way when comparing configuration changes and when keying credentials. */
+export function normalizeOAuthUrl(url: string): string {
+    return new URL(url).toString();
+}
+
+export function deriveCredentialScope(serverUrl: string, config: MCPOAuthConfig): string {
+    return normalizeOAuthUrl(config.resource ?? serverUrl);
+}
+
+export type StoredOAuthTokens = OAuthTokens & { saved_at?: number };
+
+interface StoredOAuthScope {
+    tokens?: StoredOAuthTokens;
+    client?: OAuthClientInformationMixed;
+    discovery?: OAuthDiscoveryState;
+}
+
+/** One credential file per server, with separate records for each resource URL. */
 @injectable()
 export class MCPOAuthCredentialStore {
 
-    @inject(KeyStoreService)
-    protected readonly keyStore: KeyStoreService;
+    @inject(OAuthCredentialFileStore)
+    protected readonly credentialFiles: OAuthCredentialFileStore;
 
     @inject(ILogger) @named('ai-mcp:MCPOAuthCredentialStore')
     protected readonly logger: ILogger;
 
+    // Frontend connections share this queue so read-modify-write updates cannot drop other records.
+    protected operations: Promise<unknown> = Promise.resolve();
+
     async hasTokens(serverName: string, serverUrl: string, config: MCPOAuthConfig): Promise<boolean> {
-        const account = mcpOAuthAccount(serverName, deriveCredentialScope(serverUrl, config), 'tokens');
-        const value = await this.keyStore.getPassword(MCP_OAUTH_KEYSTORE_SERVICE, account);
-        if (value === undefined) {
-            return false;
-        }
-        const tokens = parseStoredTokens(value);
-        if (!tokens) {
-            // Discard corrupt entries: a stale blob would otherwise block autostart until manual re-sign-in.
-            this.logger.warn(`Discarding corrupt MCP OAuth tokens for server "${serverName}" while checking autostart eligibility.`);
-            await this.keyStore.deletePassword(MCP_OAUTH_KEYSTORE_SERVICE, account);
-            return false;
-        }
-        return this.isUsableTokenString(tokens.refresh_token) || this.hasUnexpiredAccessToken(tokens);
+        const tokens = await this.read(serverName, deriveCredentialScope(serverUrl, config), 'tokens');
+        return !!tokens && (this.isUsableTokenString(tokens.refresh_token) || this.hasUnexpiredAccessToken(tokens));
     }
 
     protected isUsableTokenString(value: unknown): boolean {
@@ -61,32 +61,78 @@ export class MCPOAuthCredentialStore {
     }
 
     protected hasUnexpiredAccessToken(tokens: StoredOAuthTokens): boolean {
-        if (!this.isUsableTokenString(tokens.access_token)) {
-            return false;
-        }
-        // Check saved_at first: only tokens this provider persisted carry it, so a hand-edited entry
-        // without saved_at must not reach the `expires_in === undefined -> no expiry` branch below and
-        // enable autostart on a stale token.
-        if (tokens.saved_at === undefined) {
+        if (!this.isUsableTokenString(tokens.access_token) || !Number.isFinite(tokens.saved_at)) {
             return false;
         }
         if (tokens.expires_in === undefined) {
-            return true; // auth server omitted expiry -> treat as non-expiring per the OAuth spec
+            return true; // Auth server omitted expiry.
         }
-        // Subtract a buffer so a near-expiry token is not autostarted. The provider's `tokens()` read
-        // path deliberately omits this buffer so the SDK can spend a token down to its last second.
-        return Date.now() < tokens.saved_at + tokens.expires_in * 1000 - MCP_OAUTH_TOKEN_EXPIRY_BUFFER_MS;
+        // Do not silently autostart with a near-expiry token. The runtime read omits this buffer.
+        return Number.isFinite(tokens.expires_in) && Date.now() < tokens.saved_at! + tokens.expires_in * 1000 - 30_000;
     }
 
-    async clear(serverName: string): Promise<void> {
-        // Scan by serverName prefix so credentials left at a stale scope (after a URL/resource change)
-        // are also removed. The snapshot-then-delete race is benign: production callers stop() the
-        // server first, so only post-close background SDK writes could slip through.
-        const accountPrefix = `${encodeURIComponent(serverName)}:`;
-        const accounts = await this.keyStore.keys(MCP_OAUTH_KEYSTORE_SERVICE);
-        await Promise.all(accounts
-            .filter(account => account.startsWith(accountPrefix))
-            .map(account => this.keyStore.deletePassword(MCP_OAUTH_KEYSTORE_SERVICE, account))
-        );
+    read<K extends keyof StoredOAuthScope>(server: string, scope: string, key: K): Promise<StoredOAuthScope[K]> {
+        return this.enqueue(async () => {
+            const record = (await this.load(server))[scope];
+            return isObject(record) && isObject(record[key]) ? record[key] : undefined;
+        });
+    }
+
+    write<K extends keyof StoredOAuthScope>(server: string, scope: string, key: K, value: NonNullable<StoredOAuthScope[K]>): Promise<void> {
+        return this.enqueue(async () => {
+            const records = await this.load(server);
+            records[scope] = { ...records[scope], [key]: value };
+            await this.credentialFiles.write(`mcp_${server}`, JSON.stringify(records));
+        });
+    }
+
+    invalidate(server: string, scope: string, key: keyof StoredOAuthScope | 'all'): Promise<void> {
+        return this.enqueue(async () => {
+            const records = await this.load(server);
+            if (!Object.hasOwn(records, scope)) {
+                return;
+            }
+            const record = records[scope];
+            if (key === 'all' || !isObject(record)) {
+                delete records[scope];
+            } else {
+                delete record[key];
+                if (!Object.keys(record).length) {
+                    delete records[scope];
+                }
+            }
+            if (Object.keys(records).length) {
+                await this.credentialFiles.write(`mcp_${server}`, JSON.stringify(records));
+            } else {
+                await this.credentialFiles.delete(`mcp_${server}`);
+            }
+        });
+    }
+
+    clear(serverName: string): Promise<void> {
+        return this.enqueue(() => this.credentialFiles.delete(`mcp_${serverName}`));
+    }
+
+    protected async load(server: string): Promise<Record<string, StoredOAuthScope>> {
+        const json = await this.credentialFiles.read(`mcp_${server}`);
+        if (json !== undefined) {
+            try {
+                const parsed: unknown = JSON.parse(json);
+                if (isObject(parsed) && !Array.isArray(parsed)) {
+                    return parsed as Record<string, StoredOAuthScope>;
+                }
+            } catch {
+                // Do not log parser errors: they can contain fragments of credentials.
+            }
+            this.logger.warn(`Discarding corrupt MCP OAuth credentials for server "${server}".`);
+            await this.credentialFiles.delete(`mcp_${server}`);
+        }
+        return {};
+    }
+
+    protected enqueue<T>(operation: () => Promise<T>): Promise<T> {
+        const result = this.operations.then(operation);
+        this.operations = result.catch(() => undefined);
+        return result;
     }
 }
