@@ -23,6 +23,11 @@ interface MatchInfo {
     startIndex: number;
     endIndex: number;
     matchedContent: string;
+    /**
+     * Set if an exact match was found after the indentation of its line and extended to the line start,
+     * so that the replacement is indented like a whitespace-insensitive match
+     */
+    extendedToLineStart?: boolean;
 }
 
 /**
@@ -81,8 +86,8 @@ export class ContentReplacerV2Impl implements ContentReplacer {
                     updatedContent = this.replaceAllMatches(updatedContent, matchResult, oldContent, newContent);
                 } else {
                     const truncatedOld = this.truncateForError(oldContent);
-                    errorMessages.push(`Multiple occurrences found for: "${truncatedOld}". Set 'multiple' to true if multiple occurrences of the oldContent are expected to be\
-                         replaced at once.`);
+                    errorMessages.push(`Multiple occurrences found for: "${truncatedOld}". Set 'multiple' to true if multiple occurrences of the oldContent are expected to be ` +
+                        'replaced at once.');
                 }
             } else {
                 updatedContent = this.replaceSingleMatch(updatedContent, matchResult.matches[0], matchResult.strategy, oldContent, newContent);
@@ -106,13 +111,13 @@ export class ContentReplacerV2Impl implements ContentReplacer {
         // Strategy 1: Exact match
         const exactMatches = this.findExactMatches(content, search);
         if (exactMatches.length > 0) {
-            return { matches: exactMatches, strategy: 'exact' };
+            return { matches: this.extendMatchesToLineStart(content, search, exactMatches), strategy: 'exact' };
         }
 
         // Strategy 2: Match with normalized line endings
         const normalizedMatches = this.findNormalizedLineEndingMatches(content, search);
         if (normalizedMatches.length > 0) {
-            return { matches: normalizedMatches, strategy: 'normalized-line-endings' };
+            return { matches: this.extendMatchesToLineStart(content, search, normalizedMatches), strategy: 'normalized-line-endings' };
         }
 
         // Strategy 3: Single line trimmed match (for backward compatibility)
@@ -147,6 +152,44 @@ export class ContentReplacerV2Impl implements ContentReplacer {
         }
 
         return matches;
+    }
+
+    /**
+     * Extends the matches that start after only spaces and tabs on their line to the line start.
+     * Such a match may begin inside the indentation (e.g. `'  foo()'` in `'    foo()'`), so the indentation of `search` does not tell
+     * the indentation of the line. Matches that start after other content on their line, or at the line start, are kept.
+     */
+    private extendMatchesToLineStart(content: string, search: string, matches: MatchInfo[]): MatchInfo[] {
+        if (search.trim().length === 0) {
+            return matches;
+        }
+        let previousEndIndex = 0;
+        return matches.map(match => {
+            const lineStartIndex = this.getLineStartIndexAt(content, match.startIndex);
+            const prefix = content.substring(lineStartIndex, match.startIndex);
+            const canExtend = /^[ \t]+$/.test(prefix) && lineStartIndex >= previousEndIndex;
+            previousEndIndex = match.endIndex;
+            if (!canExtend) {
+                return match;
+            }
+            return {
+                startIndex: lineStartIndex,
+                endIndex: match.endIndex,
+                matchedContent: content.substring(lineStartIndex, match.endIndex),
+                extendedToLineStart: true
+            };
+        });
+    }
+
+    /**
+     * Returns the index of the start of the line that contains the given index
+     */
+    private getLineStartIndexAt(content: string, index: number): number {
+        let lineStartIndex = index;
+        while (lineStartIndex > 0 && content[lineStartIndex - 1] !== '\n' && content[lineStartIndex - 1] !== '\r') {
+            lineStartIndex--;
+        }
+        return lineStartIndex;
     }
 
     /**
@@ -208,7 +251,7 @@ export class ContentReplacerV2Impl implements ContentReplacer {
      */
     private findLineTrimmedMatches(content: string, search: string): MatchInfo[] {
         const trimmedSearch = search.trim();
-        const lines = content.split(/\r?\n/);
+        const lines = this.splitLines(content);
 
         for (let i = 0; i < lines.length; i++) {
             const trimmedLine = lines[i].trim();
@@ -232,14 +275,14 @@ export class ContentReplacerV2Impl implements ContentReplacer {
      */
     private findFuzzyMultilineMatches(content: string, search: string): MatchInfo[] {
         // Extract non-empty lines from search for matching
-        const searchLines = search.split(/\r?\n/);
+        const searchLines = this.splitLines(search);
         const nonEmptySearchLines = searchLines
             .map(line => line.trim())
             .filter(line => line.length > 0);
 
         if (nonEmptySearchLines.length === 0) { return []; }
 
-        const contentLines = content.split(/\r?\n/);
+        const contentLines = this.splitLines(content);
         const matches: MatchInfo[] = [];
 
         // Try to find sequences in content that match all non-empty lines from search
@@ -316,26 +359,11 @@ export class ContentReplacerV2Impl implements ContentReplacer {
      * Calculates the ending index of a specific line number in the content (including the line).
      */
     private getLineEndIndex(content: string, lineNumber: number): number {
-        const lines = content.split(/\r?\n/);
+        const lines = this.splitLines(content);
         if (lineNumber >= lines.length) {
             return content.length;
         }
-
-        let index = 0;
-        for (let i = 0; i <= lineNumber; i++) {
-            index += lines[i].length;
-            if (i < lineNumber) {
-                // Add line ending length
-                const searchPos = index;
-                if (content.indexOf('\r\n', searchPos) === searchPos) {
-                    index += 2; // CRLF
-                } else if (index < content.length && (content[index] === '\r' || content[index] === '\n')) {
-                    index += 1; // CR or LF
-                }
-            }
-        }
-
-        return index;
+        return this.getLineStartIndex(content, lineNumber) + lines[lineNumber].length;
     }
 
     /**
@@ -353,7 +381,7 @@ export class ContentReplacerV2Impl implements ContentReplacer {
      */
     private replaceAllMatches(content: string, matchResult: MatchResult, oldContent: string, newContent: string): string {
         // Sort matches by position (descending) to avoid position shifts
-        const sortedMatches = [...matchResult.matches].sort((a, b) => b.startIndex - a.startIndex);
+        const sortedMatches = this.removeOverlappingMatches(matchResult.matches).sort((a, b) => b.startIndex - a.startIndex);
 
         let result = content;
         for (const match of sortedMatches) {
@@ -367,8 +395,21 @@ export class ContentReplacerV2Impl implements ContentReplacer {
     }
 
     /**
+     * Removes the matches that overlap a match before them, e.g. the fuzzy matches of `'x\nx'` that start at each line of `'x\nx\nx'`
+     */
+    private removeOverlappingMatches(matches: MatchInfo[]): MatchInfo[] {
+        const result: MatchInfo[] = [];
+        for (const match of [...matches].sort((a, b) => a.startIndex - b.startIndex)) {
+            if (result.length === 0 || match.startIndex >= result[result.length - 1].endIndex) {
+                result.push(match);
+            }
+        }
+        return result;
+    }
+
+    /**
      * Creates the text that replaces a match: `newContent` with the line endings of `content`.
-     * Its indentation is adjusted only if the match ignored whitespace.
+     * Its indentation is adjusted only if the match ignored whitespace, or was extended to the start of its line.
      */
     private createReplacement(content: string, match: MatchInfo, strategy: MatchStrategy, oldContent: string, newContent: string): string {
         // Detect the line ending style from entire original content, not just the match
@@ -378,13 +419,48 @@ export class ContentReplacerV2Impl implements ContentReplacer {
         // Convert line endings in newContent to match original
         const newContentWithCorrectLineEndings = this.convertLineEndings(newContent, originalLineEnding);
 
-        if (strategy === 'exact' || strategy === 'normalized-line-endings') {
+        if ((strategy === 'exact' || strategy === 'normalized-line-endings') && !match.extendedToLineStart) {
             // `oldContent` matched with its whitespace, so `newContent` is indented like the file.
             // A shallower `newContent` is not shifted, as it cannot be told apart from an intended dedent, e.g. unwrapping a block.
             return this.clearAddedWhitespaceLines(oldContent, newContentWithCorrectLineEndings, originalLineEnding);
         }
-        return this.adjustIndentation(this.getBaseIndentation(match.matchedContent), this.getBaseIndentation(oldContent), oldContent,
-            newContentWithCorrectLineEndings, originalLineEnding);
+        const oldBaseIndent = this.getBaseIndentation(oldContent);
+        const targetIndent = this.getBaseIndentation(match.matchedContent);
+        if (match.extendedToLineStart) {
+            return this.adjustExtendedMatchIndentation(targetIndent, oldBaseIndent, oldContent, newContentWithCorrectLineEndings, originalLineEnding);
+        }
+        return this.adjustIndentation(targetIndent, oldBaseIndent, oldContent, newContentWithCorrectLineEndings, originalLineEnding);
+    }
+
+    /**
+     * Adjusts the indentation of `newContent` for an exact match that was extended to the start of its line.
+     * Only the first line of `oldContent` was found without the indentation of the file, so the first line is shifted
+     * like in a whitespace-insensitive match. The following lines are kept if `oldContent` has non-empty following lines,
+     * since these matched exactly and are indented like the file, or if one of them is indented at least as deep as the line of the match.
+     * Otherwise they are shifted like the first line.
+     */
+    private adjustExtendedMatchIndentation(targetIndent: string, referenceIndent: string, oldContent: string, newContent: string, lineEnding: string): string {
+        const [firstLine, ...followingLines] = this.splitLines(newContent);
+        if (followingLines.length === 0 || !this.followsFileIndentation(targetIndent, oldContent, followingLines)) {
+            return this.adjustIndentation(targetIndent, referenceIndent, oldContent, newContent, lineEnding);
+        }
+        return this.adjustIndentation(targetIndent, referenceIndent, oldContent, firstLine, lineEnding) + lineEnding
+            + this.clearAddedWhitespaceLines(oldContent, followingLines.join(lineEnding), lineEnding);
+    }
+
+    /**
+     * Tells whether the lines of `newContent` after the first one are indented like the file.
+     * For a single-line `oldContent`, a following line that is at least as deep as the line of the match tells that they are,
+     * so shallower lines next to it are taken as intended dedents, e.g. a closing brace or a new top-level block.
+     * Lines written relative to an unindented `oldContent` cannot be told apart from that, and are kept too.
+     */
+    private followsFileIndentation(targetIndent: string, oldContent: string, followingLines: string[]): boolean {
+        const oldContentHasFollowingLines = this.splitLines(oldContent).slice(1).some(line => line.trim().length > 0);
+        if (oldContentHasFollowingLines) {
+            return true;
+        }
+        const targetWidth = this.getIndentationWidth(targetIndent);
+        return followingLines.some(line => line.trim().length > 0 && this.getIndentationWidth(this.getIndentation(line)) >= targetWidth);
     }
 
     /**
