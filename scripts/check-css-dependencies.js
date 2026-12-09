@@ -23,6 +23,7 @@
 // place that styles it. Errors:
 //
 // - class: P renders a class that is only styled by CSS of packages P does not (transitively) depend on.
+//   This includes packages unrelated to P, where it may also be a name clash.
 // - color: P uses a `--theia-*` color variable (in CSS, in TS or as the default of a color it registers)
 //   that is only registered by packages P does not depend on.
 //
@@ -31,7 +32,6 @@
 // - color-fallback: as `color`, but every use has a `var()` fallback.
 // - class-bleed: a class of P is restyled globally by a package that depends on P, so P looks different
 //   in applications with and without that package.
-// - class-unrelated: a class of P is only styled by a package unrelated to P, a name clash or a missing dependency.
 //
 // Only `dependencies` and `peerDependencies` count, `devDependencies` are not part of an application.
 //
@@ -64,18 +64,26 @@ const reportFile = option('--report');
 
 /**
  * @template K, V
+ * @param {Map<K, V>} map
+ * @param {K} key
+ * @param {() => V} create
+ * @returns {V} the value of `key`, which is created and added first if missing
+ */
+function getOrCreate(map, key, create) {
+    let value = map.get(key);
+    if (value === undefined) {
+        value = create();
+        map.set(key, value);
+    }
+    return value;
+}
+/**
+ * @template K, V
  * @param {Map<K, Set<V>>} map
  * @param {K} key
  * @param {V} value
  */
-function addTo(map, key, value) {
-    let values = map.get(key);
-    if (!values) {
-        values = new Set();
-        map.set(key, values);
-    }
-    values.add(value);
-}
+const addTo = (map, key, value) => getOrCreate(map, key, () => new Set()).add(value);
 
 /** @param {string} id a color id, e.g. `editor.background` */
 const toVar = id => '--theia-' + id.replace(/\./g, '-');
@@ -122,25 +130,11 @@ const dependsOn = (p, q) => closure(p).has(q);
 
 /**
  * @param {string} dir
- * @param {(name: string) => boolean} filter
- * @param {string[]} out
- * @returns {string[]} the files below `dir` whose name matches `filter`, without `node_modules` and `test` folders
+ * @param {string} pattern
+ * @returns {string[]} the files below `dir` that match `pattern`, without `node_modules` and `test` folders, sorted
  */
-function walk(dir, filter, out = []) {
-    if (fs.existsSync(dir)) {
-        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-            const file = path.join(dir, entry.name);
-            if (entry.isDirectory()) {
-                if (entry.name !== 'node_modules' && entry.name !== 'test') {
-                    walk(file, filter, out);
-                }
-            } else if (filter(entry.name)) {
-                out.push(file);
-            }
-        }
-    }
-    return out;
-}
+const glob = (dir, pattern) => fs.globSync(pattern, { cwd: dir, exclude: ['**/node_modules', '**/test'] })
+    .sort().map(file => path.join(dir, file));
 
 /**
  * @param {string} text
@@ -446,7 +440,7 @@ function collectTs(file) {
 function monacoColorVars() {
     const result = new Set();
     const monacoDir = path.dirname(require.resolve('@theia/monaco-editor-core/package.json', { paths: [root] }));
-    for (const file of walk(path.join(monacoDir, 'esm'), name => name.endsWith('.js'))) {
+    for (const file of glob(path.join(monacoDir, 'esm'), '**/*.js')) {
         const text = fs.readFileSync(file, 'utf8');
         if (text.includes('registerColor')) {
             for (const match of text.matchAll(/registerColor\(\s*['"]([\w.-]+)['"]/g)) {
@@ -459,10 +453,10 @@ function monacoColorVars() {
 
 // ---------- collect ----------
 
-/** @param {string} name */
-const isSourceFile = name => /\.tsx?$/.test(name) && !/\.(spec|ui-spec|slow-spec)\.tsx?$/.test(name) && !name.endsWith('.d.ts');
+/** @param {string} file */
+const isSourceFile = file => !/\.(spec|ui-spec|slow-spec)\.tsx?$/.test(file) && !file.endsWith('.d.ts');
 
-const tsFiles = new Map([...packages].map(([name, pkg]) => [name, walk(path.join(pkg.dir, 'src'), isSourceFile)]));
+const tsFiles = new Map([...packages].map(([name, pkg]) => [name, glob(path.join(pkg.dir, 'src'), '**/*.{ts,tsx}').filter(isSourceFile)]));
 tsFiles.forEach(files => files.forEach(collectConstants));
 
 /** @typedef {{ pkg: string, file: string, line: number, selector: string, allClasses: string[], ids: string[] }} StylingRule */
@@ -491,11 +485,7 @@ for (const [name, files] of tsFiles) {
         const info = collectTs(file);
         info.cssImports.forEach(specifier => reach(resolveImport(specifier, file)));
         for (const [token, line] of info.classes) {
-            let byPackage = renderedBy.get(token);
-            if (!byPackage) {
-                byPackage = new Map();
-                renderedBy.set(token, byPackage);
-            }
+            const byPackage = getOrCreate(renderedBy, token, () => new Map());
             if (!byPackage.has(name)) {
                 byPackage.set(name, `${rel(file)}:${line}`);
             }
@@ -512,19 +502,14 @@ for (const [file, owners] of cssOwners) {
     for (const pkg of owners) {
         for (const rule of rules) {
             for (const cls of rule.keyClasses) {
-                let classRules = keyRulesByClass.get(cls);
-                if (!classRules) {
-                    classRules = [];
-                    keyRulesByClass.set(cls, classRules);
-                }
-                classRules.push({ pkg, file: rel(file), line: rule.line, selector: rule.selector, allClasses: rule.allClasses, ids: rule.ids });
+                getOrCreate(keyRulesByClass, cls, () => []).push({ pkg, file: rel(file), line: rule.line, selector: rule.selector, allClasses: rule.allClasses, ids: rule.ids });
             }
         }
         declaredVars.forEach(variable => addTo(varDefinedBy, variable, pkg));
         usedVars.forEach(use => varUses.push({ pkg, location: `${rel(file)}:${use.line}`, name: use.name, hasFallback: use.hasFallback, via: 'var() in CSS' }));
     }
 }
-const unimportedCss = [...packages.values()].flatMap(pkg => walk(path.join(pkg.dir, 'src'), name => name.endsWith('.css'))).filter(file => !cssOwners.has(file));
+const unimportedCss = [...packages.values()].flatMap(pkg => glob(path.join(pkg.dir, 'src'), '**/*.css')).filter(file => !cssOwners.has(file));
 const monacoVars = monacoColorVars();
 
 // ---------- analyse ----------
@@ -570,8 +555,9 @@ for (const [cls, renderers] of renderedBy) {
         } else if (!inClosure.length && unrelated.length) {
             const owners = packagesOf(unrelated);
             findings.push({
-                severity: 'warning', kind: 'class-unrelated', name: cls, user: p, owner: owners, location, evidence: evidence(unrelated),
-                message: `class '${cls}' is used in ${p} and only styled in the unrelated ${owners.join(', ')}: a name clash or a missing dependency`
+                severity: 'error', kind: 'class-unrelated', name: cls, user: p, owner: owners, location, evidence: evidence(unrelated),
+                message: `class '${cls}' is used in ${p} but only styled in the unrelated ${owners.join(', ')} (${unrelated[0].file}:${unrelated[0].line}). `
+                    + `Move the rule to ${p} or to a package it depends on, or rename the class if it is a name clash.`
             });
         } else if (inClosure.length && bleeding.length) {
             const owners = packagesOf(bleeding);
@@ -599,13 +585,7 @@ for (const use of varUses) {
     if ([...definers].some(definer => dependsOn(use.pkg, definer))) {
         continue;
     }
-    const key = `${use.pkg}|${use.name}`;
-    let group = colorGroups.get(key);
-    if (!group) {
-        group = { definers: [...definers], uses: [] };
-        colorGroups.set(key, group);
-    }
-    group.uses.push(use);
+    getOrCreate(colorGroups, `${use.pkg}|${use.name}`, () => ({ definers: [...definers], uses: [] })).uses.push(use);
 }
 for (const { definers, uses } of colorGroups.values()) {
     const { pkg, name } = uses[0];
@@ -661,10 +641,10 @@ if (reportFile) {
     /** @param {FindingKind} kind */
     const ofKind = kind => findings.filter(finding => finding.kind === kind).sort(order);
     section('Class used in P, styled only by a package P does not depend on', ofKind('class'), formatFinding);
+    section('Class used in P, styled only by a package unrelated to P', ofKind('class-unrelated'), formatFinding);
     section('Color used in P, registered only by a package P does not depend on', ofKind('color'), formatFinding);
     section('Same, but mitigated by a var() fallback', ofKind('color-fallback'), formatFinding);
     section('Class of P restyled globally by a package depending on P', ofKind('class-bleed'), formatFinding);
-    section('Class of P styled only by an unrelated package', ofKind('class-unrelated'), formatFinding);
     section('Variables used but defined nowhere (typos, dead CSS or runtime-only definitions)', [...undefinedVars].sort(),
         ([name, uses]) => `- \`${name}\` ${[...uses].slice(0, 2).map(use => `\`${use}\``).join(', ')}`);
     section('CSS files under src/ that no module imports', unimportedCss.map(rel).sort(), file => `- \`${file}\``);
