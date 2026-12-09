@@ -40,6 +40,7 @@ describe('createMonacoConfigurationService', () => {
 
     let createMonacoConfigurationService: typeof CreateMonacoConfigurationService;
     let configuration: IConfigurationService;
+    let user: MockPreferenceProvider;
 
     before(async () => {
         disableJSDOM = enableJSDOM();
@@ -65,14 +66,14 @@ describe('createMonacoConfigurationService', () => {
         for (const scope of [PreferenceScope.User, PreferenceScope.Workspace, PreferenceScope.Folder]) {
             container.getNamed<MockPreferenceProvider>(PreferenceProvider, scope).markReady();
         }
-        const user = container.getNamed<MockPreferenceProvider>(PreferenceProvider, PreferenceScope.User);
+        user = container.getNamed<MockPreferenceProvider>(PreferenceProvider, PreferenceScope.User);
         await user.setPreference(USER_ONLY, true);
         await user.setPreference(WORKSPACE_ONLY, true);
         await container.get<PreferenceService>(PreferenceService).ready;
         configuration = createMonacoConfigurationService(container);
     });
 
-    it('resolves user-only and workspace-only preferences in getValue and in `config.` context keys', () => {
+    it('resolves user-only and workspace-only preferences in getValue and in `config.` context keys, and follows changes', async () => {
         expect(configuration.getValue(USER_ONLY)).to.equal(true);
         expect(configuration.getValue(UNSET)).to.equal('default');
         expect(configuration.getValue<{ userOnly: boolean }>('test').userOnly).to.equal(true);
@@ -80,7 +81,14 @@ describe('createMonacoConfigurationService', () => {
         const contextKeyService = new ContextKeyService(configuration);
         try {
             expect(contextKeyService.contextMatchesRules(ContextKeyExpr.deserialize(`config.${USER_ONLY}`))).to.be.true;
+            expect(contextKeyService.contextMatchesRules(ContextKeyExpr.deserialize(`config.${WORKSPACE_ONLY}`))).to.be.true;
             expect(contextKeyService.contextMatchesRules(ContextKeyExpr.deserialize(`config.${UNSET} == default`))).to.be.true;
+
+            const changed = new Promise<void>(resolve => configuration.onDidChangeConfiguration(() => resolve()));
+            await user.setPreference(USER_ONLY, false);
+            await changed;
+
+            expect(contextKeyService.contextMatchesRules(ContextKeyExpr.deserialize(`config.${USER_ONLY}`))).to.be.false;
         } finally {
             contextKeyService.dispose();
         }
