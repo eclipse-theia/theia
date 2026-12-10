@@ -123,10 +123,13 @@ class SettingsStorage implements PreferenceStorage {
         return { dispose: () => this.listener = undefined };
     };
 
+    readonly writes: { key: string, path: string[], value: JSONValue }[] = [];
+
     constructor(protected content: Record<string, JSONValue>) { }
 
-    writeValue(): Promise<boolean> {
-        throw new Error('Method not implemented.');
+    async writeValue(key: string, path: string[], value: JSONValue): Promise<boolean> {
+        this.writes.push({ key, path, value });
+        return true;
     }
     dispose(): void { }
     async read(): Promise<string> {
@@ -551,5 +554,24 @@ describe('AbstractResourcePreferenceProvider with preference scopes', () => {
         expect(provider.get(USER_SCOPED)).to.be.undefined;
         expect(provider.get(FOLDER_SCOPED)).to.equal('changed');
         expect(preferences.get(USER_SCOPED)).to.equal('user');
+    });
+
+    it('should not write a value whose schema scope does not include the scope of the provider', async () => {
+        expect(await provider.setPreference(USER_SCOPED, 'changed')).to.be.false;
+        expect(await provider.setPreference(USER_SCOPED, 'changed', undefined, 'typescript')).to.be.false;
+        const error = await preferences.set(USER_SCOPED, 'changed', PreferenceScope.Workspace).then(() => undefined, (e: Error) => e);
+        expect(error?.message).to.equal('Unable to write to Workspace Settings.');
+        expect(workspaceStorage.writes).to.be.empty;
+    });
+
+    it('should remove a value whose schema scope does not include the scope of the provider', async () => {
+        expect(await provider.setPreference(USER_SCOPED, undefined)).to.be.true;
+        expect(workspaceStorage.writes).to.deep.equal([{ key: USER_SCOPED, path: [USER_SCOPED], value: undefined }]);
+    });
+
+    it('should write values that are valid in the scope of the provider and values without a schema', async () => {
+        expect(await provider.setPreference(FOLDER_SCOPED, 'changed')).to.be.true;
+        expect(await provider.setPreference(WITHOUT_SCHEMA, 'changed')).to.be.true;
+        expect(workspaceStorage.writes.map(({ key }) => key)).to.deep.equal([FOLDER_SCOPED, WITHOUT_SCHEMA]);
     });
 });

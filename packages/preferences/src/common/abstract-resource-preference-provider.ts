@@ -166,6 +166,10 @@ export abstract class AbstractResourcePreferenceProvider extends PreferenceProvi
         if (this.toDispose.disposed || !(path = this.getPath(key, overrideIdentifier)) || !this.contains(resourceUri)) {
             return false;
         }
+        // A value outside of the schema scope would not be provided, but removing it is allowed.
+        if (value !== undefined && !this.isInSchemaScope(this.schemaProvider.getSchemaProperty(key), this.getScope())) {
+            return false;
+        }
         return this.doSetPreference(key, path, value);
     }
 
@@ -221,7 +225,7 @@ export abstract class AbstractResourcePreferenceProvider extends PreferenceProvi
             const property = this.schemaProvider.getSchemaProperty(preferenceName);
             if (!this.isInSchemaScope(property, scope)) {
                 outOfScope.push(key);
-                this.reportOutOfScope(key, preferenceName, property!.scope!);
+                this.reportOutOfScope(key, preferenceName, property);
             } else if (this.exclusionService.isExcluded(preferenceName, { scope, configUri, property, overrideIdentifier })) {
                 excluded.push({ preferenceName, overrideIdentifier, scope, configUri });
             } else {
@@ -248,10 +252,13 @@ export abstract class AbstractResourcePreferenceProvider extends PreferenceProvi
         return property?.scope === undefined || property.scope >= scope;
     }
 
-    protected reportOutOfScope(key: string, preferenceName: string, schemaScope: PreferenceScope): void {
+    protected reportOutOfScope(key: string, preferenceName: string, property: PreferenceDataProperty | undefined): void {
         if (!this.reportedOutOfScopeKeys.has(key)) {
             this.reportedOutOfScopeKeys.add(key);
-            this.logger.warn(`Preference ${preferenceName} in ${this.getUri()} can only be defined in scopes: ${PreferenceScope.getScopeNames(schemaScope).join(', ')}.`);
+            const scopeNames = PreferenceScope.getScopeNames(property?.scope);
+            this.logger.warn(scopeNames.length
+                ? `Preference ${preferenceName} in ${this.getUri()} can only be defined in scopes: ${scopeNames.join(', ')}.`
+                : `Preference ${preferenceName} in ${this.getUri()} is not valid in the ${PreferenceScope[this.getScope()]} scope.`);
         }
     }
 
