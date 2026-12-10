@@ -22,38 +22,51 @@ import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { FileUri } from '@theia/core/lib/common/file-uri';
 import { CopilotCredentials } from './copilot-credential-store.js';
 import { CopilotSdkClientProvider } from './copilot-sdk-client-provider.js';
-import type { CopilotClient, CopilotClientOptions } from './copilot-sdk-types.js';
+import type {
+    CopilotClient, CopilotClientOptions, GroupedCopilotClientOptions, LegacyCopilotClientOptions, RuntimeConnectionFactory
+} from './copilot-sdk-types.js';
 
 interface SdkStub {
     api: {
         CopilotClient: new (options?: CopilotClientOptions) => CopilotClient,
-        RuntimeConnection: { forStdio: (options: { path: string }) => unknown }
+        RuntimeConnection: RuntimeConnectionFactory
     };
     started: string[];
     stopped: string[];
 }
 
-/** The SDK as the provider uses it: a client constructor and the stdio connection factory. */
-function sdkStub(): SdkStub {
+/** The token of the client options, wherever the shape of the SDK puts it. */
+function tokenOf(options: CopilotClientOptions | undefined): string | undefined {
+    return options && ('github' in options ? options.github?.token : (options as LegacyCopilotClientOptions).gitHubToken);
+}
+
+/**
+ * The SDK as the provider uses it: a client constructor and the stdio connection factory, either the
+ * `forStdio` of older SDKs or the `forSpawnedStdio` of newer ones.
+ */
+function sdkStub(shape: 'legacy' | 'grouped' = 'legacy'): SdkStub {
     const started: string[] = [];
     const stopped: string[] = [];
     class StubClient {
         constructor(readonly options?: CopilotClientOptions) { }
         async start(): Promise<void> {
-            started.push(String(this.options?.gitHubToken));
+            started.push(String(tokenOf(this.options)));
         }
         async stop(): Promise<Error[]> {
-            stopped.push(String(this.options?.gitHubToken));
+            stopped.push(String(tokenOf(this.options)));
             return [];
         }
         async listModels(): Promise<[]> {
             return [];
         }
     }
+    const RuntimeConnection: RuntimeConnectionFactory = shape === 'legacy'
+        ? { forStdio: options => ({ kind: 'stdio', ...options }) }
+        : { forSpawnedStdio: options => ({ kind: 'spawned-stdio', ...options }) };
     return {
         api: {
             CopilotClient: StubClient as unknown as new (options?: CopilotClientOptions) => CopilotClient,
-            RuntimeConnection: { forStdio: (options: { path: string }) => ({ kind: 'stdio', ...options }) }
+            RuntimeConnection
         },
         started,
         stopped
@@ -83,8 +96,12 @@ class TestableCopilotSdkClientProvider extends CopilotSdkClientProvider {
         return this.enrichEntitlementError(error);
     }
 
-    clientOptions(client: CopilotClient): CopilotClientOptions | undefined {
-        return (client as unknown as { options?: CopilotClientOptions }).options;
+    clientOptions(client: CopilotClient): LegacyCopilotClientOptions | undefined {
+        return (client as unknown as { options?: LegacyCopilotClientOptions }).options;
+    }
+
+    groupedClientOptions(client: CopilotClient): GroupedCopilotClientOptions | undefined {
+        return (client as unknown as { options?: GroupedCopilotClientOptions }).options;
     }
 }
 
@@ -125,6 +142,37 @@ describe('CopilotSdkClientProvider - client options', () => {
         // letter on Windows, which addresses the same location.
         expect(options?.baseDirectory?.toLowerCase()).to.equal(home.toLowerCase());
         expect((await fs.stat(home)).isDirectory()).to.be.true;
+    });
+});
+
+describe('CopilotSdkClientProvider - client options of newer SDKs', () => {
+
+    let configDirectory: string;
+
+    beforeEach(async () => {
+        configDirectory = await fs.mkdtemp(join(os.tmpdir(), 'theia-copilot-config-'));
+    });
+
+    afterEach(async () => {
+        await fs.rm(configDirectory, { recursive: true, force: true });
+    });
+
+    it('should put the CLI, its environment and the Copilot home on the connection', async () => {
+        const provider = new TestableCopilotSdkClientProvider(sdkStub('grouped').api, configDirectory);
+        const options = provider.groupedClientOptions(await provider.getClient());
+        expect(options?.runtime.kind).to.equal('spawned-stdio');
+        expect(options?.runtime.path).to.equal(join('/opt', 'copilot', 'copilot'));
+        expect(options?.runtime.baseDirectory?.toLowerCase()).to.equal(join(configDirectory, 'copilot').toLowerCase());
+        expect(options?.runtime.env).to.be.an('object');
+        // Newer SDKs reject an environment among the client options.
+        expect(options).to.not.have.property('env');
+    });
+
+    it('should hand the token of this application to the runtime and nothing found on the host', async () => {
+        const provider = new TestableCopilotSdkClientProvider(sdkStub('grouped').api, configDirectory);
+        const options = provider.groupedClientOptions(await provider.getClient());
+        expect(options?.github).to.deep.equal({ token: 'gho_first', useLoggedInUser: false });
+        expect(options?.mode).to.equal('empty');
     });
 });
 
