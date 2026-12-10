@@ -16,3 +16,4 @@
 
 export const ArchitectAgentId = 'Architect';
 export const ExploreAgentId = 'explore';
+export const TheiaAgentId = 'Theia';
