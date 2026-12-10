@@ -25,6 +25,7 @@ import { Container, interfaces } from '@theia/core/shared/inversify';
 import { CommandService, ContributionProvider, ILogger, MessageClient } from '@theia/core';
 import { LabelProvider } from '@theia/core/lib/browser';
 import { Event } from '@theia/core/lib/common/event';
+import { timeout } from '@theia/core/lib/common/promise-util';
 import URI from '@theia/core/lib/common/uri';
 import { EditorManager } from '@theia/editor/lib/browser';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
@@ -129,6 +130,7 @@ describe('DebugSession', () => {
         it('fires for a capabilities event', async () => {
             await session.start();
             channel.receive({ type: 'event', seq: 0, event: 'capabilities', body: { capabilities: { supportsRestartFrame: false } } } as DebugProtocol.CapabilitiesEvent);
+            await timeout(0);
             expect(changes).to.equal(2);
             expect(session.capabilities.supportsRestartFrame).to.be.false;
         });
@@ -254,15 +256,17 @@ describe('DebugSession', () => {
             await session.start();
         });
 
-        it('applies a changed event that is handled before the setBreakpoints response', async () => {
+        it('applies a changed event that the adapter sends right after the setBreakpoints response', async () => {
             channel.send = content => {
                 const request: DebugProtocol.Request = JSON.parse(content);
                 const body = { breakpoints: [{ id: 1, verified: true }] };
                 channel.receive({ type: 'response', seq: 0, request_seq: request.seq, command: request.command, success: true, body } as DebugProtocol.Response);
-                // The adapter sends the event after the response, but the session handles it before the response.
+                // The adapter sends the event right after the response. It must be handled after the session has
+                // applied the response, which gives the breakpoint its id.
                 channel.receive(changed({ id: 1, verified: false, message: 'not loaded' }));
             };
             await updateBreakpoints();
+            await timeout(0);
             expect(breakpoints.data).to.deep.equal({ id: 1, verified: false, message: 'not loaded' });
         });
 
@@ -274,19 +278,8 @@ describe('DebugSession', () => {
             };
             await updateBreakpoints();
             channel.receive(changed({ id: 1, verified: false }));
+            await timeout(0);
             expect(breakpoints.data).to.deep.equal({ id: 1, verified: false });
-        });
-
-        it('does not keep a changed event for an unknown breakpoint after the requests', async () => {
-            channel.send = content => {
-                const request: DebugProtocol.Request = JSON.parse(content);
-                const body = { breakpoints: [{ id: 1, verified: true }] };
-                channel.receive({ type: 'response', seq: 0, request_seq: request.seq, command: request.command, success: true, body } as DebugProtocol.Response);
-                channel.receive(changed({ id: 2, verified: false }));
-            };
-            await updateBreakpoints();
-            expect(breakpoints.data).to.deep.equal({ id: 1, verified: true });
-            expect((session as unknown as { pendingBreakpointChanges: Map<number, unknown> }).pendingBreakpointChanges.size).to.equal(0);
         });
     });
 });

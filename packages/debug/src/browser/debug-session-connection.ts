@@ -136,7 +136,8 @@ export class DebugSessionConnection implements Disposable {
     protected readonly toDispose = new DisposableCollection(
         this.onDidCustomEventEmitter,
         Disposable.create(() => this.pendingRequests.clear()),
-        Disposable.create(() => this.emitters.clear())
+        Disposable.create(() => this.emitters.clear()),
+        Disposable.create(() => this.messageQueue.length = 0)
     );
 
     constructor(
@@ -262,6 +263,10 @@ export class DebugSessionConnection implements Disposable {
         connection.send(messageStr);
     }
 
+    /** The messages of the debug adapter that are not dispatched yet, in the order they arrived. */
+    protected readonly messageQueue: DebugProtocol.ProtocolMessage[] = [];
+    protected processingMessageQueue = false;
+
     protected handleMessage(data: string): void {
         const message: DebugProtocol.ProtocolMessage = JSON.parse(data);
         if (this.traceOutputChannel) {
@@ -269,6 +274,47 @@ export class DebugSessionConnection implements Disposable {
             const dateStr = `${now.toLocaleString(undefined, { hour12: false })}.${now.getMilliseconds()}`;
             this.traceOutputChannel.appendLine(`${this.sessionId.substring(0, 8)} ${dateStr} theia <- adapter: ${JSON.stringify(message, undefined, 4)}`);
         }
+        this.messageQueue.push(message);
+        if (!this.processingMessageQueue) {
+            this.processMessageQueue();
+        }
+    }
+
+    /**
+     * Dispatches the queued messages in order. Between two messages, unless both are events, it waits for a new task,
+     * so that the code awaiting a response continues before the next message is dispatched. Otherwise an event that
+     * the debug adapter sends right after a response would be handled first.
+     */
+    protected async processMessageQueue(): Promise<void> {
+        this.processingMessageQueue = true;
+        try {
+            let previous: DebugProtocol.ProtocolMessage | undefined;
+            while (this.messageQueue.length) {
+                if (!previous || this.needsTaskBoundaryBetween(previous, this.messageQueue[0])) {
+                    await new Promise<void>(resolve => setTimeout(resolve));
+                }
+                const message = this.messageQueue.shift();
+                if (!message) {
+                    // the connection was disposed
+                    return;
+                }
+                try {
+                    this.dispatchMessage(message);
+                } catch (error) {
+                    console.error('Failed to handle a debug adapter message', message, error);
+                }
+                previous = message;
+            }
+        } finally {
+            this.processingMessageQueue = false;
+        }
+    }
+
+    protected needsTaskBoundaryBetween(previous: DebugProtocol.ProtocolMessage, next: DebugProtocol.ProtocolMessage): boolean {
+        return previous.type !== 'event' || next.type !== 'event';
+    }
+
+    protected dispatchMessage(message: DebugProtocol.ProtocolMessage): void {
         if (message.type === 'request') {
             this.handleRequest(message as DebugProtocol.Request);
         } else if (message.type === 'response') {
