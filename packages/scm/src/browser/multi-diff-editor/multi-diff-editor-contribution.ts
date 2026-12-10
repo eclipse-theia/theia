@@ -19,6 +19,8 @@ import { Command, CommandContribution, CommandHandler, CommandRegistry, Emitter,
 import { ApplicationShell, codicon, KeybindingContribution, KeybindingRegistry, Widget, WidgetManager } from '@theia/core/lib/browser';
 import { ContextKey, ContextKeyService } from '@theia/core/lib/browser/context-key-service';
 import { TabBarToolbarContribution, TabBarToolbarRegistry } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
+import { ICodeEditor } from '@theia/monaco-editor-core/esm/vs/editor/browser/editorBrowser.js';
+import { ActiveMonacoEditorContribution } from '@theia/monaco/lib/browser/monaco-editor-service';
 import { MultiDiffEditor } from './multi-diff-editor.js';
 
 export namespace MultiDiffEditorCommands {
@@ -70,7 +72,7 @@ export namespace MultiDiffEditorCommands {
 export const MULTI_DIFF_EDITOR_FOCUS = 'multiDiffEditorFocus';
 
 @injectable()
-export class MultiDiffEditorContribution implements CommandContribution, KeybindingContribution, TabBarToolbarContribution {
+export class MultiDiffEditorContribution implements CommandContribution, KeybindingContribution, TabBarToolbarContribution, ActiveMonacoEditorContribution {
 
     @inject(ApplicationShell)
     protected readonly shell: ApplicationShell;
@@ -94,6 +96,11 @@ export class MultiDiffEditorContribution implements CommandContribution, Keybind
                 widget.onDidChangeNavigationState(() => this.onDidChangeNavigationStateEmitter.fire());
             }
         });
+    }
+
+    getActiveEditor(): ICodeEditor | undefined {
+        const active = this.findMultiDiffEditor(this.shell.activeWidget);
+        return active?.getActiveModifiedEditor() as ICodeEditor | undefined;
     }
 
     registerCommands(commands: CommandRegistry): void {

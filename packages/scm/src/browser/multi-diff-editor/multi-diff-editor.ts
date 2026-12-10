@@ -14,10 +14,10 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
+import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
 import { Disposable, DisposableCollection, Emitter, Event, nls, URI } from '@theia/core';
 import {
-    BaseWidget, codicon, CompositeSaveable, LabelProvider, LabelProviderContribution, Message,
+    ApplicationShell, BaseWidget, codicon, CompositeSaveable, LabelProvider, LabelProviderContribution, Message,
     Navigatable, NavigatableWidgetOpenHandler, Saveable, SaveableSource, StatefulWidget, Widget, WidgetOpenerOptions
 } from '@theia/core/lib/browser';
 import { Dimension } from '@theia/monaco-editor-core/esm/vs/base/browser/dom.js';
@@ -89,11 +89,15 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
     @inject(LabelProvider)
     protected readonly labelProvider: LabelProvider;
 
+    @inject(ApplicationShell) @optional()
+    protected readonly shell?: ApplicationShell;
+
     protected encodedUri: URI;
     private widget: MultiDiffEditorWidget;
     private viewModel: MultiDiffEditorViewModel | undefined;
     protected readonly viewModelDisposables = new DisposableCollection();
     protected readonly compositeSaveable = new CompositeSaveable();
+    protected readonly multiDiffSaveable: Saveable = this.createMultiDiffSaveable();
     protected pendingReveal: URI | undefined;
 
     protected readonly onDidChangeNavigationStateEmitter = new Emitter<void>();
@@ -148,25 +152,39 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
         return new MultiDiffEditorWidget(this.node, uiElementFactory, { variant: 'cards' }, instantiationService);
     }
 
-    get saveable(): Saveable {
-        const composite = this.compositeSaveable;
+    private createMultiDiffSaveable(): Saveable {
+        const self = this;
         return {
             get dirty(): boolean {
-                return composite.dirty;
+                return self.compositeSaveable.saveables.some(s => s.dirty && !self.isSharedSaveable(s));
             },
             get onDirtyChanged(): Event<void> {
-                return composite.onDirtyChanged;
+                return self.compositeSaveable.onDirtyChanged;
             },
             get onContentChanged(): Event<void> {
-                return composite.onContentChanged;
+                return self.compositeSaveable.onContentChanged;
             },
             save: async options => {
-                await Promise.all(composite.saveables.filter(s => s.dirty).map(s => s.save(options)));
+                await Promise.all(self.compositeSaveable.saveables.filter(s => s.dirty).map(s => s.save(options)));
             },
             revert: async options => {
-                await Promise.all(composite.saveables.filter(s => s.dirty).map(s => s.revert?.(options)));
+                await Promise.all(self.compositeSaveable.saveables
+                    .filter(s => s.dirty && !self.isSharedSaveable(s))
+                    .map(s => s.revert?.(options)));
             }
         };
+    }
+
+    protected isSharedSaveable(saveable: Saveable): boolean {
+        return this.shell?.widgets.some(w => w !== this && Saveable.get(w) === saveable) ?? false;
+    }
+
+    get saveable(): Saveable {
+        return this.multiDiffSaveable;
+    }
+
+    getActiveModifiedEditor(): unknown {
+        return this.widget.getActiveControl()?.getModifiedEditor();
     }
 
     setSaveables(saveables: readonly Saveable[]): void {

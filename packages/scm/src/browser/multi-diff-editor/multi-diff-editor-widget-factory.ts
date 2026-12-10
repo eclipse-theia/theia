@@ -14,8 +14,9 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { Container, inject, injectable, interfaces, named, unmanaged } from '@theia/core/shared/inversify';
-import { Disposable, ILogger, URI } from '@theia/core';
+import { Container, inject, injectable, interfaces, named, optional, unmanaged } from '@theia/core/shared/inversify';
+import { deepClone, Disposable, ILogger, URI } from '@theia/core';
+import { MarkdownString } from '@theia/core/lib/common/markdown-rendering';
 import { EditorPreferences } from '@theia/editor/lib/common/editor-preferences';
 import * as monaco from '@theia/monaco-editor-core';
 import { MonacoEditorModel } from '@theia/monaco/lib/browser/monaco-editor-model';
@@ -26,6 +27,15 @@ import { DiffItemSource, IDocumentDiffItem, IMultiDiffEditorModel } from '@theia
 import { RefCounted } from '@theia/monaco-editor-core/esm/vs/editor/browser/widget/diffEditor/utils.js';
 import { MultiDiffEditor, MultiDiffEditorData, MultiDiffEditorUri } from './multi-diff-editor.js';
 import { MultiDiffEditorResourcePair, MultiDiffEditorUriData } from './multi-diff-editor-uri.js';
+
+export const MultiDiffEditorCreator = Symbol('MultiDiffEditorCreator');
+
+const MAX_CONCURRENT_MODEL_LOADS = 6;
+
+interface ResolvedModelResult {
+    uri: monaco.Uri;
+    model?: MonacoEditorModel;
+}
 
 @injectable()
 export class MultiDiffEditorWidgetFactory {
@@ -39,8 +49,11 @@ export class MultiDiffEditorWidgetFactory {
     @inject(EditorPreferences)
     protected readonly editorPreferences: EditorPreferences;
 
+    @inject(MultiDiffEditorCreator) @optional()
+    protected readonly createEditor?: (data: MultiDiffEditorUriData) => MultiDiffEditor;
+
     constructor(
-        @unmanaged() protected readonly container: interfaces.Container,
+        @unmanaged() @optional() protected readonly container?: interfaces.Container,
     ) { }
 
     createMultiDiffEditor(uri: URI): MultiDiffEditor {
@@ -66,13 +79,13 @@ export class MultiDiffEditorWidgetFactory {
         });
         editor.setModel(model, modelDisposable);
 
-        this.resolveDiffItems(data.resources, modelStore).then(({ items, modifiedModels }) => {
+        this.loadDiffItemsIncrementally(data.resources, modelStore, (items, modifiedModels) => {
             if (!disposed) {
                 editor.setSaveables(modifiedModels);
                 currentDocuments = items;
                 documentsChangeEmitter.fire();
             }
-        }, error => {
+        }).catch(error => {
             this.logger.error('Failed to load multi-diff editor models', error);
             if (!disposed) {
                 currentDocuments = [];
@@ -84,77 +97,107 @@ export class MultiDiffEditorWidgetFactory {
     }
 
     protected instantiateMultiDiffEditor(data: MultiDiffEditorUriData): MultiDiffEditor {
+        if (this.createEditor) {
+            return this.createEditor(data);
+        }
         const child = new Container({ defaultScope: 'Singleton' });
-        child.parent = this.container;
+        if (this.container) {
+            child.parent = this.container;
+        }
         child.bind(MultiDiffEditorData).toConstantValue(data);
         child.bind(MultiDiffEditor).toSelf();
         return child.get(MultiDiffEditor);
     }
 
-    private async resolveDiffItems(
+    private async loadDiffItemsIncrementally(
         resources: readonly MultiDiffEditorResourcePair[],
-        store: DisposableStore
-    ): Promise<{ items: readonly RefCounted<IDocumentDiffItem>[]; modifiedModels: MonacoEditorModel[] }> {
+        store: DisposableStore,
+        onUpdate: (items: readonly RefCounted<IDocumentDiffItem>[], modifiedModels: MonacoEditorModel[]) => void
+    ): Promise<void> {
+        if (resources.length === 0) {
+            onUpdate([], []);
+            return;
+        }
+
+        const resolvedItems: (RefCounted<IDocumentDiffItem> | undefined)[] = new Array(resources.length);
         const modifiedModels: MonacoEditorModel[] = [];
-        const rawItems = await Promise.all(resources.map(async resource => {
-            if (store.isDisposed) {
-                return undefined;
+        let nextIndex = 0;
+
+        const worker = async (): Promise<void> => {
+            while (nextIndex < resources.length && !store.isDisposed) {
+                const index = nextIndex++;
+                const result = await this.resolveDiffItem(resources[index], store);
+                if (store.isDisposed) {
+                    return;
+                }
+                if (result) {
+                    resolvedItems[index] = result.item;
+                    if (result.modifiedModel) {
+                        modifiedModels.push(result.modifiedModel);
+                    }
+                    const published = resolvedItems.filter((item): item is RefCounted<IDocumentDiffItem> => item !== undefined);
+                    onUpdate(published, modifiedModels);
+                }
             }
-            const itemStore = new DisposableStore();
-            store.add(itemStore);
+        };
 
-            const [originalRef, modifiedRef] = await Promise.all([
-                this.tryCreateModelReference(resource.originalUri, itemStore),
-                this.tryCreateModelReference(resource.modifiedUri, itemStore)
-            ]);
-
-            if (store.isDisposed || itemStore.isDisposed) {
-                itemStore.dispose();
-                return undefined;
-            }
-            if (modifiedRef) {
-                modifiedModels.push(modifiedRef.object);
-            }
-
-            const optionsEmitter = itemStore.add(new MonacoEmitter<void>());
-            const prefDisposable = this.editorPreferences.onPreferenceChanged(() => optionsEmitter.fire());
-            itemStore.add({ dispose: () => prefDisposable.dispose() });
-
-            const diffItem: IDocumentDiffItem = {
-                original: originalRef
-                    ? new DiffItemSource(originalRef.object.textEditorModel.uri, originalRef.object.textEditorModel)
-                    : undefined,
-                modified: modifiedRef
-                    ? new DiffItemSource(modifiedRef.object.textEditorModel.uri, modifiedRef.object.textEditorModel)
-                    : undefined,
-                get options(): IDocumentDiffItem['options'] {
-                    return factoryCreateOptions(originalRef?.object, modifiedRef?.object);
-                },
-                onOptionsDidChange: optionsEmitter.event
-            };
-            return RefCounted.createOfNonDisposable(diffItem, itemStore);
-        }));
-        const factoryCreateOptions = (original?: MonacoEditorModel, modified?: MonacoEditorModel): IDocumentDiffItem['options'] =>
-            this.createDiffOptions(original, modified);
-        const items = rawItems.filter((item): item is RefCounted<IDocumentDiffItem> => item !== undefined);
-        return { items, modifiedModels };
+        const concurrency = Math.min(MAX_CONCURRENT_MODEL_LOADS, resources.length);
+        await Promise.all(Array.from({ length: concurrency }, () => worker()));
     }
 
-    private createDiffOptions(original?: MonacoEditorModel, modified?: MonacoEditorModel): IDocumentDiffItem['options'] {
-        const options: Record<string, unknown> = {
-            minimap: { enabled: false },
-            folding: false,
-            codeLens: false,
-            stickyScroll: { enabled: false }
+    private async resolveDiffItem(
+        resource: MultiDiffEditorResourcePair,
+        store: DisposableStore
+    ): Promise<{ item: RefCounted<IDocumentDiffItem>; modifiedModel?: MonacoEditorModel } | undefined> {
+        if (store.isDisposed) {
+            return undefined;
+        }
+        const itemStore = new DisposableStore();
+        store.add(itemStore);
+
+        const [originalResult, modifiedResult] = await Promise.all([
+            this.tryCreateModelReference(resource.originalUri, itemStore),
+            this.tryCreateModelReference(resource.modifiedUri, itemStore)
+        ]);
+
+        if (store.isDisposed || itemStore.isDisposed) {
+            itemStore.dispose();
+            return undefined;
+        }
+
+        const optionsEmitter = itemStore.add(new MonacoEmitter<void>());
+        const prefDisposable = this.editorPreferences.onPreferenceChanged(() => optionsEmitter.fire());
+        itemStore.add({ dispose: () => prefDisposable.dispose() });
+
+        const originalModel = originalResult.model;
+        const modifiedModel = modifiedResult.model;
+
+        const diffItem: IDocumentDiffItem = {
+            original: new DiffItemSource(originalResult.uri, originalModel?.textEditorModel),
+            modified: new DiffItemSource(modifiedResult.uri, modifiedModel?.textEditorModel),
+            get options(): IDocumentDiffItem['options'] {
+                return factoryCreateOptions(modifiedModel);
+            },
+            onOptionsDidChange: optionsEmitter.event
         };
+        const factoryCreateOptions = (modified?: MonacoEditorModel): IDocumentDiffItem['options'] =>
+            this.createDiffOptions(modified);
+        return {
+            item: RefCounted.createOfNonDisposable(diffItem, itemStore),
+            modifiedModel
+        };
+    }
+
+    private createDiffOptions(modified?: MonacoEditorModel): IDocumentDiffItem['options'] {
+        const options: Record<string, unknown> = {};
         const uri = modified?.uri;
         const overrideIdentifier = modified?.languageId;
         for (const preferenceName of Object.keys(this.editorPreferences)) {
             if (preferenceName.startsWith('editor.') || preferenceName.startsWith('diffEditor.')) {
                 const key = preferenceName.slice(preferenceName.indexOf('.') + 1);
-                const value = (this.editorPreferences as unknown as {
+                const value = deepClone((this.editorPreferences as unknown as {
                     get(spec: { preferenceName: string; overrideIdentifier?: string }, defaultValue?: unknown, resourceUri?: string): unknown;
-                }).get({ preferenceName, overrideIdentifier }, undefined, uri);
+                }).get({ preferenceName, overrideIdentifier }, undefined, uri));
                 const parts = key.split('.');
                 let target = options;
                 for (let i = 0; i < parts.length - 1; i++) {
@@ -167,26 +210,35 @@ export class MultiDiffEditorWidgetFactory {
                 target[parts[parts.length - 1]] = value;
             }
         }
+        options.minimap = { enabled: false };
+        options.folding = false;
+        options.codeLens = false;
+        options.stickyScroll = { enabled: false };
         options.readOnly = modified ? Boolean(modified.readOnly) : true;
-        options.originalEditable = original ? !original.readOnly : false;
+        options.readOnlyMessage = modified && MarkdownString.is(modified.readOnly) ? modified.readOnly : undefined;
+        options.originalEditable = false;
         return options as IDocumentDiffItem['options'];
     }
 
     private async tryCreateModelReference(
         uri: URI,
         store: DisposableStore
-    ): Promise<Awaited<ReturnType<MonacoTextModelService['createModelReference']>> | undefined> {
+    ): Promise<ResolvedModelResult> {
+        const monacoUri = monaco.Uri.parse(uri.toString());
         try {
-            const ref = await this.textModelService.createModelReference(monaco.Uri.parse(uri.toString()));
+            const ref = await this.textModelService.createModelReference(monacoUri);
             if (store.isDisposed) {
                 ref.dispose();
-                return undefined;
+                return { uri: monacoUri };
             }
             store.add(ref);
-            return ref;
+            return {
+                uri: ref.object.textEditorModel.uri,
+                model: ref.object
+            };
         } catch (error) {
             this.logger.error(`Failed to load model for ${uri.toString()}`, error);
-            return undefined;
+            return { uri: monacoUri };
         }
     }
 }

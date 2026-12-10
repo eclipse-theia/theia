@@ -275,10 +275,11 @@ describe('Multi-Diff Editor', () => {
                 }
             }
 
+            const container = new Container();
             class TestFactory extends MultiDiffEditorWidgetFactory {
                 protected override instantiateMultiDiffEditor(data: MultiDiffEditorUriData): MultiDiffEditor {
                     const child = new Container({ defaultScope: 'Singleton' });
-                    child.parent = this.container;
+                    child.parent = container;
                     child.bind(MultiDiffEditorData).toConstantValue(data);
                     child.bind(TestMultiDiffEditor).toSelf();
                     return child.get(TestMultiDiffEditor);
@@ -294,15 +295,22 @@ describe('Multi-Diff Editor', () => {
                 }))
             } as unknown as MonacoTextModelService;
 
-            const container = new Container();
             container.bind(LabelProvider).toConstantValue(mockLabelProvider);
+            container.bind(MonacoTextModelService).toConstantValue(textModelService);
             const logger = { error: sinon.stub() } as unknown as ILogger;
-
-            const factory = Object.assign(new TestFactory(container), {
-                textModelService,
-                logger,
-                editorPreferences: { onPreferenceChanged: () => ({ dispose: () => { } }) } as unknown as EditorPreferences
-            });
+            container.bind(ILogger).toConstantValue(logger).whenTargetNamed('scm:MultiDiffEditorWidgetFactory');
+            const editorPreferences = {
+                'editor.minimap.enabled': true,
+                'editor.folding': true,
+                'editor.codeLens': true,
+                'editor.stickyScroll.enabled': true,
+                get: ({ preferenceName }: { preferenceName: string }) =>
+                    preferenceName.endsWith('.enabled') || preferenceName === 'editor.folding' || preferenceName === 'editor.codeLens',
+                onPreferenceChanged: () => ({ dispose: () => { } })
+            } as unknown as EditorPreferences;
+            container.bind(EditorPreferences).toConstantValue(editorPreferences);
+            container.bind(TestFactory).toSelf().inSingletonScope();
+            const factory = container.get(TestFactory);
             const uri = MultiDiffEditorUri.encode({ title: 'Changes', resources: [sampleResource] });
             const editor = factory.createMultiDiffEditor(uri);
 
@@ -317,6 +325,11 @@ describe('Multi-Diff Editor', () => {
             expect(docs[0].object.modified).to.be.instanceOf(DiffItemSource);
             expect((docs[0].object.original as DiffItemSource).textModel).to.not.be.undefined;
             expect((docs[0].object.modified as DiffItemSource).textModel).to.not.be.undefined;
+            expect(docs[0].object.options?.originalEditable).to.be.false;
+            expect(docs[0].object.options?.minimap).to.deep.equal({ enabled: false });
+            expect(docs[0].object.options?.folding).to.be.false;
+            expect(docs[0].object.options?.codeLens).to.be.false;
+            expect(docs[0].object.options?.stickyScroll).to.deep.equal({ enabled: false });
 
             editor.dispose();
             expect(disposeOriginal.calledOnce).to.be.true;
@@ -348,10 +361,11 @@ describe('Multi-Diff Editor', () => {
                     super.dispose();
                 }
             }
+            const container = new Container();
             class TestFactory extends MultiDiffEditorWidgetFactory {
                 protected override instantiateMultiDiffEditor(data: MultiDiffEditorUriData): MultiDiffEditor {
                     const child = new Container({ defaultScope: 'Singleton' });
-                    child.parent = this.container;
+                    child.parent = container;
                     child.bind(MultiDiffEditorData).toConstantValue(data);
                     child.bind(TestMultiDiffEditor).toSelf();
                     return child.get(TestMultiDiffEditor);
@@ -366,15 +380,22 @@ describe('Multi-Diff Editor', () => {
                 }))
             } as unknown as MonacoTextModelService;
 
-            const container = new Container();
             container.bind(LabelProvider).toConstantValue(mockLabelProvider);
+            container.bind(MonacoTextModelService).toConstantValue(textModelService);
             const logger = { error: sinon.stub() } as unknown as ILogger;
-
-            const factory = Object.assign(new TestFactory(container), {
-                textModelService,
-                logger,
-                editorPreferences: { onPreferenceChanged: () => ({ dispose: () => { } }) } as unknown as EditorPreferences
-            });
+            container.bind(ILogger).toConstantValue(logger).whenTargetNamed('scm:MultiDiffEditorWidgetFactory');
+            const editorPreferences = {
+                'editor.minimap.enabled': true,
+                'editor.folding': true,
+                'editor.codeLens': true,
+                'editor.stickyScroll.enabled': true,
+                get: ({ preferenceName }: { preferenceName: string }) =>
+                    preferenceName.endsWith('.enabled') || preferenceName === 'editor.folding' || preferenceName === 'editor.codeLens',
+                onPreferenceChanged: () => ({ dispose: () => { } })
+            } as unknown as EditorPreferences;
+            container.bind(EditorPreferences).toConstantValue(editorPreferences);
+            container.bind(TestFactory).toSelf().inSingletonScope();
+            const factory = container.get(TestFactory);
             const uri = MultiDiffEditorUri.encode({ title: 'Changes', resources: [sampleResource] });
             const editor = factory.createMultiDiffEditor(uri);
 
@@ -383,6 +404,106 @@ describe('Multi-Diff Editor', () => {
             await new Promise(resolve => setTimeout(resolve, 10));
 
             expect(disposeRef.called).to.be.true;
+        });
+
+        it('should log load failures and keep URI with undefined textModel', async () => {
+            let capturedModel: IMultiDiffEditorModel | undefined;
+            class TestMultiDiffEditor extends MultiDiffEditor {
+                protected override createMultiDiffEditorWidget(): unknown {
+                    return {
+                        layout: sinon.stub(),
+                        dispose: sinon.stub(),
+                        onDidChangeActiveControl: () => ({ dispose: () => { } }),
+                        getActiveControl: () => undefined,
+                        createViewModel: () => ({
+                            items: { get: () => [] },
+                            activeDiffItem: { get: () => undefined },
+                            dispose: sinon.stub()
+                        }),
+                        setViewModel: sinon.stub()
+                    };
+                }
+                override setModel(model: unknown): void {
+                    capturedModel = model as IMultiDiffEditorModel;
+                }
+            }
+            const container = new Container();
+            class TestFactory extends MultiDiffEditorWidgetFactory {
+                protected override instantiateMultiDiffEditor(data: MultiDiffEditorUriData): MultiDiffEditor {
+                    const child = new Container({ defaultScope: 'Singleton' });
+                    child.parent = container;
+                    child.bind(MultiDiffEditorData).toConstantValue(data);
+                    child.bind(TestMultiDiffEditor).toSelf();
+                    return child.get(TestMultiDiffEditor);
+                }
+            }
+
+            const textModelService = {
+                createModelReference: sinon.stub().rejects(new Error('load failed'))
+            } as unknown as MonacoTextModelService;
+
+            container.bind(LabelProvider).toConstantValue(mockLabelProvider);
+            container.bind(MonacoTextModelService).toConstantValue(textModelService);
+            const logger = { error: sinon.stub() } as unknown as ILogger;
+            container.bind(ILogger).toConstantValue(logger).whenTargetNamed('scm:MultiDiffEditorWidgetFactory');
+            container.bind(EditorPreferences).toConstantValue({
+                onPreferenceChanged: () => ({ dispose: () => { } })
+            } as unknown as EditorPreferences);
+            container.bind(TestFactory).toSelf().inSingletonScope();
+            const factory = container.get(TestFactory);
+
+            const uri = MultiDiffEditorUri.encode({ title: 'Changes', resources: [sampleResource] });
+            const editor = factory.createMultiDiffEditor(uri);
+            await new Promise(resolve => setTimeout(resolve, 10));
+
+            const docs = capturedModel!.documents.value as readonly RefCounted<IDocumentDiffItem>[];
+            expect(docs).to.be.an('array').with.length(1);
+            expect(docs[0].object.original).to.be.instanceOf(DiffItemSource);
+            expect((docs[0].object.original as DiffItemSource).textModel).to.be.undefined;
+            expect((logger.error as sinon.SinonStub).called).to.be.true;
+            editor.dispose();
+        });
+
+        it('should keep saveable identity, save only dirty models, and not revert shared models', async () => {
+            const sharedDirtyModel = {
+                dirty: true,
+                onDirtyChanged: () => ({ dispose: () => { } }),
+                onContentChanged: () => ({ dispose: () => { } }),
+                save: sinon.stub().resolves(),
+                revert: sinon.stub().resolves()
+            };
+            const ownDirtyModel = {
+                dirty: true,
+                onDirtyChanged: () => ({ dispose: () => { } }),
+                onContentChanged: () => ({ dispose: () => { } }),
+                save: sinon.stub().resolves(),
+                revert: sinon.stub().resolves()
+            };
+            const cleanModel = {
+                dirty: false,
+                onDirtyChanged: () => ({ dispose: () => { } }),
+                onContentChanged: () => ({ dispose: () => { } }),
+                save: sinon.stub().resolves(),
+                revert: sinon.stub().resolves()
+            };
+            const otherWidget = { saveable: sharedDirtyModel };
+            const { editor } = createEditorWithMockWidget();
+            (editor as unknown as { shell: unknown }).shell = { widgets: [otherWidget, editor] };
+            editor.setSaveables([sharedDirtyModel, ownDirtyModel, cleanModel]);
+
+            expect(editor.saveable).to.equal(editor.saveable);
+            expect(editor.saveable.dirty).to.be.true;
+
+            await editor.saveable.save();
+            expect(sharedDirtyModel.save.calledOnce).to.be.true;
+            expect(ownDirtyModel.save.calledOnce).to.be.true;
+            expect(cleanModel.save.called).to.be.false;
+
+            await editor.saveable.revert?.();
+            expect(sharedDirtyModel.revert.called).to.be.false;
+            expect(ownDirtyModel.revert.calledOnce).to.be.true;
+            expect(cleanModel.revert.called).to.be.false;
+            editor.dispose();
         });
     });
 
