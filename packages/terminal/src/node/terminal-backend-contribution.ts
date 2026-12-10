@@ -43,6 +43,21 @@ export class TerminalBackendContribution implements MessagingService.Contributio
                     termProcess.write(e().readString());
                 });
 
+                // Send the output buffered so far in one message, ahead of the output that follows, so that
+                // the frontend can replay all of it at the sizes it was produced for before it resizes the terminal.
+                // The message is sent even when nothing is buffered, as the frontend fits the terminal after it.
+                // The sizes follow the output in the message, each with the index in the output from which it applies.
+                let history = '';
+                for (let chunk = output.read(); typeof chunk === 'string'; chunk = output.read()) {
+                    history += chunk;
+                }
+                const dimensions = termProcess.getOutputDimensions(history.length);
+                const message = channel.getWriteBuffer().writeString(history).writeUint32(dimensions.length);
+                for (const { index, cols, rows } of dimensions) {
+                    message.writeUint32(index).writeUint32(cols).writeUint32(rows);
+                }
+                message.commit();
+
                 const buffer = new StringBufferingStream();
                 buffer.onData(chunk => {
                     channel.getWriteBuffer().writeString(chunk).commit();
@@ -76,6 +91,9 @@ export class TerminalBackendContribution implements MessagingService.Contributio
                 if (termProcess.closed) {
                     termProcessCloseHandler();
                 }
+            } else {
+                // the process is gone, so nothing will be written on the channel
+                channel.close();
             }
         });
     }

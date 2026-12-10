@@ -66,7 +66,7 @@ export class AgentDelegationTool implements ToolProvider {
                 'Each result ends with a "[delegation sessionId: <id>]" line. To send a follow-up request to the same agent with its previous conversation retained ' +
                 '(e.g. to request fixes after reviewing its result), pass that id as sessionId. Prefer resuming for follow-ups on the same task; ' +
                 'start a fresh session (omit sessionId) for unrelated tasks, as a resumed session grows with every round. ' +
-                'You may optionally pass a taskContextId to make a specific task context (e.g. a plan) available to the delegated agent via its system prompt.',
+                'You may optionally pass a taskContextId to attach a specific task context (e.g. a plan) to the delegated session.',
             parameters: {
                 type: 'object',
                 properties: {
@@ -80,11 +80,14 @@ export class AgentDelegationTool implements ToolProvider {
                         description:
                             'The task, question, or prompt to pass to the specified agent. Include the overall goal, the specific question, ' +
                             'and relevant file paths. Keep the question narrow (e.g. "list every call site of X with surrounding lines"); ' +
-                            'vague prompts produce slow, generic reports.',
+                            'vague prompts produce slow, generic reports. ' +
+                            'To pass a skill, include /<qualified-skill-name> so the delegated agent can load it. ' +
+                            'To invoke a registered slash command in the delegated request, include /command arguments. ' +
+                            'Put each on its own line, separate from the task instructions.',
                     },
                     taskContextId: {
                         type: 'string',
-                        description: 'Optional task context ID to make available to the delegated agent. The agent will see the task context in its system prompt.',
+                        description: 'Optional ID of a task context to attach to the delegated session. The agent may read it through its prompt or its context tools.',
                     },
                     sessionId: {
                         type: 'string',
@@ -335,7 +338,7 @@ export class AgentDelegationTool implements ToolProvider {
     /**
      * Makes the given task context the session's task context, replacing a previously set one.
      * `addVariables` deduplicates on variable id *and* argument, so adding a different task context
-     * id would otherwise leave the session with both in its system prompt.
+     * id would otherwise leave both attached to the session.
      */
     private setTaskContext(context: ChatContextManager, taskContextId: string): void {
         const staleIndices = context.getVariables().reduce<number[]>((indices, variable, index) => {
