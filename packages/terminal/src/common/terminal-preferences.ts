@@ -390,6 +390,12 @@ export const TerminalConfigSchema: PreferenceSchema = {
             default: false,
             tags: ['experimental']
         },
+        'terminal.integrated.enableCommandBlockActions': {
+            type: 'boolean',
+            markdownDescription: nls.localize('theia/terminal/enableCommandBlockActions', 'Enable command block actions in the terminal. An action button is added to each command block. Its menu copies the command or output, scrolls to the top or bottom of the block, or asks AI about the block if AI features are enabled. Changes only apply to commands executed after this setting is modified. Only works when {0} is enabled.', '`#terminal.integrated.enableCommandHistory#`'),
+            default: false,
+            tags: ['experimental']
+        },
         'terminal.integrated.defaultProfile.windows': {
             restricted: true,
             type: 'string',
@@ -582,6 +588,7 @@ export interface TerminalConfiguration {
     'terminal.integrated.enablePersistentSessions': boolean
     'terminal.integrated.enableCommandHistory': boolean
     'terminal.integrated.enableCommandSeparator': boolean
+    'terminal.integrated.enableCommandBlockActions': boolean
 }
 
 type FontWeight = 'normal' | 'bold' | '100' | '200' | '300' | '400' | '500' | '600' | '700' | '800' | '900';
