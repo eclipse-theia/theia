@@ -99,26 +99,26 @@ export function SessionsList({ rows, maxSessions = Number.MAX_SAFE_INTEGER, rend
     const hiddenCount = topLevelRows.length - activeVisible.length - restoredVisible.length;
 
     return (
-        <div className="theia-WelcomeMessage-SessionsList">
+        <div className="theia-ChatSessions-List">
             {activeVisible.length > 0 && (
-                <div className="theia-WelcomeMessage-SessionsGroup">
-                    <div className="theia-WelcomeMessage-SessionsHeader">
+                <div className="theia-ChatSessions-Group">
+                    <div className="theia-ChatSessions-Header">
                         {nls.localizeByDefault('Active')}
                     </div>
                     {activeVisible.map(row => renderRow(row))}
                 </div>
             )}
             {restoredVisible.length > 0 && (
-                <div className="theia-WelcomeMessage-SessionsGroup">
-                    <div className="theia-WelcomeMessage-SessionsHeader">
+                <div className="theia-ChatSessions-Group">
+                    <div className="theia-ChatSessions-Header">
                         {nls.localize('theia/ai/ide/sectionRestored', 'Restored')}
                     </div>
                     {restoredVisible.map(row => renderRow(row))}
                 </div>
             )}
             {hiddenCount > 0 && onBrowseAll && (
-                <div className="theia-WelcomeMessage-SessionsFooter">
-                    <a className="theia-WelcomeMessage-FooterLink"
+                <div className="theia-ChatSessions-Footer">
+                    <a className="theia-ChatSessions-FooterLink"
                         {...buttonKeyboardProps(nls.localize('theia/ai/ide/browseAllChats', 'Browse all chats...'))}
                         onClick={onBrowseAll}
                         onKeyDown={e => {

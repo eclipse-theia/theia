@@ -150,6 +150,7 @@ import { PRReviewCapabilityContribution } from './review/pr-review-capability-co
 import { PerspectiveContribution } from '@theia/core/lib/browser/perspective-service';
 import { AIFirstPerspectiveContribution } from './ai-first-perspective-contribution.js';
 import { ChatSessionListService } from './chat-session-list-service.js';
+import { ChatSessionListRenderer } from './chat-session-list-renderer.js';
 import { AISessionsWidget } from './ai-sessions-widget.js';
 import { AISessionsViewContribution } from './ai-sessions-view-contribution.js';
 import { CommitMessageAgent } from './commit-message-agent.js';
@@ -226,6 +227,7 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     bind(ChatAgent).toService(PRReviewAgent);
 
     bind(ChatSessionListService).toSelf().inSingletonScope();
+    bind(ChatSessionListRenderer).toSelf().inSingletonScope();
 
     bind(WalkthroughProvider).to(AiGettingStartedWalkthroughProvider).inSingletonScope();
     bind(CommandContribution).to(AiGettingStartedContribution).inSingletonScope();
