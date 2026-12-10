@@ -53,7 +53,7 @@ export namespace PreferenceScope {
     export function getScopeNames(scope?: PreferenceScope): string[] {
         const names: string[] = [];
         const scopes = getScopes();
-        if (scope) {
+        if (scope !== undefined) {
             for (const scopeIndex of scopes) {
                 if (scopeIndex <= scope) {
                     names.push(PreferenceScope[scopeIndex]);
