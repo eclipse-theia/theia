@@ -386,7 +386,7 @@ export const TerminalConfigSchema: PreferenceSchema = {
         },
         'terminal.integrated.enableCommandBlockActions': {
             type: 'boolean',
-            markdownDescription: nls.localize('theia/terminal/enableCommandBlockActions', 'Enable command block actions in the terminal. An action button is added to each command block. This button enables the user to copy the command and its output. Changes only apply to commands executed after this setting is modified. Only works when {0} is enabled.', '`#terminal.integrated.enableCommandHistory#`'),
+            markdownDescription: nls.localize('theia/terminal/enableCommandBlockActions', 'Enable command block actions in the terminal. An action button is added to each command block. Its menu copies the command or output, scrolls to the top or bottom of the block, or asks AI about the block if AI features are enabled. Changes only apply to commands executed after this setting is modified. Only works when {0} is enabled.', '`#terminal.integrated.enableCommandHistory#`'),
             default: false,
             tags: ['experimental']
         },

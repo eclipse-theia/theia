@@ -563,20 +563,18 @@ export class TerminalWidgetImpl extends TerminalWidget implements StatefulWidget
             output,
         };
 
-        if (this.enableCommandBlockActions) {
-            this.blockOverlayController?.addBlock(
-                block,
-                this,
-                this.promptStartMarker,
-                endMarker,
-            );
+        if (this.enableCommandBlockActions && this.blockOverlayController && this.promptStartMarker) {
+            // The controller takes ownership of both markers
+            this.blockOverlayController.addBlock(block, this.promptStartMarker, endMarker);
+        } else {
+            this.promptStartMarker?.dispose();
+            endMarker.dispose();
         }
 
         this.logger.debug('Terminal command result captured:', { command: block.command, output: block.output, outputLength: block.output.length });
         this._commandHistoryState.finishCommand(block);
         this.outputStartMarker = undefined;
         this.promptStartMarker = undefined;
-        endMarker.dispose();
     }
 
     protected connectionClosed = false;
@@ -628,11 +626,11 @@ export class TerminalWidgetImpl extends TerminalWidget implements StatefulWidget
         }
         this.blockOverlayController = this.blockOverlayControllerFactory({
             term: this.term,
-            renderBlockMenu: (event, block, term) => {
+            renderBlockMenu: (event, block) => {
                 this.contextMenuRenderer.render({
                     menuPath: TerminalMenus.TERMINAL_BLOCK_ACTIONS,
                     anchor: event,
-                    args: [block, term],
+                    args: [block, this],
                     includeAnchorArg: false,
                     context: this.node
                 });

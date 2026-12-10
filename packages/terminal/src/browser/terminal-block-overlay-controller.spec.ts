@@ -21,7 +21,7 @@ import { expect } from 'chai';
 import { Container } from '@theia/core/shared/inversify';
 import { Emitter } from '@theia/core';
 import { IBuffer, IMarker, Terminal } from 'xterm';
-import { TerminalBlock, TerminalBlockBoundary, TerminalWidget } from './base/terminal-widget.js';
+import { TerminalBlock, TerminalBlockBoundary } from './base/terminal-widget.js';
 import { TerminalBlockOverlayController, TerminalBlockOverlayOptions } from './terminal-block-overlay-controller.js';
 
 disableJSDOM();
@@ -29,14 +29,12 @@ disableJSDOM();
 interface MockTerminalHandle {
     term: Terminal;
     scrollCalls: number[];
-    registeredMarkers: IMarker[];
     switchBuffer(type: 'normal' | 'alternate'): void;
     fireResize(): void;
+    fireScroll(): void;
     dispatchViewportScroll(): void;
     setViewportY(viewportY: number): void;
-    setCursor(baseY: number, cursorY: number): void;
     setRows(rows: number, clientHeight?: number): void;
-    setFailRegisterMarkerOnCall(callIndex: number): void;
     createMarker(line: number): IMarker;
 }
 
@@ -56,6 +54,7 @@ function createMockTerminal(): MockTerminalHandle {
 
     const resizeEmitter = new Emitter<{ cols: number; rows: number }>();
     const bufferChangeEmitter = new Emitter<IBuffer>();
+    const scrollEmitter = new Emitter<number>();
 
     const normalBuffer = {
         type: 'normal' as const,
@@ -101,9 +100,6 @@ function createMockTerminal(): MockTerminalHandle {
     };
 
     const scrollCalls: number[] = [];
-    const registeredMarkers: IMarker[] = [];
-    let registerMarkerCount = 0;
-    let failRegisterMarkerOnCall: number | undefined;
 
     const term = {
         rows: 24,
@@ -111,16 +107,7 @@ function createMockTerminal(): MockTerminalHandle {
         element: root,
         buffer: bufferNamespace,
         onResize: resizeEmitter.event,
-        registerMarker: (cursorYOffset = 0) => {
-            registerMarkerCount++;
-            if (failRegisterMarkerOnCall === registerMarkerCount) {
-                return undefined;
-            }
-            const currentAbsLine = bufferNamespace.active.baseY + bufferNamespace.active.cursorY;
-            const marker = createMarker(currentAbsLine + cursorYOffset);
-            registeredMarkers.push(marker);
-            return marker;
-        },
+        onScroll: scrollEmitter.event,
         scrollToLine: (line: number) => {
             scrollCalls.push(line);
         }
@@ -129,13 +116,13 @@ function createMockTerminal(): MockTerminalHandle {
     return {
         term,
         scrollCalls,
-        registeredMarkers,
         switchBuffer: (type: 'normal' | 'alternate') => {
             const next = type === 'alternate' ? alternateBuffer : normalBuffer;
             bufferNamespace.active = next;
             bufferChangeEmitter.fire(next);
         },
         fireResize: () => resizeEmitter.fire({ cols: 80, rows: term.rows }),
+        fireScroll: () => scrollEmitter.fire(bufferNamespace.active.viewportY),
         dispatchViewportScroll: () => {
             const EventCtor = viewport.ownerDocument.defaultView!.Event;
             viewport.dispatchEvent(new EventCtor('scroll'));
@@ -143,18 +130,11 @@ function createMockTerminal(): MockTerminalHandle {
         setViewportY: (viewportY: number) => {
             (normalBuffer as { viewportY: number }).viewportY = viewportY;
         },
-        setCursor: (baseY: number, cursorY: number) => {
-            (normalBuffer as { baseY: number }).baseY = baseY;
-            (normalBuffer as { cursorY: number }).cursorY = cursorY;
-        },
         setRows: (rows: number, clientHeight?: number) => {
             (term as { rows: number }).rows = rows;
             if (clientHeight !== undefined) {
                 screenClientHeight = clientHeight;
             }
-        },
-        setFailRegisterMarkerOnCall: (callIndex: number) => {
-            failRegisterMarkerOnCall = callIndex;
         },
         createMarker
     };
@@ -165,7 +145,7 @@ describe('TerminalBlockOverlayController', () => {
     let controller: TerminalBlockOverlayController;
     let rafCallbacks: FrameRequestCallback[];
     let originalRaf: typeof globalThis.requestAnimationFrame | undefined;
-    let menuCalls: Array<{ event: MouseEvent; block: TerminalBlock; term: TerminalWidget }>;
+    let menuCalls: Array<{ event: MouseEvent; block: TerminalBlock }>;
 
     before(() => disableJSDOM = enableJSDOM());
     after(() => disableJSDOM());
@@ -181,8 +161,8 @@ describe('TerminalBlockOverlayController', () => {
         const container = new Container();
         container.bind(TerminalBlockOverlayOptions).toConstantValue({
             term,
-            renderBlockMenu: (event: MouseEvent, block: TerminalBlock, terminalWidget: TerminalWidget) => {
-                menuCalls.push({ event, block, term: terminalWidget });
+            renderBlockMenu: (event: MouseEvent, block: TerminalBlock) => {
+                menuCalls.push({ event, block });
             }
         });
         container.bind(TerminalBlockOverlayController).toSelf();
@@ -212,14 +192,13 @@ describe('TerminalBlockOverlayController', () => {
         }
     });
 
-    function addSampleBlock(startLine = 1, endLine = 4, id = '1'): { block: TerminalBlock; widget: TerminalWidget } {
+    function addSampleBlock(startLine = 1, endLine = 4, id = '1'): { block: TerminalBlock; startMarker: IMarker; endMarker: IMarker } {
         const block: TerminalBlock = { id, command: 'ls', output: 'file.txt' };
-        const widget = {} as TerminalWidget;
         const startMarker = mock.createMarker(startLine);
         const endMarker = mock.createMarker(endLine);
-        controller.addBlock(block, widget, startMarker, endMarker);
+        controller.addBlock(block, startMarker, endMarker);
         flushAnimationFrames();
-        return { block, widget };
+        return { block, startMarker, endMarker };
     }
 
     describe('alternate buffer visibility', () => {
@@ -352,11 +331,26 @@ describe('TerminalBlockOverlayController', () => {
             expect((overlays[1] as HTMLElement).style.display).to.equal('none');
         });
 
+        it('repositions overlays when the terminal scrolls without a viewport scroll event', () => {
+            const { startMarker, endMarker } = addSampleBlock(5, 9);
+            const commandOverlay = mock.term.element!.querySelector('.terminal-command-overlay') as HTMLElement;
+            expect(commandOverlay.style.top).to.equal('50px');
+
+            // A full scrollback trims the top lines while viewportY stays the same
+            (startMarker as { line: number }).line = 3;
+            (endMarker as { line: number }).line = 7;
+            mock.fireScroll();
+            flushAnimationFrames();
+
+            expect(commandOverlay.style.top).to.equal('30px');
+            expect(commandOverlay.style.height).to.equal('40px');
+        });
+
         it('removes overlays whose tracked markers have been disposed', () => {
-            addSampleBlock(1, 4);
+            const { startMarker } = addSampleBlock(1, 4);
             expect(mock.term.element!.querySelectorAll('.terminal-command-overlay').length).to.equal(1);
 
-            mock.registeredMarkers[0].dispose();
+            startMarker.dispose();
             controller.update();
             flushAnimationFrames();
 
@@ -383,7 +377,7 @@ describe('TerminalBlockOverlayController', () => {
 
     describe('action button and hover interactions', () => {
         it('renders accessible action button and toggles active class on hover', () => {
-            const { block, widget } = addSampleBlock(1, 4);
+            const { block } = addSampleBlock(1, 4);
             const overlay = mock.term.element!.querySelector('.terminal-command-overlay') as HTMLElement;
             const button = overlay.querySelector('button.terminal-block-actions-button') as HTMLButtonElement;
 
@@ -413,50 +407,43 @@ describe('TerminalBlockOverlayController', () => {
             expect(clickEvent.defaultPrevented).to.equal(true);
             expect(menuCalls.length).to.equal(1);
             expect(menuCalls[0].block).to.equal(block);
-            expect(menuCalls[0].term).to.equal(widget);
         });
     });
 
-    describe('addBlock guards and marker tracking', () => {
-        it('tracks block lines relative to active buffer cursor position', () => {
-            mock.setCursor(100, 10);
-            addSampleBlock(95, 105);
+    describe('addBlock guards and marker ownership', () => {
+        it('tracks the given markers without disposing them', () => {
+            const { startMarker, endMarker } = addSampleBlock(2, 6);
 
-            expect(mock.registeredMarkers[0].line).to.equal(95);
-            expect(mock.registeredMarkers[1].line).to.equal(105);
+            expect(startMarker.isDisposed).to.equal(false);
+            expect(endMarker.isDisposed).to.equal(false);
+            expect(mock.term.element!.querySelectorAll('.terminal-command-overlay').length).to.equal(1);
         });
 
-        it('ignores addBlock when disabled, disposed, or given invalid markers', () => {
+        it('ignores addBlock and disposes the given markers when disabled, disposed, or given disposed markers', () => {
             const block: TerminalBlock = { id: '1', command: 'ls', output: '' };
-            const widget = {} as TerminalWidget;
-            const validStart = mock.createMarker(1);
-            const validEnd = mock.createMarker(3);
-            const disposedMarker = mock.createMarker(5);
-            disposedMarker.dispose();
+            const addWithMarkers = (startDisposed = false, endDisposed = false): IMarker[] => {
+                const markers = [mock.createMarker(1), mock.createMarker(3)];
+                if (startDisposed) {
+                    markers[0].dispose();
+                }
+                if (endDisposed) {
+                    markers[1].dispose();
+                }
+                controller.addBlock(block, markers[0], markers[1]);
+                return markers;
+            };
 
-            controller.addBlock(block, widget, undefined, validEnd);
-            controller.addBlock(block, widget, validStart, undefined);
-            controller.addBlock(block, widget, disposedMarker, validEnd);
-            controller.addBlock(block, widget, validStart, disposedMarker);
+            const ignored = [...addWithMarkers(true), ...addWithMarkers(false, true)];
 
             controller.setEnabled(false);
-            controller.addBlock(block, widget, validStart, validEnd);
+            ignored.push(...addWithMarkers());
             controller.setEnabled(true);
 
             expect(mock.term.element!.querySelectorAll('.terminal-command-overlay').length).to.equal(0);
 
             controller.dispose();
-            controller.addBlock(block, widget, validStart, validEnd);
-            expect(mock.registeredMarkers.length).to.equal(0);
-        });
-
-        it('disposes trackStart if registering trackEnd fails', () => {
-            mock.setFailRegisterMarkerOnCall(2);
-            addSampleBlock(1, 4);
-
-            expect(mock.registeredMarkers.length).to.equal(1);
-            expect(mock.registeredMarkers[0].isDisposed).to.equal(true);
-            expect(mock.term.element!.querySelectorAll('.terminal-command-overlay').length).to.equal(0);
+            ignored.push(...addWithMarkers());
+            expect(ignored.every(marker => marker.isDisposed)).to.equal(true);
         });
     });
 
@@ -508,25 +495,27 @@ describe('TerminalBlockOverlayController', () => {
         });
 
         it('clearBlocks removes DOM elements and disposes tracked markers', () => {
-            addSampleBlock(1, 4);
-            expect(mock.registeredMarkers.length).to.equal(2);
+            const { startMarker, endMarker } = addSampleBlock(1, 4);
             expect(mock.term.element!.querySelectorAll('.terminal-command-overlay').length).to.equal(1);
 
             controller.clearBlocks();
 
             expect(mock.term.element!.querySelectorAll('.terminal-command-overlay').length).to.equal(0);
-            expect(mock.registeredMarkers.every(m => m.isDisposed)).to.equal(true);
+            expect(startMarker.isDisposed).to.equal(true);
+            expect(endMarker.isDisposed).to.equal(true);
         });
 
         it('dispose removes container, disposes markers, unsubscribes listeners, and is idempotent', () => {
-            addSampleBlock(1, 4);
+            const { startMarker, endMarker } = addSampleBlock(1, 4);
             controller.dispose();
             controller.dispose();
 
             expect(mock.term.element!.querySelectorAll('.terminal-block-overlay').length).to.equal(0);
-            expect(mock.registeredMarkers.every(m => m.isDisposed)).to.equal(true);
+            expect(startMarker.isDisposed).to.equal(true);
+            expect(endMarker.isDisposed).to.equal(true);
 
             mock.fireResize();
+            mock.fireScroll();
             mock.switchBuffer('alternate');
             mock.dispatchViewportScroll();
             controller.update();
