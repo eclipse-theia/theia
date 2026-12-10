@@ -158,9 +158,9 @@ Some agents bring their own model, for example Claude Code, and work without a p
             id: 'model-aliases',
             title: nls.localize('theia/ai/ide/walkthrough/modelAliases/title', 'Set up model aliases'),
             description: nls.localize('theia/ai/ide/walkthrough/modelAliases/description', `
-Model aliases let you assign a simple name to a language model configuration and use that name wherever a model is needed.
+Agents request models by role, for example *default/code*.
 
-[Open the Model Aliases page]({0}) to create and manage aliases.
+[Open the Model Aliases page]({0}) to choose which model each role uses.
 `, modelsUrl).trim(),
             completionEvents: [`onLink:${modelsUrl}`]
         };

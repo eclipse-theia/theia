@@ -17,7 +17,7 @@ import { Command, CommandRegistry, MenuModelRegistry, nls } from '@theia/core';
 import { TabBarToolbarContribution, TabBarToolbarRegistry } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
 import { AI_SHOW_SETTINGS_COMMAND, AIViewContribution } from '@theia/ai-core/lib/browser';
 import { ChatViewWidget } from '@theia/ai-chat-ui/lib/browser/chat-view-widget';
-import { codicon, CommonCommands, CommonMenus, KeybindingRegistry } from '@theia/core/lib/browser';
+import { codicon, CommonCommands, CommonMenus, KeybindingRegistry, OpenViewArguments } from '@theia/core/lib/browser';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { AIConfigurationContainerWidget } from './ai-configuration-widget.js';
 import { AIConfigurationSelectionService } from './ai-configuration-service.js';
@@ -90,41 +90,22 @@ export class AIConfigurationViewContribution extends AIViewContribution<AIConfig
             }));
         }
         commands.registerCommand(OPEN_AI_CONFIG_VIEW, {
-            execute: async (target?: unknown) => {
-                // The Manage-menu entry and the alt+a keybinding invoke this with no argument; the chat
-                // toolbar passes the active widget. Only an explicit string target (a category or preference
-                // id) navigates - anything else just opens the view, so every entry point behaves the same
-                // as the Manage-menu entry.
-                const explicitTarget = typeof target === 'string' ? target.trim() || undefined : undefined;
-                // Whether the view already existed (open in some tab) before this call.
-                const alreadyOpen = !!this.tryGetWidget();
-                await this.openView({ activate: true });
-                if (explicitTarget) {
-                    // An explicit category/preference target always navigates.
-                    this.navigateTo(explicitTarget);
-                } else if (!alreadyOpen) {
-                    // A fresh open with no target lands on General; an already-open view is only
-                    // (re-)activated and keeps its current selection.
-                    this.navigateTo(undefined);
-                }
-            },
+            execute: (target?: unknown) => this.openAndNavigate(target, { activate: true }),
         });
         commands.registerCommand(OPEN_AI_CONFIG_VIEW_TOOLS, {
             execute: () => commands.executeCommand(OPEN_AI_CONFIG_VIEW.id, AiConfigurationCategoryId.TOOLS),
         });
         commands.registerCommand(OPEN_AI_CONFIG_VIEW_TO_SIDE, {
-            execute: async (target?: unknown) => {
-                const explicitTarget = typeof target === 'string' ? target.trim() || undefined : undefined;
+            execute: (target?: unknown) => {
                 const activeWidget = this.shell.activeWidget;
-                await this.openView({
+                // A ref in a side panel would override `area: 'main'`, so only split beside main-area widgets.
+                const ref = activeWidget && this.shell.getAreaFor(activeWidget) === 'main' ? activeWidget : undefined;
+                return this.openAndNavigate(target, {
                     activate: true,
                     area: 'main',
                     mode: 'open-to-right',
-                    ref: activeWidget
+                    ref
                 });
-                if (explicitTarget) {
-                    this.navigateTo(explicitTarget);
-                }
             }
         });
         // "Show AI Settings" (contributed by @theia/ai-core, e.g. the chat toolbar gear) opens the AI
@@ -137,6 +118,15 @@ export class AIConfigurationViewContribution extends AIViewContribution<AIConfig
             // argument that is not a string, so the widget the chat toolbar passes just opens the view.
             execute: (target?: unknown) => commands.executeCommand(OPEN_AI_CONFIG_VIEW.id, target)
         });
+    }
+
+    protected async openAndNavigate(target: unknown, openArgs: Partial<OpenViewArguments>): Promise<void> {
+        const explicitTarget = typeof target === 'string' ? target.trim() || undefined : undefined;
+        const alreadyOpen = !!this.tryGetWidget();
+        await this.openView(openArgs);
+        if (explicitTarget || !alreadyOpen) {
+            this.navigateTo(explicitTarget);
+        }
     }
 
     /** Whether a `preferences:open` argument targets the AI features preference section or a preference in it. */
