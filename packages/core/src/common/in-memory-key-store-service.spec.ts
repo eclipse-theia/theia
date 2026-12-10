@@ -46,13 +46,6 @@ describe('InMemoryKeyStoreService', () => {
         ]);
     });
 
-    it('preserves empty passwords', async () => {
-        await keyStore.setPassword('service', 'account', '');
-
-        expect(await keyStore.getPassword('service', 'account')).to.equal('');
-        expect(await keyStore.deletePassword('service', 'account')).to.equal(true);
-    });
-
     it('deletes a password', async () => {
         await keyStore.setPassword('service', 'account', 'secret');
 

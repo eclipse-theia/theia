@@ -119,6 +119,11 @@ describe('KeyStoreServiceImpl', () => {
             expect(password).to.be.undefined;
         });
 
+        it('should preserve an empty password', async () => {
+            await keyStoreService.setPassword('test-service', 'account1', '');
+            expect(await keyStoreService.getPassword('test-service', 'account1')).to.equal('');
+        });
+
         it('should retrieve a stored password', async () => {
             await keyStoreService.setPassword('test-service', 'account1', 'password1');
             const password = await keyStoreService.getPassword('test-service', 'account1');
