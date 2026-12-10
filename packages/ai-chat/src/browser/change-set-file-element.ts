@@ -326,6 +326,7 @@ export class ChangeSetFileElement implements ChangeSetElement {
      */
     protected async applyChangesWithMonaco(contents?: string): Promise<void> {
         let modelReference: IReference<MonacoEditorModel> | undefined;
+        let saveLeftUnsavedChanges: boolean;
         try {
             modelReference = await this.monacoTextModelService.createModelReference(this.uri);
             const model = modelReference.object;
@@ -342,13 +343,26 @@ export class ChangeSetFileElement implements ChangeSetElement {
             await this.codeActionService.applyOnSaveCodeActions(model.textEditorModel, languageId, uriStr, CancellationToken.None);
             await this.applyFormatting(model, languageId, uriStr);
             await model.save();
-            this.state = 'applied';
+            if (model.dirty) {
+                // Another save can cancel the first attempt while its save participants are running.
+                // Retry once through Monaco's save queue before treating a dirty model as a failure.
+                await model.save();
+            }
+            // Monaco logs write failures without rejecting save(); unsaved edits must not be marked as applied.
+            saveLeftUnsavedChanges = model.dirty;
         } catch (error) {
             this.logger.error('Failed to apply changes with Monaco:', error);
             await this.writeChanges(contents);
+            return;
         } finally {
             modelReference?.dispose();
         }
+        if (saveLeftUnsavedChanges) {
+            // Do not retry via writeChanges, which can also silently leave an open model dirty.
+            throw new Error(nls.localize('theia/ai/chat/saveLeftUnsavedChanges',
+                'Could not save {0}: the editor still has unsaved changes.', this.uri.path.toString()));
+        }
+        this.state = 'applied';
     }
 
     protected applyCodeActionsToTargetState(): Promise<string> {
