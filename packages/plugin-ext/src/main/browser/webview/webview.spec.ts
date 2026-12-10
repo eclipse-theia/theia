@@ -50,7 +50,7 @@ describe('WebviewWidget', () => {
     }
 
     /** Requests `requestPath` from a webview with the given resource roots. */
-    async function loadResource(localResourceRoots: string[], requestPath: string): Promise<Loaded> {
+    async function loadResource(localResourceRoots: string[], requestPath: string, requestQuery: string = ''): Promise<Loaded> {
         const loaded: Loaded = { reads: [], cacheMatches: [], cachePuts: [], status: undefined };
         const widget = Object.create(WebviewWidget.prototype);
         Object.assign(widget, {
@@ -61,14 +61,14 @@ describe('WebviewWidget', () => {
                 delete: async () => { }
             },
             fileService: {
-                readFileStream: async (uri: { toString(): string }, options?: { etag?: string }) => {
-                    loaded.reads.push({ uri: uri.toString(), etag: options?.etag });
+                readFileStream: async (uri: { toString(skipEncoding?: boolean): string }, options?: { etag?: string }) => {
+                    loaded.reads.push({ uri: uri.toString(true), etag: options?.etag });
                     return { value: BinaryBufferReadableStream.fromBuffer(BinaryBuffer.fromString('fresh')), etag: 'fresh-etag' };
                 }
             },
             doSend: (channel: string, data: { status: number }) => { loaded.status = data.status; }
         });
-        await widget.loadResource(requestPath);
+        await widget.loadResource(requestPath, requestQuery);
         return loaded;
     }
 
@@ -117,25 +117,24 @@ describe('WebviewWidget', () => {
         expect(loaded.reads).to.be.empty;
     });
 
+    it('does not serve an http resource whose path could leave its root on the server', async () => {
+        const root = 'http://localhost:3000/hostedPlugin/acme_sample';
+        for (const segment of ['%25252e%25252e', '.%25252e', '%25252e.', '..%25252F..', '..%25255C..', '%EF%BC%8E%EF%BC%8E']) {
+            const loaded = await loadResource([root], `/http//localhost:3000/hostedPlugin/acme_sample/${segment}/other`);
+
+            expect(loaded.status, segment).to.equal(404);
+            expect(loaded.reads, segment).to.be.empty;
+        }
+    });
+
     it('does not serve a file resource whose path leaves its root through .. segments', async () => {
-        const loaded = await loadResource(['file:///home/user/project'], '/file///home/user/project/media%2F..%2F..%2Fother%2Ffile.txt');
+        // `..` segments separated by slashes, by backslashes, and followed by spaces.
+        for (const path of ['media%2F..%2F..%2Fother%2Ffile.txt', '..%5C..%5Cother%5Cfile.txt', '..%20%2Fother%2Ffile.txt']) {
+            const loaded = await loadResource(['file:///home/user/project'], `/file///home/user/project/${path}`);
 
-        expect(loaded.status).to.equal(404);
-        expect(loaded.reads).to.be.empty;
-    });
-
-    it('does not serve a resource with .. segments separated by backslashes', async () => {
-        const loaded = await loadResource(['file:///home/user/project'], '/file///home/user/project/..%5C..%5Cother%5Cfile.txt');
-
-        expect(loaded.status).to.equal(404);
-        expect(loaded.reads).to.be.empty;
-    });
-
-    it('does not serve a resource with a .. segment followed by spaces', async () => {
-        const loaded = await loadResource(['file:///home/user/project'], '/file///home/user/project/..%20%2Fother%2Ffile.txt');
-
-        expect(loaded.status).to.equal(404);
-        expect(loaded.reads).to.be.empty;
+            expect(loaded.status, path).to.equal(404);
+            expect(loaded.reads, path).to.be.empty;
+        }
     });
 
     it('serves a resource in a folder whose name starts with a dot', async () => {
@@ -143,6 +142,25 @@ describe('WebviewWidget', () => {
 
         expect(loaded.status).to.equal(200);
         expect(loaded.reads.map(read => read.uri)).to.deep.equal(['file:///home/user/project/.media/style.css']);
+    });
+
+    it('rejects ambiguous HTTP filenames before reading from the file service', async () => {
+        const root = 'https://example.com/media';
+        // The fullwidth percent sign (U+FF05) becomes an ASCII percent sign (U+0025) after NFKC normalization.
+        for (const filename of ['100% complete.txt', '100％ complete.txt']) {
+            const segment = encodeURIComponent(encodeURIComponent(filename));
+            const loaded = await loadResource([root], `/https//example.com/media/${segment}`);
+
+            expect(loaded.status, filename).to.equal(404);
+            expect(loaded.reads, filename).to.be.empty;
+        }
+    });
+
+    it('preserves an encoded HTTP query value', async () => {
+        const loaded = await loadResource(['https://example.com/media'], '/https//example.com/media/data.json', 'q=a%26b');
+
+        expect(loaded.status).to.equal(200);
+        expect(loaded.reads).to.deep.equal([{ uri: 'https://example.com/media/data.json?q=a%26b', etag: undefined }]);
     });
 
     it('compares HTTP roots using the canonical origin', async () => {
