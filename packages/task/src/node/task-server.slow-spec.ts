@@ -108,7 +108,13 @@ describe('Task server / back-end', function (): void {
             const setup = new TestWebSocketChannelSetup({ server, path: `${terminalsPath}/${terminalId}` });
             const stringBuffer = new StringBufferingStream();
             setup.connectionProvider.listen(`${terminalsPath}/${terminalId}`, (path, channel) => {
-                channel.onMessage(e => stringBuffer.push(e().readString()));
+                channel.onMessage(e => {
+                    // the first message is empty when no output is buffered before connecting
+                    const message = e().readString();
+                    if (message) {
+                        stringBuffer.push(message);
+                    }
+                });
                 channel.onError(reject);
                 // onClose is not used to reject: the server now closes the channel after process exit (expected behavior).
             }, false);

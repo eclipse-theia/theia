@@ -52,6 +52,11 @@ export interface OllamaModelParams {
     status: LanguageModelStatus;
     host: () => string | undefined;
     proxy?: string;
+    /**
+     * The undici request timeout in milliseconds applied to the Ollama client's fetch. `0` disables
+     * the timeout; `undefined` keeps undici's defaults. See {@link createProxyFetch}.
+     */
+    requestTimeout?: number;
     reasoningSupport?: ReasoningSupport;
 }
 
@@ -77,7 +82,17 @@ export class OllamaModel implements LanguageModel {
     status: LanguageModelStatus;
     protected host: () => string | undefined;
     proxy?: string;
+    requestTimeout?: number;
     reasoningSupport?: ReasoningSupport;
+
+    /**
+     * Cached fetch returned by {@link createProxyFetch}. Recreated only when the proxy or request
+     * timeout change, so that the underlying undici connection pool is reused across requests
+     * instead of a fresh {@link undici.Agent} being created per request. The {@link Ollama} client
+     * itself is cheap and is created per request around this cached fetch.
+     */
+    protected proxyFetch?: typeof fetch;
+    protected proxyFetchConfig?: { proxy?: string; requestTimeout?: number };
 
     @inject(OllamaModelParams)
     protected readonly params: OllamaModelParams;
@@ -96,6 +111,7 @@ export class OllamaModel implements LanguageModel {
         this.status = params.status;
         this.host = params.host;
         this.proxy = params.proxy;
+        this.requestTimeout = params.requestTimeout;
         this.reasoningSupport = params.reasoningSupport;
     }
 
@@ -438,7 +454,13 @@ export class OllamaModel implements LanguageModel {
         if (!host) {
             throw new Error('Please provide OLLAMA_HOST in preferences or via environment variable');
         }
-        return new Ollama({ host: host, fetch: createProxyFetch(this.proxy) });
+        if (!this.proxyFetch
+            || this.proxyFetchConfig?.proxy !== this.proxy
+            || this.proxyFetchConfig?.requestTimeout !== this.requestTimeout) {
+            this.proxyFetch = createProxyFetch(this.proxy, this.requestTimeout);
+            this.proxyFetchConfig = { proxy: this.proxy, requestTimeout: this.requestTimeout };
+        }
+        return new Ollama({ host, fetch: this.proxyFetch });
     }
 
     protected toOllamaTool(tool: ToolRequest): ToolWithHandler {

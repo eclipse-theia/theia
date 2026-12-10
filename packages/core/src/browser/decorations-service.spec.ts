@@ -18,7 +18,7 @@ import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { CancellationToken, Emitter, Event } from '../common/index.js';
 import URI from '../common/uri.js';
-import { Decoration, DecorationsProvider, DecorationsServiceImpl } from './decorations-service.js';
+import { Decoration, DecorationsChangeEvent, DecorationsProvider, DecorationsServiceImpl } from './decorations-service.js';
 
 class TestDecorationsProvider implements DecorationsProvider {
 
@@ -49,7 +49,7 @@ describe('DecorationsServiceImpl', () => {
 
     let service: DecorationsServiceImpl;
     let provider: TestDecorationsProvider;
-    let events: Map<string, Decoration>[];
+    let events: DecorationsChangeEvent[];
     let clock: sinon.SinonFakeTimers;
 
     // With fake timers, the service's debounced event fires before the test's wait ends,
@@ -58,11 +58,13 @@ describe('DecorationsServiceImpl', () => {
         await clock.tickAsync(ms);
     };
 
-    beforeEach(() => {
+    beforeEach(async () => {
         clock = sinon.useFakeTimers();
         service = new DecorationsServiceImpl();
         provider = new TestDecorationsProvider();
         service.registerDecorationsProvider(provider);
+        // registering a provider announces an unspecified change; subscribe once it settled
+        await elapse(20);
         events = [];
         service.onDidChangeDecorations(event => events.push(event));
     });
@@ -209,6 +211,7 @@ describe('DecorationsServiceImpl', () => {
         await elapse(20);
         // the flush itself announces an unspecified change with an empty payload
         expect(events).to.have.lengthOf(1);
+        expect(events[0].flushed).to.equal(true);
         expect(events[0].size).to.equal(0);
 
         service.getDecoration(uriA, false);
@@ -216,6 +219,68 @@ describe('DecorationsServiceImpl', () => {
         await elapse(20);
         expect(provider.queried.length).to.equal(queriesAfterWarmUp + 2);
         expect(service.getDecoration(uriA, false)[0].letter).to.equal('A');
+    });
+
+    it('does not mark selective changes as flushed', async () => {
+        provider.decorations.set(uriA.toString(), { letter: 'A' });
+        service.getDecoration(uriA, false);
+        await elapse(20);
+        expect(events).to.have.lengthOf(1);
+        expect(events[0].flushed).to.equal(false);
+        events.length = 0;
+
+        provider.decorations.set(uriA.toString(), { letter: 'D' });
+        provider.fireDidChange([uriA]);
+        await elapse(20);
+        expect(events).to.have.lengthOf(1);
+        expect(events[0].flushed).to.equal(false);
+        expect(events[0].get(uriA.toString())?.letter).to.equal('D');
+    });
+
+    it('announces a flush when a provider is registered', async () => {
+        service.getDecoration(uriA, false);
+        await elapse(20);
+        expect(events).to.have.lengthOf(0);
+
+        // a provider registered later may decorate resources already cached as undecorated
+        const late = new TestDecorationsProvider();
+        late.decorations.set(uriA.toString(), { letter: 'L' });
+        service.registerDecorationsProvider(late);
+        await elapse(20);
+
+        expect(events).to.have.lengthOf(1);
+        expect(events[0].flushed).to.equal(true);
+
+        service.getDecoration(uriA, false);
+        await elapse(20);
+        expect(service.getDecoration(uriA, false)[0].letter).to.equal('L');
+    });
+
+    it('keeps known updates when the same batch also contains a flush', async () => {
+        provider.decorations.set(uriA.toString(), { letter: 'D' });
+        provider.fireDidChange([uriA]);
+        service.registerDecorationsProvider(new TestDecorationsProvider());
+        await elapse(20);
+
+        expect(events).to.have.lengthOf(1);
+        expect(events[0].flushed).to.equal(true);
+        expect(events[0].size).to.equal(0);
+        expect(events[0].changedUris).to.deep.equal([uriA.toString()]);
+    });
+
+    it('does not publish a queued decoration after its provider is disposed', async () => {
+        const late = new TestDecorationsProvider();
+        late.asynchronous = false;
+        const registration = service.registerDecorationsProvider(late);
+        late.decorations.set(uriA.toString(), { letter: 'A' });
+        late.fireDidChange([uriA]);
+        registration.dispose();
+        await elapse(20);
+
+        expect(events).to.have.lengthOf(1);
+        expect(events[0].flushed).to.equal(true);
+        expect(events[0].size).to.equal(0);
+        expect(service.getDecoration(uriA, false)).to.have.lengthOf(0);
     });
 
 });

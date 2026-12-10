@@ -36,6 +36,14 @@ class TestableOllamaModel extends OllamaModel {
         });
     }
 
+    public callInitializeOllama(): Ollama {
+        return this.initializeOllama();
+    }
+
+    public getProxyFetch(): typeof fetch | undefined {
+        return this.proxyFetch;
+    }
+
 }
 
 function createModel(): TestableOllamaModel {
@@ -194,3 +202,35 @@ describe('OllamaModel - handleStreamingRequest', () => {
 
 });
 
+describe('OllamaModel - proxy fetch caching', () => {
+
+    it('should reuse the fetch while proxy and timeout are unchanged', () => {
+        const model = createModel();
+        model.requestTimeout = 1000;
+        model.callInitializeOllama();
+        const first = model.getProxyFetch();
+        expect(first).to.be.a('function');
+        model.callInitializeOllama();
+        expect(model.getProxyFetch()).to.equal(first);
+    });
+
+    it('should recreate the fetch when the request timeout changes', () => {
+        const model = createModel();
+        model.requestTimeout = 1000;
+        model.callInitializeOllama();
+        const first = model.getProxyFetch();
+        model.requestTimeout = 2000;
+        model.callInitializeOllama();
+        expect(model.getProxyFetch()).to.not.equal(first);
+    });
+
+    it('should recreate the fetch when the proxy changes', () => {
+        const model = createModel();
+        model.requestTimeout = 1000;
+        model.callInitializeOllama();
+        const first = model.getProxyFetch();
+        model.proxy = 'http://proxy:3128';
+        model.callInitializeOllama();
+        expect(model.getProxyFetch()).to.not.equal(first);
+    });
+});
