@@ -61,3 +61,8 @@
     font-family: var(--theia-editor-font-family);
     font-size: 12px;
 }
+
+/* Overrides the CSS-in-JS styles, which are prepended to <head> */
+.sample-extractable-badge {
+    text-transform: uppercase;
+}
