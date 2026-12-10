@@ -223,6 +223,8 @@ export class TerminalBlockOverlayController implements Disposable {
             const { element, startMarker, endMarker } = this.blockOverlays[i];
             if (startMarker.isDisposed || endMarker.isDisposed) {
                 element.remove();
+                startMarker.dispose();
+                endMarker.dispose();
                 this.blockOverlays.splice(i, 1);
                 continue;
             }

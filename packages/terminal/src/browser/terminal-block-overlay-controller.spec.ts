@@ -347,7 +347,7 @@ describe('TerminalBlockOverlayController', () => {
         });
 
         it('removes overlays whose tracked markers have been disposed', () => {
-            const { startMarker } = addSampleBlock(1, 4);
+            const { startMarker, endMarker } = addSampleBlock(1, 4);
             expect(mock.term.element!.querySelectorAll('.terminal-command-overlay').length).to.equal(1);
 
             startMarker.dispose();
@@ -355,6 +355,7 @@ describe('TerminalBlockOverlayController', () => {
             flushAnimationFrames();
 
             expect(mock.term.element!.querySelectorAll('.terminal-command-overlay').length).to.equal(0);
+            expect(endMarker.isDisposed).to.equal(true);
         });
 
         it('bails out cleanly when terminal rows or screen height are zero', () => {

@@ -573,7 +573,7 @@ export class TerminalWidgetImpl extends TerminalWidget implements StatefulWidget
 
         this.logger.debug('Terminal command result captured:', { command: block.command, output: block.output, outputLength: block.output.length });
         this._commandHistoryState.finishCommand(block);
-        this.outputStartMarker = undefined;
+        this.resetCommandOutputMarker();
         this.promptStartMarker = undefined;
     }
 
