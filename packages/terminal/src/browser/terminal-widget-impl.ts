@@ -892,6 +892,7 @@ export class TerminalWidgetImpl extends TerminalWidget implements StatefulWidget
         if (IBaseTerminalServer.validateId(terminalId)) {
             // reset exit status if a new terminal process is attached
             this.exitStatus = undefined;
+            await this.resizeToProcessDimensions(terminalId);
             return terminalId;
         }
         this.logger.warn(`Failed attaching to terminal id ${id}, the terminal is most likely gone. Starting up a new terminal instead.`);
@@ -899,6 +900,59 @@ export class TerminalWidgetImpl extends TerminalWidget implements StatefulWidget
             return this.createTerminal();
         } else {
             return -1;
+        }
+    }
+
+    /**
+     * The size that an attached process writes its output for, until the output replayed on connecting arrives.
+     * The terminal is not fitted before that output is parsed.
+     */
+    protected replayDimensions: { cols: number, rows: number } | undefined;
+    protected replaying = false;
+    /** Writes the replayed output once the terminal is opened. */
+    protected pendingReplay: (() => void) | undefined;
+
+    /**
+     * Writes the output replayed on connecting to an attached process, each part at the size it was produced for,
+     * and fits the terminal after it, even if the terminal was fitted meanwhile.
+     * @param dimensions the sizes that the output was produced for, each with the index in it from which it applies
+     */
+    protected replay(data: string, dimensions: { index: number, cols: number, rows: number }[]): void {
+        this.replaying = true;
+        const writeReplay = (): void => {
+            let start = 0;
+            for (const { index, cols, rows } of dimensions) {
+                // resize once the output before is parsed and before the output after is parsed
+                this.term.write(data.substring(start, index), () => this.term.resize(cols, rows));
+                start = index;
+            }
+            this.term.write(data.substring(start), () => {
+                this.replaying = false;
+                this.needsResize = true;
+                this.update();
+            });
+        };
+        if (this.termOpened) {
+            this._currentTerminalOutput.push(data);
+            writeReplay();
+        } else {
+            this.pendingReplay = writeReplay;
+        }
+    }
+
+    /**
+     * Resizes the terminal to the size that the attached process writes its output for, so that connecting does not
+     * resize the process before the output that the backend replays is rendered. The terminal is fitted after it.
+     */
+    protected async resizeToProcessDimensions(terminalId: number): Promise<void> {
+        try {
+            const { dimensions } = await this.shellTerminalServer.getProcessInfo(terminalId);
+            if (dimensions) {
+                this.term.resize(dimensions.cols, dimensions.rows);
+                this.replayDimensions = dimensions;
+            }
+        } catch (error) {
+            this.logger.warn(`Failed to get the size of terminal ${terminalId}.`, error);
         }
     }
 
@@ -1031,7 +1085,20 @@ export class TerminalWidgetImpl extends TerminalWidget implements StatefulWidget
             `${terminalsPath}/${this.terminalId}`,
             (_path, connection) => {
                 connection.onMessage(e => {
-                    this.write(e().readString());
+                    const message = e();
+                    const data = message.readString();
+                    if (this.replayDimensions) {
+                        // The first message replays the output buffered before connecting, followed by the sizes it was produced for
+                        this.replayDimensions = undefined;
+                        const dimensions: { index: number, cols: number, rows: number }[] = [];
+                        for (let count = message.readUint32(); count > 0; count--) {
+                            dimensions.push({ index: message.readUint32(), cols: message.readUint32(), rows: message.readUint32() });
+                        }
+                        this.replay(data, dimensions);
+                    } else if (data) {
+                        // the first message is empty when nothing was buffered before connecting
+                        this.write(data);
+                    }
                 });
 
                 // Excludes the device status code emitted by Xterm.js
@@ -1048,6 +1115,12 @@ export class TerminalWidgetImpl extends TerminalWidget implements StatefulWidget
                 connection.onClose(() => {
                     disposable.dispose();
                     this.connectionClosed = true;
+                    if (this.replayDimensions) {
+                        // nothing is replayed on a closed connection, so the terminal is fitted without it
+                        this.replayDimensions = undefined;
+                        this.needsResize = true;
+                        this.update();
+                    }
                     if (this.waitingForConnectionCloseToDispose) {
                         this.finalizeAndDispose();
                     }
@@ -1116,6 +1189,9 @@ export class TerminalWidgetImpl extends TerminalWidget implements StatefulWidget
             renderService._handleIntersectionChange = replacement.bind(renderService);
         }
 
+        // the replayed output precedes the output that follows it
+        this.pendingReplay?.();
+        this.pendingReplay = undefined;
         if (this.initialData) {
             this.term.write(this.initialData);
         }
@@ -1221,14 +1297,21 @@ export class TerminalWidgetImpl extends TerminalWidget implements StatefulWidget
         if (this.isDisposed) {
             return;
         }
-        const geo = this.fitAddon.proposeDimensions();
-        if (geo) {
-            const cols = geo.cols;
-            const rows = geo.rows - 1; // subtract one row for margin
-            this.term.resize(cols, rows);
+        // Resize once the output written so far is parsed, as it was produced for the current size
+        this.term.write('', () => {
+            // A replay that is pending or being parsed fits the terminal once it is written
+            if (this.isDisposed || this.replayDimensions || this.replaying) {
+                return;
+            }
+            const geo = this.fitAddon.proposeDimensions();
+            if (geo) {
+                const cols = geo.cols;
+                const rows = geo.rows - 1; // subtract one row for margin
+                this.term.resize(cols, rows);
 
-            this.resizeTerminalProcess();
-        }
+                this.resizeTerminalProcess();
+            }
+        });
     }
 
     protected resizeTerminalProcess(): void {

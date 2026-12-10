@@ -183,8 +183,15 @@ export class TerminalProcess extends Process {
             });
         });
 
+        this.recordOutputDimensions(terminal.cols, terminal.rows);
         terminal.onData((data: string) => {
             ringBuffer.enq(data);
+            this.outputLength += data.length;
+            // Forget the sizes of output that the ring buffer no longer holds: it holds at most as many characters as bytes
+            const bufferedFrom = this.outputLength - ringBuffer.size();
+            while (this.outputDimensions.length > 1 && this.outputDimensions[1].outputLength <= bufferedFrom) {
+                this.outputDimensions.shift();
+            }
         });
 
         const inputStream = new Writable({
@@ -211,6 +218,59 @@ export class TerminalProcess extends Process {
 
     get arguments(): string[] {
         return this.options.args || [];
+    }
+
+    /**
+     * The size of the pseudo-terminal, which is the size that the process currently writes its output for.
+     * `undefined` if there is no pseudo-terminal with a known size.
+     */
+    get dimensions(): { cols: number, rows: number } | undefined {
+        if (this.terminal && this.terminal.cols > 0 && this.terminal.rows > 0) {
+            return { cols: this.terminal.cols, rows: this.terminal.rows };
+        }
+        return undefined;
+    }
+
+    /** The length of the output written so far. */
+    protected outputLength = 0;
+    /** The sizes of the pseudo-terminal, each with the length of the output written before it applied, oldest first. */
+    protected readonly outputDimensions: { outputLength: number, cols: number, rows: number }[] = [];
+
+    /** Records a size of the pseudo-terminal, which applies to the output written from now on. */
+    protected recordOutputDimensions(cols: number, rows: number): void {
+        if (!(cols > 0 && rows > 0)) {
+            return;
+        }
+        const last = this.outputDimensions[this.outputDimensions.length - 1];
+        if (last && last.cols === cols && last.rows === rows) {
+            return;
+        }
+        if (last && last.outputLength === this.outputLength) {
+            // no output was written at the size that this one replaces
+            this.outputDimensions.pop();
+        }
+        this.outputDimensions.push({ outputLength: this.outputLength, cols, rows });
+    }
+
+    /**
+     * The sizes that the latest output was produced for, so that it can be rendered as it was produced.
+     *
+     * @param length the length of the latest output, as read from the output stream up to the output written so far.
+     * @returns each size that applies to that output, with the index in it from which it applies, oldest first.
+     * The first one applies from the start, the last one is the current size. Empty if the size is not known.
+     */
+    getOutputDimensions(length: number): { index: number, cols: number, rows: number }[] {
+        const start = this.outputLength - length;
+        const result: { index: number, cols: number, rows: number }[] = [];
+        for (const { outputLength, cols, rows } of this.outputDimensions) {
+            const index = Math.max(0, outputLength - start);
+            if (result.length && result[result.length - 1].index === index) {
+                // superseded before any of that output was written
+                result.pop();
+            }
+            result.push({ index, cols, rows });
+        }
+        return result;
     }
 
     protected onTerminalExit(code: number | undefined, signal: string | undefined): void {
@@ -246,6 +306,7 @@ export class TerminalProcess extends Process {
             }
 
             this.terminal!.resize(cols, rows);
+            this.recordOutputDimensions(cols, rows);
         } catch (error) {
             // swallow error if the pty has already exited
             // see also https://github.com/microsoft/vscode/blob/a1c783c/src/vs/platform/terminal/node/terminalProcess.ts#L549

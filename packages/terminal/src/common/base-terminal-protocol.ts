@@ -20,6 +20,10 @@ import { Disposable } from '@theia/core';
 export interface TerminalProcessInfo {
     executable: string
     arguments: string[]
+    /**
+     * The size that the process currently writes its output for, if known.
+     */
+    dimensions?: { cols: number, rows: number }
 }
 
 export interface IBaseTerminalServerOptions { }
