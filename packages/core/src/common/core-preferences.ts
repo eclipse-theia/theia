@@ -207,6 +207,14 @@ export const corePreferenceSchema: PreferenceSchema = {
             description: nls.localize('theia/core/http/proxySupport', 'Use the proxy support for extensions.'),
             scope: PreferenceScope.User
         },
+        'http.noProxy': {
+            type: 'array',
+            items: { type: 'string' },
+            description: nls.localize('theia/core/http/noProxy', 'Specifies domain names for which proxy settings should be ignored for HTTP/HTTPS requests. ' +
+                'When set, the `no_proxy` and `NO_PROXY` environment variables are ignored.'),
+            default: [],
+            scope: PreferenceScope.User
+        },
         'http.systemCertificates': {
             type: 'boolean',
             default: true,

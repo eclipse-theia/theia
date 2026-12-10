@@ -121,6 +121,8 @@ export interface RequestConfiguration {
     strictSSL?: boolean;
     /** Whether to trust the CA certificates of the operating system in addition to Node's default ones. */
     systemCertificates?: boolean;
+    /** Hosts that bypass the proxy. If set, the `no_proxy` and `NO_PROXY` environment variables are ignored. */
+    noProxy?: string[];
 }
 export interface RequestService {
     configure(config: RequestConfiguration): Promise<void>;
