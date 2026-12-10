@@ -145,8 +145,8 @@ export namespace PreferenceUtils {
      * Recursively merges the values of `target` into `source` and returns the merged result.
      *
      * Note the direction: `source` is the accumulator that is mutated and returned, while the
-     * values of `target` take precedence for conflicting primitive values. Nested objects are
-     * merged recursively and arrays are concatenated (`source` entries first, then `target`).
+     * values of `target` take precedence for conflicting values. Nested objects are merged
+     * recursively, and any other value, including an array, replaces the one in `source`, as in VS Code.
      * If `source` is not a JSON object, a deep copy of `target` is returned instead.
      *
      * Only own properties are considered and reserved keys are ignored, so merged results are
@@ -172,9 +172,6 @@ export namespace PreferenceUtils {
                 const sourceValue = source[key];
                 if (JSONExt.isObject(sourceValue) && JSONExt.isObject(value)) {
                     merge(sourceValue, value);
-                    continue;
-                } else if (JSONExt.isArray(sourceValue) && JSONExt.isArray(value)) {
-                    source[key] = [...JSONExt.deepCopy(sourceValue), ...JSONExt.deepCopy(value)];
                     continue;
                 }
             }
