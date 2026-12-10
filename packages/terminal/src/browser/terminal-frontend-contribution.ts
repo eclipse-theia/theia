@@ -41,9 +41,10 @@ import { ClipboardService } from '@theia/core/lib/browser/clipboard-service';
 import { TabBarToolbarContribution, TabBarToolbarRegistry } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
 import { TERMINAL_WIDGET_FACTORY_ID, TerminalWidgetFactoryOptions, TerminalWidgetImpl, nextTerminalCreationToken } from './terminal-widget-impl.js';
 import { TerminalService } from './base/terminal-service.js';
-import { TerminalWidgetOptions, TerminalWidget } from './base/terminal-widget.js';
+import { TerminalWidgetOptions, TerminalWidget, TerminalBlock, TerminalBlockBoundary } from './base/terminal-widget.js';
 import {
-    ContributedTerminalProfileStore, NULL_PROFILE, TerminalProfile, TerminalProfileService, TerminalProfileStore, UserTerminalProfileStore
+    ContributedTerminalProfileStore, NULL_PROFILE, TerminalProfile,
+    TerminalProfileService, TerminalProfileStore, UserTerminalProfileStore
 } from './terminal-profile-service.js';
 import { UriAwareCommandHandler } from '@theia/core/lib/common/uri-command-handler';
 import { ShellTerminalServerProxy } from '../common/shell-terminal-protocol.js';
@@ -57,7 +58,7 @@ import { FileStat } from '@theia/filesystem/lib/common/files';
 import { TerminalCopyOnSelectionHandler } from './terminal-copy-on-selection-handler.js';
 import { TerminalWatcher } from '../common/terminal-watcher.js';
 import { nls } from '@theia/core/lib/common/nls';
-import { Profiles, terminalAnsiColorMap, TerminalPreferences } from '../common/terminal-preferences.js';
+import { Profiles, TerminalPreferences } from '../common/terminal-preferences.js';
 import { ShellTerminalProfile } from './shell-terminal-profile.js';
 import { VariableResolverService } from '@theia/variable-resolver/lib/browser';
 import { Color } from '@theia/core/lib/common/color';
@@ -79,6 +80,11 @@ export namespace TerminalMenus {
     export const TERMINAL_CONTRIBUTIONS = [...TERMINAL_CONTEXT_MENU, '5_terminal_contributions'];
 
     export const TERMINAL_TITLE_CONTRIBUTIONS = [...SHELL_TABBAR_CONTEXT_MENU, 'terminal_title_contributions'];
+
+    export const TERMINAL_BLOCK_ACTIONS = ['terminal-block-menu'];
+    export const TERMINAL_BLOCK_COPY_ACTIONS = [...TERMINAL_BLOCK_ACTIONS, '1_copy'];
+    export const TERMINAL_BLOCK_SCROLL_ACTIONS = [...TERMINAL_BLOCK_ACTIONS, '2_scroll'];
+    export const TERMINAL_BLOCK_AI_ACTIONS = [...TERMINAL_BLOCK_ACTIONS, '3_ai'];
 }
 
 export namespace TerminalCommands {
@@ -194,6 +200,36 @@ export namespace TerminalCommands {
         category: CommonCommands.VIEW_CATEGORY,
         label: 'Show All Opened Terminals'
     });
+
+    export const TERMINAL_BLOCK_COPY_ALL = Command.toDefaultLocalizedCommand({
+        id: 'terminal:block:copyAll',
+        category: TERMINAL_CATEGORY,
+        label: 'Copy Command and Output'
+    });
+
+    export const TERMINAL_BLOCK_COPY_COMMAND = Command.toDefaultLocalizedCommand({
+        id: 'terminal:block:copyCommand',
+        category: TERMINAL_CATEGORY,
+        label: 'Copy Command'
+    });
+
+    export const TERMINAL_BLOCK_COPY_OUTPUT = Command.toDefaultLocalizedCommand({
+        id: 'terminal:block:copyOutput',
+        category: TERMINAL_CATEGORY,
+        label: 'Copy Output'
+    });
+
+    export const TERMINAL_BLOCK_SCROLL_TO_TOP = Command.toLocalizedCommand({
+        id: 'terminal:block:scrollToTop',
+        category: TERMINAL_CATEGORY,
+        label: 'Scroll to Top of Block'
+    }, 'theia/terminal/scrollBlockTop');
+
+    export const TERMINAL_BLOCK_SCROLL_TO_BOTTOM = Command.toLocalizedCommand({
+        id: 'terminal:block:scrollToBottom',
+        category: TERMINAL_CATEGORY,
+        label: 'Scroll to Bottom of Block'
+    }, 'theia/terminal/scrollBlockBottom');
 }
 
 const ENVIRONMENT_VARIABLE_COLLECTIONS_KEY = 'terminal.integrated.environmentVariableCollections';
@@ -340,8 +376,20 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
         });
     }
 
-    async initializeLayout(): Promise<void> {
-        await this.preferenceService.ready;
+    initializeLayout(): void {
+        // The default layout includes a terminal in the collapsed bottom panel. The user cannot see it
+        // until the panel is expanded, so neither the preferences nor the terminal itself are awaited
+        // here: that would delay the reveal of the workbench by the start of a shell process.
+        this.preferenceService.ready
+            .then(() => this.addDefaultLayoutTerminal())
+            .catch(error => this.logger.error('Failed to initialize terminal in default layout', error));
+    }
+
+    /**
+     * Add the terminal of the default layout to the bottom panel, unless the terminals are grouped
+     * in the terminal manager view. The terminal process is started once the terminal is shown.
+     */
+    protected async addDefaultLayoutTerminal(): Promise<void> {
         // `terminal.grouping.mode` is defined in @theia/terminal-manager, which this package
         // cannot depend on. Reading via generic PreferenceService; undefined safely
         // falls through to standard terminal behavior.
@@ -349,17 +397,11 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
         if (groupingMode === 'tree') {
             return;
         }
-        try {
-            const termWidget = await this.newTerminal({});
-            // Use shell.addWidget directly (not this.open()) to add the terminal
-            // to the bottom panel without expanding it on startup.
-            this.shell.addWidget(termWidget, { area: 'bottom' });
-            // The terminal's process starts once the trust of the workspace is known, and the backend starts it
-            // once the login shell environment is known. The layout does not wait for either.
-            termWidget.start().catch(error => this.logger.error('Failed to start the terminal of the default layout', error));
-        } catch (error) {
-            this.logger.error('Failed to initialize terminal in default layout', error);
-        }
+        const termWidget = await this.newTerminal({});
+        // Use shell.addWidget directly (not this.open()) to add the terminal
+        // to the bottom panel without expanding it on startup.
+        this.shell.addWidget(termWidget, { area: 'bottom' });
+        termWidget.startWhenShown();
     }
 
     /**
@@ -755,6 +797,46 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
                 }
             }
         });
+        commands.registerCommand(TerminalCommands.TERMINAL_BLOCK_COPY_ALL, {
+            execute: (block: TerminalBlock) => {
+                if (block) {
+                    this.clipboardService.writeText(`${block.command}\n${block.output}`);
+                }
+            },
+            isVisible: (block: TerminalBlock) => !!block
+        });
+        commands.registerCommand(TerminalCommands.TERMINAL_BLOCK_COPY_COMMAND, {
+            execute: (block: TerminalBlock) => {
+                if (block) {
+                    this.clipboardService.writeText(block.command);
+                }
+            },
+            isVisible: (block: TerminalBlock) => !!block && !!block.command
+        });
+        commands.registerCommand(TerminalCommands.TERMINAL_BLOCK_COPY_OUTPUT, {
+            execute: (block: TerminalBlock) => {
+                if (block) {
+                    this.clipboardService.writeText(block.output);
+                }
+            },
+            isVisible: (block: TerminalBlock) => !!block && (block.output?.length ?? 0) > 0
+        });
+        commands.registerCommand(TerminalCommands.TERMINAL_BLOCK_SCROLL_TO_TOP, {
+            execute: (block: TerminalBlock, terminal: TerminalWidget) => {
+                if (terminal instanceof TerminalWidget && block) {
+                    terminal.scrollToBlockBoundary(block, TerminalBlockBoundary.Top);
+                }
+            },
+            isVisible: (block: TerminalBlock) => !!block && (block.output?.length ?? 0) > 0
+        });
+        commands.registerCommand(TerminalCommands.TERMINAL_BLOCK_SCROLL_TO_BOTTOM, {
+            execute: (block: TerminalBlock, terminal: TerminalWidget) => {
+                if (terminal instanceof TerminalWidget && block) {
+                    terminal.scrollToBlockBoundary(block, TerminalBlockBoundary.Bottom);
+                }
+            },
+            isVisible: (block: TerminalBlock) => !!block && (block.output?.length ?? 0) > 0
+        });
         commands.registerCommand(TerminalCommands.COPY_TERMINAL_SELECTION, {
             isEnabled: () => !!this.getCopySourceTerminal(),
             execute: () => {
@@ -884,6 +966,27 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
         menus.registerSubmenu(TerminalMenus.TERMINAL_CONTRIBUTIONS, '');
 
         menus.registerSubmenu(TerminalMenus.TERMINAL_TITLE_CONTRIBUTIONS, '', { when: 'isTerminalTab' });
+
+        menus.registerMenuAction(TerminalMenus.TERMINAL_BLOCK_COPY_ACTIONS, {
+            commandId: TerminalCommands.TERMINAL_BLOCK_COPY_ALL.id,
+            order: '1'
+        });
+        menus.registerMenuAction(TerminalMenus.TERMINAL_BLOCK_COPY_ACTIONS, {
+            commandId: TerminalCommands.TERMINAL_BLOCK_COPY_COMMAND.id,
+            order: '2'
+        });
+        menus.registerMenuAction(TerminalMenus.TERMINAL_BLOCK_COPY_ACTIONS, {
+            commandId: TerminalCommands.TERMINAL_BLOCK_COPY_OUTPUT.id,
+            order: '3'
+        });
+        menus.registerMenuAction(TerminalMenus.TERMINAL_BLOCK_SCROLL_ACTIONS, {
+            commandId: TerminalCommands.TERMINAL_BLOCK_SCROLL_TO_TOP.id,
+            order: '1'
+        });
+        menus.registerMenuAction(TerminalMenus.TERMINAL_BLOCK_SCROLL_ACTIONS, {
+            commandId: TerminalCommands.TERMINAL_BLOCK_SCROLL_TO_BOTTOM.id,
+            order: '2'
+        });
     }
 
     registerToolbarItems(toolbar: TabBarToolbarRegistry): void {
@@ -1195,26 +1298,7 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
      * It should be aligned with https://code.visualstudio.com/api/references/theme-color#integrated-terminal-colors
      */
     registerColors(colors: ColorRegistry): void {
-        colors.register({
-            id: 'terminal.background',
-            defaults: {
-                dark: 'panel.background',
-                light: 'panel.background',
-                hcDark: 'panel.background',
-                hcLight: 'panel.background'
-            },
-            description: nls.localizeByDefault('The background color of the terminal, this allows coloring the terminal differently to the panel.')
-        });
-        colors.register({
-            id: 'terminal.foreground',
-            defaults: {
-                light: '#333333',
-                dark: '#CCCCCC',
-                hcDark: '#FFFFFF',
-                hcLight: '#292929'
-            },
-            description: nls.localizeByDefault('The foreground color of the terminal.')
-        });
+        // `terminal.background`, `terminal.foreground` and the ANSI colors are registered in core.
         colors.register({
             id: 'terminalCursor.foreground',
             description: nls.localizeByDefault('The foreground color of the terminal cursor.')
@@ -1264,15 +1348,5 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
             },
             description: nls.localizeByDefault('The color of the border that separates split panes within the terminal. This defaults to panel.border.')
         });
-        // eslint-disable-next-line guard-for-in
-        for (const id in terminalAnsiColorMap) {
-            const entry = terminalAnsiColorMap[id];
-            const colorName = id.substring(13);
-            colors.register({
-                id,
-                defaults: entry.defaults,
-                description: nls.localizeByDefault("'{0}' ANSI color in the terminal.", colorName)
-            });
-        }
     }
 }

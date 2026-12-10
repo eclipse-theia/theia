@@ -21,6 +21,7 @@ import { ChatAgent, ChatAgentRecommendationService } from '@theia/ai-chat/lib/co
 import { Agent, AIVariableContribution, bindToolProvider } from '@theia/ai-core/lib/common';
 import { ArchitectAgent } from './architect-agent.js';
 import { CoderAgent } from './coder-agent.js';
+import { TheiaAgent } from './theia-agent.js';
 import { SummarizeSessionCommandContribution } from './summarize-session-command-contribution.js';
 import {
     AccessibleRootContribution,
@@ -150,6 +151,7 @@ import { PRReviewCapabilityContribution } from './review/pr-review-capability-co
 import { PerspectiveContribution } from '@theia/core/lib/browser/perspective-service';
 import { AIFirstPerspectiveContribution } from './ai-first-perspective-contribution.js';
 import { ChatSessionListService } from './chat-session-list-service.js';
+import { ChatSessionListRenderer } from './chat-session-list-renderer.js';
 import { AISessionsWidget } from './ai-sessions-widget.js';
 import { AISessionsViewContribution } from './ai-sessions-view-contribution.js';
 import { CommitMessageAgent } from './commit-message-agent.js';
@@ -180,6 +182,10 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     bind(CoderAgent).toSelf().inSingletonScope();
     bind(Agent).toService(CoderAgent);
     bind(ChatAgent).toService(CoderAgent);
+
+    bind(TheiaAgent).toSelf().inSingletonScope();
+    bind(Agent).toService(TheiaAgent);
+    bind(ChatAgent).toService(TheiaAgent);
 
     bind(AgentsMdAgent).toSelf().inSingletonScope();
     bind(Agent).toService(AgentsMdAgent);
@@ -226,6 +232,7 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     bind(ChatAgent).toService(PRReviewAgent);
 
     bind(ChatSessionListService).toSelf().inSingletonScope();
+    bind(ChatSessionListRenderer).toSelf().inSingletonScope();
 
     bind(WalkthroughProvider).to(AiGettingStartedWalkthroughProvider).inSingletonScope();
     bind(CommandContribution).to(AiGettingStartedContribution).inSingletonScope();
