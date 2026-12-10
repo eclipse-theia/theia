@@ -22,12 +22,6 @@ import { shouldBypassProxy } from '../common/proxy-util.js';
  * a configurable undici request timeout. Returns `undefined` if neither a proxy nor a timeout is
  * configured (in which case the global `fetch` with its defaults should be used).
  *
- * By default undici aborts a request if no response headers arrive within 300s (`headersTimeout`)
- * or if the gap between body chunks exceeds 300s (`bodyTimeout`), surfacing an opaque
- * `TypeError: fetch failed`. Local model servers (e.g. Ollama) can legitimately take longer than
- * that to cold-load a large model before emitting the first byte, so callers can raise or disable
- * the timeout via `requestTimeout`.
- *
  * @param proxyUrl - The proxy URL to use, or `undefined` for no proxy.
  * @param requestTimeout - The undici `headersTimeout`/`bodyTimeout` in milliseconds. `0` disables
  * the timeout entirely. When `undefined`, undici's defaults apply.

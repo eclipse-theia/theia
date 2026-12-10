@@ -36,8 +36,7 @@ import {
     LanguageModelRequest,
     LanguageModelStatus,
     LanguageModelTextResponse,
-    UserRequest,
-    extractErrorMessageWithCause
+    UserRequest
 } from '@theia/ai-core';
 import { CancellationToken, ILogger } from '@theia/core';
 import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
@@ -174,21 +173,13 @@ export class OllamaModel implements LanguageModel {
         cancellation?: CancellationToken,
         reasoning?: ReasoningSettings
     ): Promise<LanguageModelStreamResponse> {
-        let responseStream;
-        try {
-            const supportsThinking = await this.checkThinkingSupport(ollama, chatRequest.model);
-            const thinkParam = supportsThinking ? this.getThinkingParameter(reasoning, chatRequest.model) : false;
-            responseStream = await ollama.chat({
-                ...chatRequest,
-                stream: true,
-                think: thinkParam
-            });
-        } catch (error) {
-            this.logger.error('Error in Ollama streaming:', error.message);
-            // Flatten the `cause` chain, which is lost over RPC (see extractErrorMessageWithCause).
-            const errorMessage = error instanceof Error ? extractErrorMessageWithCause(error) : 'Unknown error occurred';
-            throw new Error(`Ollama API request failed: ${errorMessage}`);
-        }
+        const supportsThinking = await this.checkThinkingSupport(ollama, chatRequest.model);
+        const thinkParam = supportsThinking ? this.getThinkingParameter(reasoning, chatRequest.model) : false;
+        const responseStream = await ollama.chat({
+            ...chatRequest,
+            stream: true,
+            think: thinkParam
+        });
 
         cancellation?.onCancellationRequested(() => {
             responseStream.abort();
@@ -268,9 +259,7 @@ export class OllamaModel implements LanguageModel {
                     }
                 } catch (error) {
                     that.logger.error('Error in Ollama streaming:', error.message);
-                    // Flatten the `cause` chain, which is lost over RPC (see extractErrorMessageWithCause).
-                    const errorMessage = error instanceof Error ? extractErrorMessageWithCause(error) : 'Unknown error occurred';
-                    throw new Error(`Ollama API request failed: ${errorMessage}`);
+                    throw error;
                 }
             }
         };
@@ -402,8 +391,7 @@ export class OllamaModel implements LanguageModel {
             return result;
         } catch (error) {
             this.logger.error('Error in ollama call:', error.message);
-            const errorMessage = error instanceof Error ? extractErrorMessageWithCause(error) : 'Unknown error occurred';
-            throw new Error(`Ollama API request failed: ${errorMessage}`);
+            throw error;
         }
     }
 
@@ -466,9 +454,6 @@ export class OllamaModel implements LanguageModel {
         if (!host) {
             throw new Error('Please provide OLLAMA_HOST in preferences or via environment variable');
         }
-        // Reuse the existing proxy-aware fetch (and its undici connection pool) unless the relevant
-        // configuration changed, so that a fresh Agent is not created per request. The Ollama client
-        // is cheap, so it is created per request around the cached fetch.
         if (!this.proxyFetch
             || this.proxyFetchConfig?.proxy !== this.proxy
             || this.proxyFetchConfig?.requestTimeout !== this.requestTimeout) {
