@@ -39,7 +39,7 @@ function bytesOrTextToString(obj: IRgBytesOrText): string {
         obj.text;
 }
 
-type IRgMessage = IRgMatch | IRgBegin | IRgEnd | IRgSummary;
+type IRgMessage = IRgMatch | IRgBegin | IRgEnd;
 
 interface IRgMatch {
     type: 'match';
@@ -323,15 +323,18 @@ export class RipgrepSearchInWorkspaceServer implements SearchInWorkspaceServer {
                 const lineBuf = databuf.slice(0, eolIdx);
                 databuf = databuf.slice(eolIdx + 1);
 
-                const obj = JSON.parse(lineBuf) as IRgMessage;
                 if (options.countOnly) {
                     // ripgrep sends its summary only when the search completes. Unlike `--count-matches`, it counts
                     // the matches in a file before binary data, like the matches that a search reports.
-                    if (obj.type === 'summary') {
-                        matchCount = obj.data.stats.matches;
+                    // Only the summary is parsed: the text of other messages cannot contain `"type":"summary"`,
+                    // since JSON escapes the quotes in strings.
+                    if (lineBuf.includes('"type":"summary"')) {
+                        matchCount = (JSON.parse(lineBuf) as IRgSummary).data.stats.matches;
                     }
                     continue;
                 }
+
+                const obj = JSON.parse(lineBuf) as IRgMessage;
                 if (obj.type === 'begin') {
                     const file = bytesOrTextToString(obj.data.path);
                     if (file) {
