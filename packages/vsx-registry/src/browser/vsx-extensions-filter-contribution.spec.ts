@@ -232,7 +232,22 @@ describe('VSXExtensionsFilterContribution menu registration', () => {
         expect(modeEntries.map(e => e.commandId)).to.deep.equal([
             'vsxExtensions.filterByMode:installed',
             'vsxExtensions.filterByMode:builtin',
-            'vsxExtensions.filterByMode:recommended'
+            'vsxExtensions.filterByMode:recommended',
+            'vsxExtensions.filterByMode:outdated'
         ]);
+    });
+
+    it('registers a Show Outdated mode entry', () => {
+        const { contribution, searchModel } = buildContribution();
+        const commands = new FakeCommandRegistry();
+        const menus = new FakeMenuRegistry();
+        contribution.registerCommands(commands as unknown as CommandRegistry);
+        contribution.registerMenus(menus as unknown as MenuModelRegistry);
+
+        commands.commands.get('vsxExtensions.filterByMode:outdated')?.execute();
+
+        expect(searchModel.query).to.equal('@outdated');
+        const modeEntries = menus.menus.get('vsx-extensions-filter-by-type-context-menu/2_modes') ?? [];
+        expect(modeEntries.find(e => e.commandId === 'vsxExtensions.filterByMode:outdated')?.label).to.equal('Show Outdated');
     });
 });

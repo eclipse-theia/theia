@@ -129,6 +129,18 @@ describe('VSXRegistryServiceImpl', () => {
             expect(mockFilter.findLatestCompatibleExtension.calledOnce).to.be.true;
         });
 
+        it('should forward find options to the filter', async () => {
+            mockFilter.findLatestCompatibleExtension.resolves(undefined);
+            const query = { extensionId: 'publisher.test', includeAllVersions: true };
+            const options = { includePreRelease: false };
+
+            await service.findLatestCompatibleExtension(query, options);
+
+            expect(mockFilter.findLatestCompatibleExtension.calledOnce).to.be.true;
+            expect(mockFilter.findLatestCompatibleExtension.firstCall.args[0]).to.equal(query);
+            expect(mockFilter.findLatestCompatibleExtension.firstCall.args[1]).to.equal(options);
+        });
+
         it('should return undefined when no compatible extension exists', async () => {
             mockFilter.findLatestCompatibleExtension.resolves(undefined);
 

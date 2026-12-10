@@ -18,6 +18,7 @@ import '../../src/browser/style/index.css';
 
 import { ContainerModule } from '@theia/core/shared/inversify';
 import { CommandContribution, MenuContribution } from '@theia/core/lib/common';
+import { TabBarDecorator } from '@theia/core/lib/browser/shell/tab-bar-decorator';
 import {
     WidgetFactory, bindViewContribution, FrontendApplicationContribution, ViewContainerIdentifier, OpenHandler, WidgetManager, WebSocketConnectionProvider,
     WidgetStatusBarContribution,
@@ -29,6 +30,10 @@ import { VSXExtensionsViewContainer } from './vsx-extensions-view-container.js';
 import { VSXExtensionsContribution } from './vsx-extensions-contribution.js';
 import { VSXExtensionsSearchBar } from './vsx-extensions-search-bar.js';
 import { VSXExtensionsModel } from './vsx-extensions-model.js';
+import { VSXExtensionsUpdateService } from './vsx-extensions-update-service.js';
+import { VSXExtensionsUpdateServiceImpl } from './vsx-extensions-update-service-impl.js';
+import { VSXExtensionsUpdateContribution } from './vsx-extensions-update-contribution.js';
+import { VSXExtensionsTabBarDecorator } from './vsx-extensions-tab-bar-decorator.js';
 import { ColorContribution } from '@theia/core/lib/browser/color-application-contribution';
 import { bindRootContributionProvider } from '@theia/core/lib/common/contribution-provider';
 import { FuzzySearch } from '@theia/core/lib/common/fuzzy-search';
@@ -64,6 +69,8 @@ export default new ContainerModule((bind, unbind, isBound, rebind) => {
         return child.get(VSXExtension);
     });
     bind(VSXExtensionsModel).toSelf().inSingletonScope();
+    bind(VSXExtensionsUpdateServiceImpl).toSelf().inSingletonScope();
+    bind(VSXExtensionsUpdateService).toService(VSXExtensionsUpdateServiceImpl);
 
     bind(VSXRegistryService)
         .toDynamicValue(ctx => ServiceConnectionProvider.createProxy<VSXRegistryService>(ctx.container, VSX_REGISTRY_SERVICE_PATH))
@@ -103,6 +110,7 @@ export default new ContainerModule((bind, unbind, isBound, rebind) => {
                 VSXExtensionsSourceOptions.SEARCH_RESULT,
                 VSXExtensionsSourceOptions.RECOMMENDED,
                 VSXExtensionsSourceOptions.INSTALLED,
+                VSXExtensionsSourceOptions.OUTDATED,
                 VSXExtensionsSourceOptions.BUILT_IN,
             ]) {
                 const widget = await widgetManager.getOrCreateWidget(VSXExtensionsWidget.ID, { id });
@@ -125,6 +133,12 @@ export default new ContainerModule((bind, unbind, isBound, rebind) => {
     bindViewContribution(bind, VSXExtensionsContribution);
     bind(FrontendApplicationContribution).toService(VSXExtensionsContribution);
     bind(ColorContribution).toService(VSXExtensionsContribution);
+
+    bind(VSXExtensionsUpdateContribution).toSelf().inSingletonScope();
+    bind(FrontendApplicationContribution).toService(VSXExtensionsUpdateContribution);
+
+    bind(VSXExtensionsTabBarDecorator).toSelf().inSingletonScope();
+    bind(TabBarDecorator).toService(VSXExtensionsTabBarDecorator);
 
     // Extensions view contribution provider: any package can bind an `ExtensionsSourceContribution`
     // to surface its artifact type (extensions, MCP servers, future skills, ...) in this view.
