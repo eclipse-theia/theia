@@ -101,7 +101,7 @@ export class SomeClass {
   - `react/jsx-dev-runtime` (from [`react@^19.0.0`](https://www.npmjs.com/package/react))
   - `react/jsx-runtime` (from [`react@^19.0.0`](https://www.npmjs.com/package/react))
   - `react` (from [`react@^19.0.0`](https://www.npmjs.com/package/react))
-  - `vscode-languageserver-protocol` (from [`vscode-languageserver-protocol@3.18.2`](https://www.npmjs.com/package/vscode-languageserver-protocol/v/3.18.2))
+  - `vscode-languageserver-protocol` (from [`vscode-languageserver-protocol@3.18.7`](https://www.npmjs.com/package/vscode-languageserver-protocol/v/3.18.7))
   - `vscode-uri` (from [`vscode-uri@3.0.8`](https://www.npmjs.com/package/vscode-uri/v/3.0.8))
   - `@parcel/watcher` (from [`@parcel/watcher@^2.6.0`](https://www.npmjs.com/package/@parcel/watcher))
   - `dompurify` (from [`dompurify@^3.4.18`](https://www.npmjs.com/package/dompurify))

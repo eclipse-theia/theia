@@ -171,9 +171,9 @@ If you worked around the ripgrep problem by overriding the `@vscode/ripgrep` rep
 
 ### v1.78.0
 
-#### LSP upgraded to `vscode-languageserver-protocol` 3.18.2
+#### LSP upgraded to `vscode-languageserver-protocol` 3.18.7
 
-Theia now depends on `vscode-languageserver-protocol` 3.18.2 (pulling `vscode-languageserver-types` 3.18.0 and `vscode-jsonrpc` 9.0.1), re-exported as `@theia/core/shared/vscode-languageserver-protocol`.
+Theia now depends on `vscode-languageserver-protocol` 3.18.7 (pulling `vscode-languageserver-types` 3.18.6 and `vscode-jsonrpc` 10.0.2), re-exported as `@theia/core/shared/vscode-languageserver-protocol`.
 
 `Diagnostic.message` is now `string | MarkupContent`, so code that treats the message as a plain string no longer compiles. Use the accessor added in 3.18:
 
