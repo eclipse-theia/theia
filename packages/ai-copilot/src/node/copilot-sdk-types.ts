@@ -116,6 +116,22 @@ export interface ToolInvocation {
     arguments: unknown;
 }
 
+export interface ToolBinaryResult {
+    data: string;
+    mimeType: string;
+    type: 'image' | 'resource';
+    description?: string;
+}
+
+export interface ToolResultObject {
+    textResultForLlm: string;
+    binaryResultsForLlm?: ToolBinaryResult[];
+    resultType: 'success' | 'failure' | 'rejected' | 'denied' | 'timeout';
+    error?: string;
+}
+
+export type ToolResult = string | ToolResultObject;
+
 export type ToolHandler = (args: unknown, invocation: ToolInvocation) => Promise<unknown> | unknown;
 
 /** A tool declared to the runtime. `parameters` also accepts a Zod schema upstream. */

@@ -33,6 +33,7 @@ import {
     ToolRequestParametersProperties,
     ImageContent,
     formatToolCallContentForModel,
+    getToolCallImageResults,
     LanguageModelRequest,
     LanguageModelStatus,
     LanguageModelTextResponse,
@@ -432,11 +433,13 @@ export class OllamaModel implements LanguageModel {
             const outcome = results[index];
             const funcResult = outcome.notFound
                 ? 'error: Tool not found'
-                : typeof outcome.result === 'string' ? outcome.result : JSON.stringify(outcome.result);
+                : formatToolCallContentForModel(outcome.result);
+            const images = getToolCallImageResults(outcome.result);
 
             chatRequest.messages.push({
                 role: 'tool',
                 content: `Tool call ${call.function!.name} returned: ${String(funcResult)}`,
+                images: images.length > 0 ? images.map(image => image.base64data) : undefined
             });
 
             // update tool call message
@@ -537,6 +540,10 @@ export class OllamaModel implements LanguageModel {
             result.tool_calls = [{ function: { name: message.name, arguments: message.input as Record<string, unknown> } }];
         } else if (LanguageModelMessage.isToolResultMessage(message)) {
             result.content = `Tool call ${message.name} returned: ${formatToolCallContentForModel(message.content)}`;
+            const images = getToolCallImageResults(message.content);
+            if (images.length > 0) {
+                result.images = images.map(image => image.base64data);
+            }
         } else if (LanguageModelMessage.isThinkingMessage(message)) {
             result.thinking = message.thinking;
         } else if (LanguageModelMessage.isImageMessage(message) && ImageContent.isBase64(message.image)) {
