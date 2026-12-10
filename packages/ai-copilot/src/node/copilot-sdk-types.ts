@@ -128,7 +128,7 @@ export interface ToolResultObject {
 
 export type ToolResult = string | ToolResultObject;
 
-export type ToolHandler = (args: unknown, invocation: ToolInvocation) => Promise<ToolResult | unknown> | ToolResult | unknown;
+export type ToolHandler = (args: unknown, invocation: ToolInvocation) => Promise<unknown> | unknown;
 
 /** A tool declared to the runtime. `parameters` also accepts a Zod schema upstream. */
 export interface Tool {

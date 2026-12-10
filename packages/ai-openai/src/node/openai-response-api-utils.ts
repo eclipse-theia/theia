@@ -58,11 +58,12 @@ export const OPENAI_FUNCTION_CALL_REASONING_DATA_KEY = 'openAiFunctionCallReason
 
 function toFunctionCallOutput(result: ToolCallResult): string | ResponseFunctionCallOutputItemList {
     const images = getToolCallImageResults(result);
+    const text = formatToolCallContentForModel(result) ?? '';
     if (images.length === 0) {
-        return typeof result === 'string' ? result : JSON.stringify(result) ?? '';
+        return text;
     }
     return [
-        { type: 'input_text', text: formatToolCallContentForModel(result) },
+        { type: 'input_text', text },
         ...images.map(image => ({
             type: 'input_image' as const,
             image_url: `data:${image.mimeType};base64,${image.base64data}`

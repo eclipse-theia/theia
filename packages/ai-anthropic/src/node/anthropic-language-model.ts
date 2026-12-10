@@ -294,8 +294,10 @@ function toAnthropicRole(message: LanguageModelMessage): 'user' | 'assistant' {
 
 function formatToolCallResult(result: ToolCallResult): ToolResultBlockParam['content'] {
     if (isToolCallContent(result)) {
+        const text = formatToolCallContentForModel(result);
         return [
-            { type: 'text', text: formatToolCallContentForModel(result) },
+            // Anthropic rejects empty text blocks.
+            ...(text ? [{ type: 'text' as const, text }] : []),
             ...getToolCallImageResults(result).map<ImageBlockParam>(image => ({
                 type: 'image',
                 source: { type: 'base64', data: image.base64data, media_type: mimeTypeToMediaType(image.mimeType) }

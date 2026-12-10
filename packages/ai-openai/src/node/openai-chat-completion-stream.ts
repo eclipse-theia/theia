@@ -20,6 +20,7 @@ import { inject, injectable, named, postConstruct } from '@theia/core/shared/inv
 import { OpenAI } from 'openai';
 import { AbstractStreamingResponseIterator } from './streaming-response-iterator.js';
 import { OpenAiStreamingRetry } from './openai-streaming-retry.js';
+import { OpenAiModelUtils } from './openai-model-utils.js';
 import {
     ChatCompletionAssistantMessageParam,
     ChatCompletionChunk,
@@ -81,6 +82,9 @@ export class ChatCompletionStreamingAsyncIterator extends AbstractStreamingRespo
 
     @inject(OpenAiStreamingRetry)
     protected readonly streamingRetry: OpenAiStreamingRetry;
+
+    @inject(OpenAiModelUtils)
+    protected readonly modelUtils: OpenAiModelUtils;
 
     @inject(ILogger) @named('ai-openai:ChatCompletionStreamingAsyncIterator')
     protected readonly logger: ILogger;
@@ -265,13 +269,7 @@ export class ChatCompletionStreamingAsyncIterator extends AbstractStreamingRespo
         }
         const images = results.flatMap(result => getToolCallImageResults(result.result));
         if (images.length > 0) {
-            this.messages.push({
-                role: 'user',
-                content: images.map(image => ({
-                    type: 'image_url',
-                    image_url: { url: `data:${image.mimeType};base64,${image.base64data}` }
-                }))
-            });
+            this.messages.push(this.modelUtils.createToolResultImageMessage(images));
         }
     }
 
