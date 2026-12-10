@@ -17,9 +17,9 @@
 import { Minimatch } from 'minimatch';
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { AsyncSubscription } from '@theia/core/shared/@parcel/watcher';
-import { WatchRequest, WatcherProvider } from '../../filesystem-watcher.js';
-import { FileSystemWatcherServiceImpl } from '../../filesystem-watcher-service-impl.js';
-import { ParcelFileSystemWatcherServerOptions, ParcelWatcher, ParcelWatcherExcludes, RecursiveWatcherProvider } from '../parcel-watcher.js';
+import { WatchRequest, WatcherProvider } from '../filesystem-watcher.js';
+import { FileSystemWatcherServiceImpl } from '../filesystem-watcher-service-impl.js';
+import { ParcelFileSystemWatcherServerOptions, ParcelWatcher, ParcelWatcherExcludes, RecursiveWatcherProvider } from '../parcel-watcher/parcel-watcher.js';
 
 /**
  * A {@link ParcelWatcher} whose disposal can be awaited up to and including the native
