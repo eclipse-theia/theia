@@ -22,6 +22,14 @@ import * as React from '@theia/core/shared/react';
 import '../../../src/browser/view/sample-extractable-view.css';
 
 const CUSTOM_THEME_STYLE_ID = 'sample-extractable-custom-theme';
+const CSS_IN_JS_STYLE_ID = 'sample-extractable-css-in-js';
+const COLOR_SCHEME_ATTRIBUTE = 'data-sample-extractable-color-scheme';
+const CSS_IN_JS_RULES = [
+    ':root { --sample-extractable-badge-background: #1976d2; --sample-extractable-badge-foreground: #ffffff; }',
+    `[${COLOR_SCHEME_ATTRIBUTE}="dark"] { --sample-extractable-badge-background: #90caf9; --sample-extractable-badge-foreground: #000000; }`,
+    '.sample-extractable-badge { display: inline-block; margin-top: 20px; padding: 4px 12px; border-radius: 16px; text-transform: none; '
+    + 'background-color: var(--sample-extractable-badge-background); color: var(--sample-extractable-badge-foreground); }'
+];
 
 /**
  * A sample extractable widget that demonstrates dynamic CSS injection
@@ -84,6 +92,37 @@ export class SampleExtractableView extends ReactWidget implements ExtractableWid
         this.update();
     }
 
+    /**
+     * Injects styles like CSS-in-JS libraries do in production builds: an empty `<style>` element
+     * is prepended to `<head>` and filled through `insertRule`.
+     * The bundled CSS overrides these styles, as it comes after them.
+     */
+    protected toggleCssInJsStyles = (): void => {
+        const existing = document.getElementById(CSS_IN_JS_STYLE_ID);
+        if (existing) {
+            existing.remove();
+            document.documentElement.removeAttribute(COLOR_SCHEME_ATTRIBUTE);
+        } else {
+            const style = document.createElement('style');
+            style.id = CSS_IN_JS_STYLE_ID;
+            style.appendChild(document.createTextNode(''));
+            document.head.insertBefore(style, document.head.firstChild);
+            for (const rule of CSS_IN_JS_RULES) {
+                style.sheet?.insertRule(rule, style.sheet.cssRules.length);
+            }
+        }
+        this.update();
+    };
+
+    /**
+     * Switches the color scheme of the CSS variables through an attribute of `<html>`.
+     */
+    protected toggleColorScheme = (): void => {
+        const root = document.documentElement;
+        root.setAttribute(COLOR_SCHEME_ATTRIBUTE, root.getAttribute(COLOR_SCHEME_ATTRIBUTE) === 'dark' ? 'light' : 'dark');
+        this.update();
+    };
+
     protected render(): React.ReactNode {
         return (
             <div>
@@ -96,10 +135,13 @@ export class SampleExtractableView extends ReactWidget implements ExtractableWid
                 </p>
                 <div className='button-group'>
                     <button onClick={() => this.toggleColors()}>Toggle Colors</button>
+                    <button onClick={this.toggleCssInJsStyles}>Toggle CSS-in-JS Styles</button>
+                    <button onClick={this.toggleColorScheme} disabled={!document.getElementById(CSS_IN_JS_STYLE_ID)}>Toggle Color Scheme</button>
                 </div>
                 <div className='status'>
                     {this.colorsToggled ? 'Custom colours are ON' : 'Custom colours are OFF (default theme)'}
                 </div>
+                <div className='sample-extractable-badge'>CSS-in-JS badge</div>
             </div>
         );
     }
