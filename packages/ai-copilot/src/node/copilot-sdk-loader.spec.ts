@@ -15,7 +15,9 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { join } from 'path';
+import { promises as fs } from 'fs';
+import * as os from 'os';
+import { dirname, join } from 'path';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { CopilotSdkLoader } from './copilot-sdk-loader.js';
 
@@ -28,8 +30,12 @@ const usableSdk = {
 class TestableCopilotSdkLoader extends CopilotSdkLoader {
 
     shipped: unknown;
+    unpacked: unknown;
     installed: unknown;
     installedFailure: Error | undefined;
+    cliVersion: string | undefined;
+    packageCacheDirectories: string[] = [];
+    importFailures: string[] = [];
     readonly importedFromCli: string[] = [];
 
     constructor(protected readonly clis: string[]) {
@@ -41,9 +47,39 @@ class TestableCopilotSdkLoader extends CopilotSdkLoader {
         });
     }
 
+    versionArguments: string[] | undefined;
+    packageCacheDirectoriesOverridden = true;
+
+    callGetCliVersion(cli: string): Promise<string | undefined> {
+        return super.getCliVersion(cli);
+    }
+
+    callGetCliVersionArguments(): string[] {
+        return super.getCliVersionArguments();
+    }
+
+    protected override getCliVersionArguments(): string[] {
+        return this.versionArguments ?? super.getCliVersionArguments();
+    }
+
+    callGetPackageCacheDirectories(): string[] {
+        return this.getPackageCacheDirectories();
+    }
+
     protected override async importShipped(entry: string): Promise<unknown | undefined> {
         this.importedFromCli.push(entry);
-        return this.shipped;
+        if (this.importFailures.includes(entry)) {
+            return undefined;
+        }
+        return this.packageCacheDirectories.some(directory => entry.startsWith(directory)) ? this.unpacked : this.shipped;
+    }
+
+    protected override async getCliVersion(): Promise<string | undefined> {
+        return this.cliVersion;
+    }
+
+    protected override getPackageCacheDirectories(): string[] {
+        return this.packageCacheDirectoriesOverridden ? this.packageCacheDirectories : super.getPackageCacheDirectories();
     }
 
     protected override importInstalled(): unknown {
@@ -63,6 +99,89 @@ describe('CopilotSdkLoader', () => {
         loader.shipped = usableSdk;
         expect(await loader.load()).to.equal(usableSdk);
         expect(loader.importedFromCli).to.deep.equal([join('/opt', 'copilot', 'copilot-sdk', 'index.js')]);
+    });
+
+    it('should load the SDK that a single executable CLI unpacked into its package cache', async () => {
+        const cache = await fs.mkdtemp(join(os.tmpdir(), 'copilot-pkg-'));
+        try {
+            const entry = join(cache, 'linux-x64', '1.0.124', 'copilot-sdk', 'index.js');
+            await fs.mkdir(dirname(entry), { recursive: true });
+            await fs.writeFile(entry, '');
+            // The SDK of another version does not fit the CLI, which negotiates a protocol version with it.
+            await fs.mkdir(join(cache, 'linux-x64', '1.0.123', 'copilot-sdk'), { recursive: true });
+            const loader = new TestableCopilotSdkLoader([cli]);
+            loader.cliVersion = '1.0.124';
+            loader.packageCacheDirectories = [join(cache, 'missing'), cache];
+            loader.unpacked = usableSdk;
+            expect(await loader.load()).to.equal(usableSdk);
+            expect(loader.importedFromCli).to.deep.equal([join('/opt', 'copilot', 'copilot-sdk', 'index.js'), entry]);
+        } finally {
+            await fs.rm(cache, { recursive: true, force: true });
+        }
+    });
+
+    it('should take the version the CLI reports', async () => {
+        const loader = new TestableCopilotSdkLoader([cli]);
+        // Node.js stands in for the CLI, it prints its version on `--version` as well, but does not know `--no-auto-update`.
+        loader.versionArguments = ['--version'];
+        expect(await loader.callGetCliVersion(process.execPath)).to.equal(process.versions.node);
+    });
+
+    it('should ask for the installed version, which the SDK runs, rather than one the CLI updated itself to', () => {
+        const loader = new TestableCopilotSdkLoader([cli]);
+        expect(loader.callGetCliVersionArguments()).to.deep.equal(['--no-auto-update', '--version']);
+    });
+
+    it('should keep searching the package cache when a copy fails to import', async () => {
+        const cache = await fs.mkdtemp(join(os.tmpdir(), 'copilot-pkg-'));
+        try {
+            const broken = join(cache, 'a-broken', '1.0.124', 'copilot-sdk', 'index.js');
+            const intact = join(cache, 'linux-x64', '1.0.124', 'copilot-sdk', 'index.js');
+            for (const entry of [broken, intact]) {
+                await fs.mkdir(dirname(entry), { recursive: true });
+                await fs.writeFile(entry, '');
+            }
+            const loader = new TestableCopilotSdkLoader([cli]);
+            loader.cliVersion = '1.0.124';
+            loader.packageCacheDirectories = [cache];
+            loader.importFailures = [broken];
+            loader.unpacked = usableSdk;
+            expect(await loader.load()).to.equal(usableSdk);
+            expect(loader.importedFromCli.slice(1)).to.deep.equal([broken, intact]);
+        } finally {
+            await fs.rm(cache, { recursive: true, force: true });
+        }
+    });
+
+    it('should search the package cache directories in the order of the CLI', () => {
+        const previous = { ...process.env };
+        try {
+            process.env.COPILOT_PKG_CACHE_HOME = join('/pkg-cache');
+            process.env.COPILOT_CACHE_HOME = join('/cache');
+            process.env.XDG_CACHE_HOME = join('/xdg');
+            process.env.COPILOT_HOME = join('/copilot-home');
+            const loader = new TestableCopilotSdkLoader([cli]);
+            loader.packageCacheDirectoriesOverridden = false;
+            const directories = loader.callGetPackageCacheDirectories();
+            expect(directories.slice(0, 2)).to.deep.equal([join('/pkg-cache', 'pkg'), join('/cache', 'pkg')]);
+            expect(directories).to.include(join('/xdg', 'copilot', 'pkg'));
+            expect(directories.slice(-2)).to.deep.equal([join('/copilot-home', 'pkg'), join(os.homedir(), '.copilot', 'pkg')]);
+            if (process.platform === 'linux') {
+                expect(directories[2]).to.equal(join('/xdg', 'copilot', 'pkg'));
+            }
+            // A directory that several variables point at is searched once.
+            process.env.COPILOT_CACHE_HOME = join('/pkg-cache');
+            expect(loader.callGetPackageCacheDirectories().filter(directory => directory === join('/pkg-cache', 'pkg'))).to.have.lengthOf(1);
+        } finally {
+            process.env = previous;
+        }
+    });
+
+    it('should accept an SDK that names its stdio factory `forSpawnedStdio`', async () => {
+        const loader = new TestableCopilotSdkLoader([cli]);
+        const newerSdk = { CopilotClient: usableSdk.CopilotClient, RuntimeConnection: { forSpawnedStdio: () => ({ kind: 'spawned-stdio' }) } };
+        loader.shipped = newerSdk;
+        expect(await loader.load()).to.equal(newerSdk);
     });
 
     it('should fall back to an installed SDK when the CLI does not carry one', async () => {
@@ -92,6 +211,7 @@ describe('CopilotSdkLoader', () => {
             expect.fail('should have rejected');
         } catch (error) {
             expect(String(error)).to.contain(cli);
+            expect(String(error)).to.contain('does not provide the interface');
         }
     });
 

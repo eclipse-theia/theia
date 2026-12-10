@@ -31,6 +31,10 @@
  * backend host instead, see `CopilotCliLocator`, and the SDK is loaded from it at runtime, see
  * `CopilotSdkLoader`.
  *
+ * The client options and the stdio connection are also mirrored in the grouped shape of the SDK that
+ * the Copilot CLI 1.0.124 ships (protocol version 4), which is published as `@microsoft/copilot-sdk`.
+ * The session API of that SDK still accepts the flat options declared here.
+ *
  * Only what this integration passes to the SDK or reads from it is declared, so a drift shows up as a
  * compile error here rather than at runtime. `scripts/copilot-sdk-mirror` checks the mirror against a
  * released SDK and runs in CI on a schedule; update the version above along with the declarations.
@@ -227,7 +231,7 @@ export interface CopilotSession {
 // Client, from `dist/client.d.ts` and `dist/types.d.ts`
 // ============================================================================
 
-/** How the SDK reaches the runtime. This integration always spawns the CLI it located. */
+/** How older SDKs reach a runtime they spawn, up to the one of CLI 1.0.112 at least. */
 export interface StdioRuntimeConnection {
     readonly kind: 'stdio';
     readonly path?: string;
@@ -235,31 +239,72 @@ export interface StdioRuntimeConnection {
     readonly env?: Record<string, string>;
 }
 
-export type RuntimeConnection = StdioRuntimeConnection;
+/**
+ * How newer SDKs, such as the one of CLI 1.0.124, reach a runtime they spawn. The environment and
+ * the Copilot home belong to the connection there rather than to the client options.
+ */
+export interface SpawnedStdioRuntimeConnection {
+    readonly kind: 'spawned-stdio';
+    readonly path?: string;
+    readonly args?: readonly string[];
+    readonly env?: Record<string, string | undefined>;
+    readonly baseDirectory?: string;
+}
 
-/** The `RuntimeConnection` value of the SDK, of which only the stdio factory is used. */
+export type RuntimeConnection = StdioRuntimeConnection | SpawnedStdioRuntimeConnection;
+
+/** The `RuntimeConnection` value of the SDK, of which only the stdio factory is used. Each SDK has one of them. */
 export interface RuntimeConnectionFactory {
-    readonly forStdio: (options?: { path?: string, args?: readonly string[], env?: Record<string, string> }) => StdioRuntimeConnection;
+    readonly forStdio?: (options?: { path?: string, args?: readonly string[], env?: Record<string, string> }) => StdioRuntimeConnection;
+    readonly forSpawnedStdio?: (options?: {
+        path?: string,
+        args?: readonly string[],
+        env?: Record<string, string | undefined>,
+        baseDirectory?: string
+    }) => SpawnedStdioRuntimeConnection;
 }
 
 /**
  * Selects the defaults of the runtime: `copilot-cli` brings the ambient behaviour of the CLI along,
- * `empty` requires the application to opt into what it needs.
+ * `empty` requires the application to opt into what it needs. Newer SDKs call the former `coding-agent`.
  */
 export type CopilotClientMode = 'empty' | 'copilot-cli';
 
-/** The client options this integration sets. */
-export interface CopilotClientOptions {
-    connection?: RuntimeConnection;
+export type CopilotLogLevel = 'none' | 'error' | 'warning' | 'info' | 'debug' | 'all';
+
+/**
+ * The client options this integration sets with an older SDK, which takes them as a flat object.
+ */
+export interface LegacyCopilotClientOptions {
+    connection?: StdioRuntimeConnection;
     mode?: CopilotClientMode;
     /** Copilot home of the runtime, which becomes its `COPILOT_HOME`. Required in `empty` mode. */
     baseDirectory?: string;
-    logLevel?: 'none' | 'error' | 'warning' | 'info' | 'debug' | 'all';
+    logLevel?: CopilotLogLevel;
     env?: Record<string, string | undefined>;
     gitHubToken?: string;
     /** When false, only an explicit token is used and no sign-in found on the host. */
     useLoggedInUser?: boolean;
 }
+
+/**
+ * The client options this integration sets with a newer SDK, which groups them. It rejects an `env`
+ * among the client options, the environment is part of the {@link SpawnedStdioRuntimeConnection}.
+ */
+export interface GroupedCopilotClientOptions {
+    runtime: SpawnedStdioRuntimeConnection;
+    mode: 'empty' | 'coding-agent';
+    github?: {
+        token?: string;
+        /** When false, only an explicit token is used and no sign-in found on the host. */
+        useLoggedInUser?: boolean;
+    };
+    observability?: {
+        logLevel?: CopilotLogLevel;
+    };
+}
+
+export type CopilotClientOptions = LegacyCopilotClientOptions | GroupedCopilotClientOptions;
 
 /** The session configuration this integration passes. */
 export interface SessionConfig {
