@@ -133,7 +133,7 @@ describe('@theia/re-exports/lib/utility.js', () => {
             expect(isEsmOnlyModule('wildcard-pkg/foo-bar-foo', tempDir)).to.be.true;
         });
 
-        it('isCommonJsModule preserves CJS classification for CJS, .cjs dual, and conditions-only exports (vscode-uri shape)', () => {
+        it('isCommonJsModule detects CJS and .cjs dual packages, but not dual packages with an import entry, including conditions-only exports (vscode-uri shape)', () => {
             writePkg('cjs-pkg', {
                 'package.json': JSON.stringify({ name: 'cjs-pkg', main: 'index.js' }),
                 'index.js': 'module.exports = {};'
@@ -175,7 +175,7 @@ describe('@theia/re-exports/lib/utility.js', () => {
             expect(isCommonJsModule('cjs-pkg', tempDir)).to.be.true;
             expect(isCommonJsModule('dual-cjs-ext', tempDir)).to.be.true;
             expect(isCommonJsModule('dual-subpath-pkg', tempDir)).to.be.false;
-            expect(isCommonJsModule('conditions-only-dual', tempDir)).to.be.true;
+            expect(isCommonJsModule('conditions-only-dual', tempDir)).to.be.false;
             expect(isEsmOnlyModule('conditions-only-dual', tempDir)).to.be.false;
             expect(isCommonJsModule('esm-pkg', tempDir)).to.be.false;
         });
