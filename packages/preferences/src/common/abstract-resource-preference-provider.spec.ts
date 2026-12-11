@@ -581,12 +581,10 @@ describe('AbstractResourcePreferenceProvider with preference scopes', () => {
         expect(workspaceStorage.writes.map(({ key }) => key)).to.deep.equal([FOLDER_SCOPED, WITHOUT_SCHEMA]);
     });
 
-    it('should apply the schema scopes again when a folder provider changes from the Workspace to the Folder scope', async () => {
-        await workspaceStorage.change({ [WORKSPACE_SCOPED]: 'folder' });
+    async function createFolderProvider(): Promise<{ folder: FolderPreferenceProvider, folderChanges: string[], openWorkspaceFile(): void }> {
         const onWorkspaceLocationChanged = new Emitter<FileStat | undefined>();
-        const workspace = { isMultiRootWorkspaceOpened: false, onWorkspaceChanged: Event.None, onWorkspaceLocationChanged: onWorkspaceLocationChanged.event };
-        container.bind<Pick<WorkspaceService, 'isMultiRootWorkspaceOpened' | 'onWorkspaceChanged' | 'onWorkspaceLocationChanged'>>(WorkspaceService)
-            .toConstantValue(workspace);
+        const workspace = { isMultiRootWorkspaceOpened: false, onWorkspaceLocationChanged: onWorkspaceLocationChanged.event };
+        container.bind<Pick<WorkspaceService, 'isMultiRootWorkspaceOpened' | 'onWorkspaceLocationChanged'>>(WorkspaceService).toConstantValue(workspace);
         container.bind(SectionPreferenceProviderUri).toConstantValue(new URI('file:///folder/.theia/settings.json'));
         container.bind(SectionPreferenceProviderSection).toConstantValue('settings');
         container.bind<Pick<FileStat, 'resource'>>(FolderPreferenceProviderFolder).toConstantValue({ resource: new URI('file:///folder') });
@@ -595,17 +593,44 @@ describe('AbstractResourcePreferenceProvider with preference scopes', () => {
         await folder.ready;
         await flushChanges();
         const folderChanges: string[] = [];
-        folder.onDidPreferencesChanged(changes => folderChanges.push(...changes.map(({ preferenceName, scope }) => `${preferenceName}@${PreferenceScope[scope]}`)));
+        folder.onDidPreferencesChanged(changes => folderChanges.push(...changes.map(({ preferenceName, scope, newValue }) =>
+            `${preferenceName}@${PreferenceScope[scope]}=${newValue}`)));
+        return {
+            folder, folderChanges,
+            // As when a single folder is saved as a workspace file: the roots stay the same.
+            openWorkspaceFile: () => {
+                workspace.isMultiRootWorkspaceOpened = true;
+                onWorkspaceLocationChanged.fire(undefined);
+            }
+        };
+    }
 
+    it('should move its values from the Workspace to the Folder scope when a folder provider changes scope', async () => {
+        await workspaceStorage.change({ [WORKSPACE_SCOPED]: 'folder', [FOLDER_SCOPED]: 'folder' });
+        const { folder, folderChanges, openWorkspaceFile } = await createFolderProvider();
         expect(folder.get(WORKSPACE_SCOPED)).to.equal('folder');
 
-        workspace.isMultiRootWorkspaceOpened = true;
-        // As when a single folder is saved as a workspace file: the roots stay the same.
-        onWorkspaceLocationChanged.fire(undefined);
+        openWorkspaceFile();
         await flushChanges();
 
         expect(folder.get(WORKSPACE_SCOPED)).to.be.undefined;
         expect(await folder.setPreference(WORKSPACE_SCOPED, 'multi-root')).to.be.false;
-        expect(folderChanges).to.deep.equal([`${WORKSPACE_SCOPED}@Folder`]);
+        expect(folderChanges).to.deep.equal([
+            `${WORKSPACE_SCOPED}@Workspace=undefined`,
+            `${FOLDER_SCOPED}@Workspace=undefined`,
+            `${FOLDER_SCOPED}@Folder=folder`
+        ]);
+    });
+
+    it('should report a change still queued in the old scope before moving its values to the new one', async () => {
+        await workspaceStorage.change({ [WORKSPACE_SCOPED]: 'folder' });
+        const { folderChanges, openWorkspaceFile } = await createFolderProvider();
+
+        const edited = workspaceStorage.change({ [WORKSPACE_SCOPED]: 'edited' });
+        openWorkspaceFile();
+        await edited;
+        await flushChanges();
+
+        expect(folderChanges).to.deep.equal([`${WORKSPACE_SCOPED}@Workspace=edited`, `${WORKSPACE_SCOPED}@Workspace=undefined`]);
     });
 });

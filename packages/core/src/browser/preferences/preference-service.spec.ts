@@ -109,6 +109,22 @@ describe('Preference Service', () => {
         expect(prefService.get('test.number')).equals(0);
     });
 
+    it('writes to Folder settings without a scope only a preference valid in Folder scope', async () => {
+        prefSchema.addSchema({
+            properties: {
+                'test.folderScoped': { type: 'string', scope: PreferenceScope.Folder },
+                'test.workspaceScoped': { type: 'string', scope: PreferenceScope.Workspace }
+            }
+        });
+        const resource = 'file:///folder';
+        await prefService.set('test.folderScoped', 'a', undefined, resource);
+        await prefService.set('test.workspaceScoped', 'b', undefined, resource);
+        await prefService.set('test.unregistered', 'c', undefined, resource);
+
+        expect(getProvider(PreferenceScope.Folder).getPreferences()).to.deep.equal({ 'test.folderScoped': 'a' });
+        expect(getProvider(PreferenceScope.Workspace).getPreferences()).to.deep.equal({ 'test.workspaceScoped': 'b', 'test.unregistered': 'c' });
+    });
+
     it('should return the schema default right after construction', () => {
         const container = createTestContainer();
         container.get<PreferenceSchemaService>(PreferenceSchemaService).addSchema({
