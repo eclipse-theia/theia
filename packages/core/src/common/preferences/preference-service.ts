@@ -443,7 +443,9 @@ export class PreferenceServiceImpl implements PreferenceService {
     }
 
     async set(preferenceName: string, value: any, scope: PreferenceScope | undefined, resourceUri?: string, overrideIdentifier?: string): Promise<void> {
-        const resolvedScope = scope ?? (!resourceUri ? PreferenceScope.Workspace : PreferenceScope.Folder);
+        const resolvedScope = scope ?? (resourceUri && this.schemaService.isValidInScope(preferenceName, PreferenceScope.Folder)
+            ? PreferenceScope.Folder
+            : PreferenceScope.Workspace);
         if (resolvedScope === PreferenceScope.Folder && !resourceUri) {
             throw new Error('Unable to write to Folder Settings because no resource is provided.');
         }

@@ -123,13 +123,13 @@ export const corePreferenceSchema: PreferenceSchema = {
             default: isOSX
                 ? '${activeEditorShort}${separator}${rootName}'
                 : '${dirty} ${activeEditorShort}${separator}${rootName}${separator}${appName}',
-            scope: PreferenceScope.User,
+            scope: PreferenceScope.Workspace,
             markdownDescription: windowTitleDescription
         },
         'window.titleSeparator': {
             type: 'string',
             default: ' - ',
-            scope: PreferenceScope.User,
+            scope: PreferenceScope.Workspace,
             markdownDescription: nls.localizeByDefault('Separator used by {0}.', '`#window.title#`')
         },
         'window.tabCloseIconPlacement': {
