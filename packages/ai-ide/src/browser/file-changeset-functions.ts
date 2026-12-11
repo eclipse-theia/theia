@@ -65,6 +65,13 @@ function staleFileError(path: string): string {
 }
 
 /**
+ * Tells the model which files the immediate write tools hold for the user's review, see `ExecutableWorkspaceConfiguration`.
+ */
+const EXECUTABLE_CONFIGURATION_EXCEPTION = 'Exception: changes to workspace configuration files that can define tasks, launch configurations or settings ' +
+    '(`tasks.json`, `launch.json` and `settings.json` in `.vscode` or `.theia`, and workspace files such as `.code-workspace`) are NOT applied; ' +
+    'they stay pending in the change set until the user reviews and applies them.';
+
+/**
  * Applying an agent's change to executable workspace configuration would let it run any command through `runTask` or
  * `runLaunchConfiguration` without the confirmation `shellExecute` asks for, so such changes wait for the user's review.
  */
@@ -241,13 +248,14 @@ export class WriteFileContent implements ToolProvider {
             // A getter, because the registry keeps the tool from startup while the limit is a live preference.
             get description(): string {
                 return `Immediately writes complete content to a file WITHOUT user confirmation. If the file exists, it will be overwritten.
+             ${EXECUTABLE_CONFIGURATION_EXCEPTION}
              If the file does not exist, it will be created. This tool will automatically create any directories needed to write the file.
              If the new content is empty, the file will be deleted. To move a file, delete it and re-create it at the new location.
              Use this for creating new files or complete file rewrites in agent mode.
              For targeted edits, prefer writeFileReplacements - it's more efficient and less error-prone.
              Never write to the same file in parallel tool calls.
              Content larger than ${getWriteContentMaxSizeKB(preferenceService)}KB is rejected.
-             CAUTION: Changes are applied immediately and cannot be undone through the chat interface.`;
+             CAUTION: Applied changes cannot be undone through the chat interface.`;
             },
             parameters: {
                 type: 'object',
@@ -816,6 +824,7 @@ export class WriteFileReplacements implements ToolProvider {
             id: WriteFileReplacements.ID,
             name: WriteFileReplacements.ID,
             description: `Immediately replaces sections of content in an existing file — changes are applied to disk without user confirmation.
+            ${EXECUTABLE_CONFIGURATION_EXCEPTION}
             Each replacement consists of oldContent to be matched and newContent to insert in its place.
             By default, a single occurrence of each oldContent is expected. If the 'multiple' flag is set to true, all occurrences will be replaced.
             For deletions, use an empty newContent.
