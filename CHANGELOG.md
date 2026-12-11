@@ -21,6 +21,7 @@
 - [ai-ide] added Generic Editor as an experimental built-in AI Chat agent that loads relevant skills and delegates to specialist agents when needed, without changing the default agent [#18435](https://github.com/eclipse-theia/theia/pull/18435)
 - [ai-ide] fixed loading of files referenced by skills via relative paths, including for skills outside the workspace [#18525](https://github.com/eclipse-theia/theia/pull/18525)
 - [ai-ide] fixed task context summaries with the same title overwriting each other [#18406](https://github.com/eclipse-theia/theia/pull/18406)
+- [ai-ide] preserved focus when the SCM AI commit overlay appeared or disappeared by keeping the commit textarea mounted [#18390](https://github.com/eclipse-theia/theia/issues/18390)
 - [ai-ide] reported match counts when AI workspace searches exceeded the result limit [#18294](https://github.com/eclipse-theia/theia/pull/18294)
 - [ai-ide] restored agent tags and added a default agent badge in the AI Configuration view, with search support for both [#18536](https://github.com/eclipse-theia/theia/pull/18536)
 - [ai-mcp] sanitized server names in MCP tool IDs so names with spaces produce valid IDs [#18032](https://github.com/eclipse-theia/theia/pull/18032)
@@ -39,6 +40,7 @@
 - [core] fixed folder encoding overrides so they applied to files inside the configured folders rather than to ancestor directories [#18305](https://github.com/eclipse-theia/theia/pull/18305)
 - [core] fixed indentation handling, overlapping fuzzy matches, and matching in files with CR-only line endings in the content replacer [#18465](https://github.com/eclipse-theia/theia/pull/18465)
 - [core] fixed missing styles and theme colors in apps that omit optional packages [#18394](https://github.com/eclipse-theia/theia/pull/18394)
+- [core] fixed perspective view placement after reload, eliminated perspective switching delays, and added an optional ID argument to the switch-perspective command [#18109](https://github.com/eclipse-theia/theia/pull/18109)
 - [core] fixed plugin commands to receive URI instances in array arguments [#18447](https://github.com/eclipse-theia/theia/pull/18447) - contributed on behalf of K2view
 - [core] fixed process tree cleanup on Linux and macOS by force-killing processes that survived SIGTERM [#18280](https://github.com/eclipse-theia/theia/pull/18280)
 - [core] fixed socket message loss on reconnect by flushing each buffered message separately [#18339](https://github.com/eclipse-theia/theia/pull/18339)
@@ -98,6 +100,7 @@
 - [scm] added file and change navigation and actions to collapse or expand all diffs in the multi-diff editor [#18226](https://github.com/eclipse-theia/theia/pull/18226)
 - [scm] disabled line wrapping in the merge editor to keep its panes aligned [#18490](https://github.com/eclipse-theia/theia/pull/18490)
 - [search-in-workspace] fixed Replace in Files to focus the replace field when the search term was not empty [#18333](https://github.com/eclipse-theia/theia/pull/18333)
+- [secondary-window] updated the "Move View to Secondary Window" action to use the `open-in-window` icon [#18366](https://github.com/eclipse-theia/theia/pull/18366) - Contributed on behalf of STMicroelectronics
 - [skills] added an agent skill for post-release and on-demand dependency updates [#18272](https://github.com/eclipse-theia/theia/pull/18272)
 - [task] added support for `${defaultBuildTask}` in launch configurations to run the default build task or prompt for a build task when there is no single default [#18358](https://github.com/eclipse-theia/theia/pull/18358)
 - [terminal] added experimental actions to copy content from completed terminal command blocks, jump to their start or end, and ask AI about the command and its output [#17308](https://github.com/eclipse-theia/theia/pull/17308)
