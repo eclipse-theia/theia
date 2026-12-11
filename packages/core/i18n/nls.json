@@ -2,6 +2,7 @@
   "ai-chat-ui.show-settings": "Show AI Settings",
   "ai.executePlanWithCoder": "Execute Current Plan with Coder",
   "aiConfiguration:open": "Open AI Configuration view",
+  "aiConfiguration:openToSide": "Open AI Configuration view to the side",
   "aiConfiguration:openTools": "Open AI Tools Configuration",
   "aiHistory:clear": "AI History: Clear History",
   "aiHistory:open": "Open AI History view",
@@ -210,6 +211,7 @@
           "generic": "Could not reach the AI provider. Check your internet connection, the configured endpoint URL, and any proxy or firewall settings.",
           "refused": "Connection refused by the AI provider endpoint. Verify the host and port, and that any local model server (e.g. Ollama) is running.",
           "reset": "The connection to the AI provider was reset before a response was received. This is often transient — please retry.",
+          "responseTimeout": "The AI provider did not respond in time. For a local model server (e.g. Ollama), increase the request timeout in its provider settings.",
           "timeout": "The connection to the AI provider timed out. Check your network, VPN, or proxy settings.",
           "tls": "The TLS certificate of the AI provider endpoint could not be verified. If using a custom or self-signed endpoint, check its certificate or proxy configuration.",
           "unreachable": "The AI provider host is unreachable. Check your network connection, VPN, or proxy settings."
@@ -233,6 +235,7 @@
           "description": "Enable agent pinning to automatically keep a mentioned chat agent active across prompts, reducing the need for repeated mentions.        You can manually unpin or switch agents anytime."
         },
         "revertSuggestion": "Revert suggestion",
+        "saveLeftUnsavedChanges": "Could not save {0}: the editor still has unsaved changes.",
         "sessionStorageScope": {
           "description": "Choose whether to persist chat sessions in separate per-workspace stores or in a single global store. If no workspace is open, sessions will fall back to global storage.",
           "global": "Store chat sessions in a single store, shared across all workspaces.",
@@ -260,6 +263,20 @@
           "denialReason": "Confirmation timed out after {0} seconds",
           "description": "Timeout in seconds for tool confirmation dialogs. When set to a positive value, tool confirmations will automatically be denied after the specified duration. Set to 0 to disable (default)."
         },
+        "toolLoopGuard": {
+          "enabled": {
+            "description": "Detect when a chat agent repeatedly calls the same tool with the same arguments and gets the same error. When enabled, Theia first forces a refresh of the tracked file state to break the loop, then asks you whether to continue, and finally fails the request if the identical error still persists."
+          },
+          "failThreshold": {
+            "description": "Number of consecutive identical tool-call errors after which Theia fails the request, assuming the loop could not be broken by a refresh. Must be greater than the refresh threshold. Only applies when the tool-call loop guard is enabled."
+          },
+          "promptThreshold": {
+            "description": "Number of consecutive identical tool-call errors after which Theia asks you whether the agent should keep retrying. You can choose to continue or stop, and remember that decision for the rest of the session or permanently. Set to 0 to never prompt. Must be greater than the refresh threshold and less than the fail threshold. Only applies when the tool-call loop guard is enabled."
+          },
+          "refreshThreshold": {
+            "description": "Number of consecutive identical tool-call errors after which Theia forces a refresh of the tracked file state to break the loop. Only applies when the tool-call loop guard is enabled."
+          }
+        },
         "universal": {
           "description": "This agent is designed to help software developers by providing concise and accurate answers to general programming and software development questions. It is also the fall-back for any generic questions the user might ask. The universal agent currently does not have any context by default, i.e. it cannot access the current user context or the workspace."
         },
@@ -285,8 +302,7 @@
           "ai": "AI",
           "generating": "Generating",
           "noRenderer": "Error: No renderer found",
-          "scrollToBottom": "Jump to latest message",
-          "you": "You"
+          "scrollToBottom": "Jump to latest message"
         },
         "chatInput": {
           "clearHistory": "Clear Input Prompt History",
@@ -442,7 +458,16 @@
           "deny-with-reason": "Deny with reason...",
           "denyLatest": "Deny Latest Tool Confirmation",
           "executionDenied": "Tool execution denied",
-          "header": "Confirm Tool Execution"
+          "header": "Confirm Tool Execution",
+          "loopguard": {
+            "continue-forever": "Continue, never ask again",
+            "continue-session": "Continue, don't ask again this chat",
+            "header": "Possible loop detected",
+            "message": "The agent appears to be stuck repeating the same failing tool call. Continue retrying?",
+            "messageDetailed": "The agent has called \"{0}\" with the same arguments and gotten the same error {1} times in a row. Continue retrying?",
+            "stop-forever": "Stop, never ask again",
+            "stop-session": "Stop, don't ask again this chat"
+          }
         },
         "unableToSummarizeCurrentSession": "Unable to summarize current session. Please confirm that the summary agent is not disabled.",
         "unknown-part-renderer": {
@@ -455,8 +480,12 @@
         "yourMessage": "Your message"
       },
       "chatgpt": {
+        "authenticationMode": {
+          "description": "Select legacy Codex authentication or official OpenAI OSS token sharing. Only one account can be signed in at a time. Changing modes signs out, cancels pending sign-in and invalidates requests; all frontends on the backend share the selected mode."
+        },
+        "callbackPrompt": "Paste the full redirect URL from your browser, including the client ID",
         "category": "ChatGPT",
-        "codePrompt": "Paste the authorization code or the full redirect URL from your browser",
+        "codexCallbackPrompt": "Paste the authorization code or redirect URL from your browser",
         "commands": {
           "signIn": "Sign in",
           "signOut": "Sign out"
@@ -470,26 +499,31 @@
         "compactionTokenThreshold": {
           "description": "Override the global input-token threshold for server-side compaction for ChatGPT models. When unset, the global setting or provider default applies. If set, the value must be at least 50,000 tokens."
         },
+        "connected": "Connected to ChatGPT. Requests use your ChatGPT subscription.",
+        "connectedAs": "Connected to ChatGPT as {0}. Requests use your ChatGPT subscription.",
         "discovery": {
+          "enableSharing": "Connected to ChatGPT, but token sharing is not enabled. Reconnect to enable it for this account.",
           "overridden": "The model list is configured manually. Clear it to offer the models your ChatGPT plan grants.",
+          "sharingDisabled": "Token sharing disabled",
           "signedOut": "Not signed in with ChatGPT. Sign in to use the models of your ChatGPT plan."
         },
         "enabled": {
           "mdDescription": "Enable the ChatGPT provider. When enabled, a status bar entry appears for authentication and available models are discovered from your ChatGPT subscription."
         },
-        "enterCode": "Enter code manually",
+        "enterCallback": "Paste callback URL",
         "models": {
           "mdDescription": "Models to serve through your ChatGPT subscription. They are only available while you are signed in. Leave this empty to offer the models your ChatGPT plan actually grants, which are queried once you are signed in.",
           "signIn": "Sign in with ChatGPT"
         },
+        "sharingRequired": "Connected to ChatGPT, but token sharing is not enabled. Sign in again to enable it.",
         "signInFailed": "The ChatGPT sign in failed: {0}",
         "signOutConfirm": "Are you sure you want to sign out of ChatGPT?",
         "signOutTitle": "Sign out of ChatGPT",
-        "signedIn": "Signed in to ChatGPT.",
-        "signedInAs": "Signed in to ChatGPT as {0}.",
         "statusBar": {
-          "signedIn": "Signed in to ChatGPT as {0}. Click to sign out.",
-          "signedOut": "Not signed in to ChatGPT. Click to sign in."
+          "connected": "Connected to ChatGPT as {0}. Requests use your ChatGPT subscription. Click to sign out.",
+          "enableSharing": "Connected as {0}, but token sharing is not enabled. Click to reconnect.",
+          "sharingDisabled": "Token sharing disabled",
+          "signedOut": "Not connected to ChatGPT. Click to sign in."
         },
         "waiting": "Complete the ChatGPT sign in in your browser."
       },
@@ -1118,6 +1152,7 @@
             "placeholder": "Choose where to create the agents/<id>/agent.md file",
             "title": "Select location for the new custom agent"
           },
+          "defaultAgentTag": "Answers when no agent is mentioned in the chat. Change it with the {0} setting.",
           "defaultChatAgent": "Default Chat Agent",
           "defaultChatAgentNone": "Built-in default",
           "defaultChatAgentNoneDescription": "No explicit default; Theia picks the default Chat Agent.",
@@ -1447,6 +1482,9 @@
           "slashCommandsGroupDescription": "Prompt fragments you invoke by typing /name in chat, available to one or more agents.",
           "slashCommandsSectionHeader": "Slash Commands"
         },
+        "theiaAgent": {
+          "description": "A general-purpose editing agent that follows project instructions, loads relevant skills, and delegates to specialists when useful."
+        },
         "toolConfirmationOverrides": {
           "stripTooltip": "One or more AI tools are auto-approved for this session via command-line flags.",
           "title": "AI Tool Confirmation Overrides"
@@ -1506,7 +1544,6 @@
         "variableConfiguration": {
           "argCountPlural": "{0} arguments",
           "argCountSingular": "1 argument",
-          "argEnum": "One of: {0}",
           "contextGroup": "Context Variables",
           "contextGroupDescription": "Referenced with {0}name in a prompt and also attachable to a request as context that the agent and its tools can inspect.",
           "copyVariableName": "Copy variable name",
@@ -1520,7 +1557,6 @@
           "required": "required",
           "usedByAgents": "Used by Agents"
         },
-        "waitingForInput": "Waiting for your input",
         "walkthrough": {
           "aiSupport": {
             "description": "\n{0} comes with AI support: chat with specialized agents about your project, let them change code and run tasks, complete code as you type and get help in the terminal.\n\nThese features are disabled by default, so that you can opt in at your own discretion.\n\nOnce enabled, they may generate continuous requests to the language models you provide access to. This might incur costs that you need to monitor closely.\n\n[Read the documentation]({1}).\n\nWe welcome your feedback, contributions and sponsorship! Visit the [GitHub project]({2}) to support the ongoing development. Thank you for being part of our community!\n\nAll of this is built on Theia AI, the framework for AI-powered tools and IDEs, published as a stable release. [Read the framework documentation]({3}).\n",
@@ -1547,6 +1583,10 @@
           "goFurther": {
             "description": "\nThe chat is only the beginning. AI also completes code as you type and assists in the terminal with *Ctrl+I*.\n\n- [Prompts and skills]({0}): read and adapt the instructions the agents work with.\n- [MCP servers]({1}): add tools beyond the ones {3} ships with.\n- [Token usage]({2}): see what your requests consume.\n- [Switch Perspective]({5}) (experimental): the *AI First* layout moves the chat into the main area, with the explorer and source control on the right.\n\nThe AI History view, where available, shows what was actually sent to the model.\n\nThere is more in [the documentation]({4}) - and your feedback is always welcome.\n",
             "title": "Go further"
+          },
+          "modelAliases": {
+            "description": "\nAgents request models by role, for example *default/code*.\n\n[Open the Model Aliases page]({0}) to choose which model each role uses.\n",
+            "title": "Set up model aliases"
           },
           "title": "Get started with AI",
           "toolConfirmation": {
@@ -1798,6 +1838,11 @@
         "stopServerFailed": "Failed to stop MCP server \"{0}\".",
         "typeRemoteOAuth": "Remote (OAuth)"
       },
+      "ollama": {
+        "requestTimeout": {
+          "description": "Maximum time in milliseconds to wait for data from the Ollama server. Set to 0 to disable."
+        }
+      },
       "openai": {
         "allowEnvApiKey": {
           "description": "Allow Theia to use an OpenAI API key found in the environment (`OPENAI_API_KEY`). You are asked to confirm this once before the key is used; set it back to `false` to revoke consent."
@@ -1950,18 +1995,20 @@
             }
           }
         },
-        "askAi": "Ask AI",
+        "askAiTerminal": "Ask AI about this Command",
         "askTerminalCommand": "Ask about a terminal command...",
+        "generateCommand": "Generate Command via AI",
         "hitEnterConfirm": "Hit enter to confirm",
         "howCanIHelp": "How can I help you?",
         "terminalCommandBlockAIVariable": {
           "description": "Stores an executed terminal command and its corresponding output.",
-          "index": {
-            "description": "Index of the command block in the terminal history. Defaults to the last command if not specified."
-          },
           "quickPick": {
             "placeholder": "Type to filter commands",
+            "terminalTitle": "Select a terminal",
             "title": "Select a command and its output from the terminal history"
+          },
+          "reference": {
+            "description": "A terminal and command block reference (<terminalId>/<blockId>), or a legacy command history index. Defaults to the last command if not specified."
           }
         },
         "tryAgain": "Try again...",
@@ -1973,6 +2020,7 @@
         "failedToGetTokenUsageData": "Failed to fetch token usage data: {0}",
         "inputTokens": "Input Tokens",
         "label": "Token Usage",
+        "lastUsed": "Last Used",
         "noData": "No token usage data available yet.",
         "note": "Token usage is tracked since the start of the application and is not persisted.",
         "outputTokens": "Output Tokens",
@@ -2060,8 +2108,7 @@
       },
       "preferences": {
         "linuxEnvHint": "On Linux, make sure the variable is defined in `~/.profile` (not just `~/.bashrc`) if you launch the application from a desktop shortcut. See the [documentation](https://theia-ide.org/docs/user_ai/#setting-api-keys) for details."
-      },
-      "showChat": "Show Chat"
+      }
     },
     "ai-editor": {
       "contextMenu": "Ask AI",
@@ -2507,6 +2554,7 @@
         "selectPerspective": "Select a perspective",
         "switchPerspective": "Switch Perspective (Experimental)"
       },
+      "pinnedTabSizing": "Controls the size of pinned editor tabs. Pinned tabs typically do not close until unpinned. Pinning a tab moves it to the end of the pinned group at the beginning of the tab bar. When set to \"shrink\", pinned tabs are additionally shown at a compact fixed size.",
       "quitMessage": "Any unsaved changes will not be saved.",
       "resetWorkbenchLayout": "Reset Workbench Layout",
       "searchbox": {
@@ -2531,6 +2579,7 @@
       "severity": {
         "log": "Log"
       },
+      "shellEnvironmentResolutionTimeout": "Controls the timeout in seconds before giving up resolving the environment of your login shell when the application starts. Its `PATH` lets terminals, tasks, debug adapters, and extensions find the tools that your shell configuration provides. Takes effect at the next start of the application.",
       "silentNotifications": "Controls whether to suppress notification popups.",
       "tabDefaultSize": "Specifies the default size for tabs.",
       "tabMaximize": "Controls whether to maximize tabs on double click.",
@@ -2614,20 +2663,14 @@
       "editor.bracketPairColorization.enabled": "Controls whether bracket pair colorization is enabled or not. Use `#workbench.colorCustomizations#` to override the bracket highlight colors.",
       "editor.codeActions.triggerOnFocusChange": "Enable triggering `#editor.codeActionsOnSave#` when `#files.autoSave#` is set to `afterDelay`. Code Actions must be set to `always` to be triggered for window and focus changes.",
       "editor.detectIndentation": "Controls whether `#editor.tabSize#` and `#editor.insertSpaces#` will be automatically detected when a file is opened based on the file contents.",
+      "editor.hover.enabled2": "Hover is shown when holding `Control` or `Alt` (the opposite modifier of `#editor.multiCursorModifier#`)",
       "editor.inlayHints.enabled1": "Inlay hints are showing by default and hide when holding Ctrl+Alt",
       "editor.inlayHints.enabled2": "Inlay hints are hidden by default and show when holding Ctrl+Alt",
       "editor.inlayHints.fontFamily": "Controls font family of inlay hints in the editor. When set to empty, the `#editor.fontFamily#` is used.",
       "editor.inlayHints.fontSize": "Controls font size of inlay hints in the editor. As default the `#editor.fontSize#` is used when the configured value is less than `5` or greater than the editor font size.",
-      "editor.inlineSuggest.edits.experimental.enabled": "Controls whether to enable experimental edits in inline suggestions.",
-      "editor.inlineSuggest.edits.experimental.onlyShowWhenCloseToCursor": "Controls whether to only show inline suggestions when the cursor is close to the suggestion.",
-      "editor.inlineSuggest.edits.experimental.useInterleavedLinesDiff": "Controls whether to enable experimental interleaved lines diff in inline suggestions.",
-      "editor.inlineSuggest.edits.experimental.useMixedLinesDiff": "Controls whether to enable experimental edits in inline suggestions.",
       "editor.insertSpaces": "Insert spaces when pressing `Tab`. This setting is overridden based on the file contents when `#editor.detectIndentation#` is on.",
-      "editor.multiCursorPaste": {
-        "description": "Controls pasting when the line count of the pasted text matches the cursor count.",
-        "spread": "Each cursor pastes a single line of the text."
-      },
       "editor.quickSuggestions": "Controls whether suggestions should automatically show up while typing. This can be controlled for typing in comments, strings, and other code. Quick suggestion can be configured to show as ghost text or with the suggest widget. Also be aware of the `#editor.suggestOnTriggerCharacters#`-setting which controls if suggestions are triggered by special characters.",
+      "editor.suggest.selectionMode": "Controls whether a suggestion is selected when the widget shows. Note that this only applies to automatically triggered suggestions (`#editor.quickSuggestions#` and `#editor.suggestOnTriggerCharacters#`) and that a suggestion is always selected when explicitly invoked, e.g via `Ctrl+Space`.",
       "editor.suggestFontSize": "Font size for the suggest widget. When set to `0`, the value of `#editor.fontSize#` is used.",
       "editor.suggestLineHeight": "Line height for the suggest widget. When set to `0`, the value of `#editor.lineHeight#` is used. The minimum value is 8.",
       "editor.tabSize": "The number of spaces a tab is equal to. This setting is overridden based on the file contents when `#editor.detectIndentation#` is on.",
@@ -2930,6 +2973,8 @@
         "workspace-functions": "Workspace Functions"
       },
       "hostedPlugin": "Hosted Plugin",
+      "restrictedSettings": "Workspace settings that are not applied in Restricted Mode",
+      "saveFailed": "Could not save {0}.",
       "sessionOverride": {
         "suffix": "Overridden by session",
         "suffixTooltip": "This preference has a session value set via --session-preference. Editing it here clears the session override for the rest of this session."
@@ -2940,7 +2985,8 @@
         "tooltipChangeNote": "Editing any of these clears its session override for this run. To use the saved values from the next launch on, restart without the --session-preference arguments.",
         "tooltipHeader": "These settings are overridden for this session"
       },
-      "toolbar": "Toolbar"
+      "toolbar": "Toolbar",
+      "writeFailed": "Failed to write the settings to {0}."
     },
     "property-view": {
       "lastModified": "Last modified",
@@ -3020,6 +3066,8 @@
         "resetConfirmationTitle": "Do you really want to reset the merge result in this editor?"
       },
       "multiDiffEditor": {
+        "goToNextFile": "Go to Next File",
+        "goToPreviousFile": "Go to Previous File",
         "loadFailed": "Failed to load diff: {0}"
       },
       "noChanges": "No changed files.",
@@ -3080,13 +3128,20 @@
       "taskIdLabel": "#{0}",
       "taskRestricted": "Task execution is disabled in Restricted Mode",
       "taskTerminatedBySignal": "Task '{0}' was terminated by signal {1}.",
-      "terminalWillBeReusedByTasks": "Terminal will be reused by tasks."
+      "terminalWillBeReusedByTasks": "Terminal will be reused by tasks.",
+      "variables": {
+        "defaultBuildTask": {
+          "description": "The name of the default build task"
+        }
+      }
     },
     "telemetry": {
       "filters": "Restrict the topic patterns delivered to each telemetry sink. Missing entries allow all sink interests; empty arrays disable a sink."
     },
     "terminal": {
+      "blockActions": "Terminal Block Actions",
       "defaultProfile": "The default profile used on {0}",
+      "enableCommandBlockActions": "Enable command block actions in the terminal. An action button is added to each command block. Its menu copies the command or output, scrolls to the top or bottom of the block, or asks AI about the block if AI features are enabled. Changes only apply to commands executed after this setting is modified. Only works when {0} is enabled.",
       "enableCommandHistory": "Track terminal commands and their output separately using shell injection. This enables use cases such as visually distinguishing commands in the UI and giving AI agents more structured access to terminals. Toggling this setting will not affect terminals that are already open.\n\n&nbsp;\n\nThis feature is currently only supported by task terminals and user terminals running bash or zsh.",
       "enableCommandSeparator": "Enable a visual separator between executed commands and their output in the terminal. Changes only apply to commands executed after this setting is modified. Only works when {0} is enabled.",
       "enableCopy": "Enable ctrl-c (cmd-c on macOS) to copy selected text",
@@ -3100,7 +3155,10 @@
       "profiles": "The profiles to present when creating a new terminal. Set the path property manually with optional args.\nSet an existing profile to `null` to hide the profile from the list, for example: `\"{0}\": null`.",
       "rendererType": "Controls how the terminal is rendered.",
       "rendererTypeDeprecationMessage": "The renderer type is no longer supported as an option.",
+      "scrollBlockBottom": "Scroll to Bottom of Block",
+      "scrollBlockTop": "Scroll to Top of Block",
       "selectProfile": "Select a profile for the new terminal",
+      "selectSplitProfile": "Select a profile for the split terminal",
       "shell.deprecated": "This is deprecated, the new recommended way to configure your default shell is by creating a terminal profile in 'terminal.integrated.profiles.{0}' and setting its profile name as the default in 'terminal.integrated.defaultProfile.{0}.'",
       "shellArgsLinux": "The command line arguments to use when on the Linux terminal.",
       "shellArgsOsx": "The command line arguments to use when on the macOS terminal.",
@@ -3121,7 +3179,6 @@
       "deleteGroup": "Delete Group",
       "deletePage": "Delete Page",
       "deleteTerminal": "Delete Terminal",
-      "label": "Terminals",
       "maximizeBottomPanel": "Maximize Bottom Panel",
       "minimizeBottomPanel": "Minimize Bottom Panel",
       "openTerminalManager": "Open Terminal Manager",
@@ -3171,7 +3228,7 @@
       "confirmDialogMessage": "The extension \"{0}\" is unverified and might pose a security risk.",
       "confirmDialogTitle": "Are you sure you want to proceed with the installation?",
       "downloadCount": "Download count: {0}",
-      "duplicateVSIX": "Failed to install {0} from VSIX. The extension is already installed. Uninstall the existing extension before installing a new version from VSIX.",
+      "duplicateVSIX": "Failed to install {0} from VSIX. {1}",
       "errorFetching": "Error fetching extensions.",
       "errorFetchingConfigurationHint": "This could be caused by network configuration issues.",
       "failedInstallingVSIX": "Failed to install {0} from VSIX.",
@@ -3185,6 +3242,10 @@
       "onlyShowVerifiedExtensionsDescription": "This allows the {0} to only show verified extensions.",
       "onlyShowVerifiedExtensionsTitle": "Only Show Verified Extensions",
       "recommendedExtensions": "A list of the names of extensions recommended for use in this workspace.",
+      "replaceBuiltInVSIXMessage": "Version {1} of the extension '{0}' is built in. Do you want to replace the built-in version {1} with version {2} from this VSIX file?",
+      "replaceVSIXMessage": "Version {1} of the extension '{0}' is already installed. Do you want to replace it with version {2} from this VSIX file?",
+      "replaceVSIXTitle": "Extension Already Installed",
+      "replacedVSIX": "Replaced the extension '{0}' with version {1}. Reload the window to use it.",
       "restrictedModeInstallWarning": "The extension '{0}' may be disabled if it does not support running in Restricted Mode. Trust this workspace to ensure the extension works as expected.",
       "searchPlaceholder": "Search Open VSX Registry",
       "showInstalled": "Show Installed Extensions",

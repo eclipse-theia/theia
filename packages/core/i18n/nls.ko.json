@@ -2,6 +2,7 @@
   "ai-chat-ui.show-settings": "AI 설정 표시",
   "ai.executePlanWithCoder": "Coder로 현재 계획 실행",
   "aiConfiguration:open": "AI 구성 보기 열기",
+  "aiConfiguration:openToSide": "옆에 AI 구성 보기를 엽니다.",
   "aiConfiguration:openTools": "AI 도구 구성 열기",
   "aiHistory:clear": "AI 기록: 기록 지우기",
   "aiHistory:open": "AI 기록 보기 열기",
@@ -210,6 +211,7 @@
           "generic": "AI 제공자에 연결할 수 없습니다. 인터넷 연결 상태, 구성된 엔드포인트 URL, 프록시 또는 방화벽 설정을 확인해 주십시오.",
           "refused": "AI 제공자 엔드포인트에서 연결이 거부되었습니다. 호스트와 포트를 확인하고, 로컬 모델 서버(예: Ollama)가 실행 중인지 확인하십시오.",
           "reset": "응답을 받기 전에 AI 제공자와의 연결이 재설정되었습니다. 이는 일시적인 현상인 경우가 많으니 다시 시도해 주십시오.",
+          "responseTimeout": "AI 제공업체가 제시간에 응답하지 않았습니다. 로컬 모델 서버(예: Ollama)의 경우, 제공업체 설정에서 요청 타임아웃을 늘리십시오.",
           "timeout": "AI 제공업체와의 연결이 시간 초과되었습니다. 네트워크, VPN 또는 프록시 설정을 확인해 주세요.",
           "tls": "AI 제공자 엔드포인트의 TLS 인증서를 확인할 수 없습니다. 사용자 지정 또는 자체 서명된 엔드포인트를 사용하는 경우, 해당 인증서나 프록시 구성을 확인하십시오.",
           "unreachable": "AI 제공자 호스트에 연결할 수 없습니다. 네트워크 연결, VPN 또는 프록시 설정을 확인하십시오."
@@ -233,6 +235,7 @@
           "description": "에이전트 고정 기능을 활성화하면 언급된 채팅 에이전트가 프롬프트 간에 자동으로 활성화된 상태를 유지하여 반복적인 언급 필요성을 줄입니다.        언제든지 수동으로 고정 해제하거나 에이전트를 전환할 수 있습니다."
         },
         "revertSuggestion": "제안 내용 되돌리기",
+        "saveLeftUnsavedChanges": "{0}을(를) 저장할 수 없습니다. 편집기에 아직 저장되지 않은 변경 사항이 있습니다.",
         "sessionStorageScope": {
           "description": "채팅 세션을 별도의 작업 공간별 저장소에 유지할지, 아니면 단일 글로벌 저장소에 유지할지 선택하십시오. 열려 있는 작업 공간이 없는 경우 세션은 글로벌 저장소로 자동 전환됩니다.",
           "global": "모든 작업 공간에서 공유되는 단일 저장소에 채팅 세션을 저장합니다.",
@@ -260,6 +263,20 @@
           "denialReason": "{0}초 후 확인 시간 초과",
           "description": "도구 확인 대화 상자의 시간 초과(초) 설정입니다. 양수 값으로 설정하면 지정된 시간이 경과한 후 도구 확인이 자동으로 거부됩니다. 비활성화하려면 0으로 설정하십시오(기본값)."
         },
+        "toolLoopGuard": {
+          "enabled": {
+            "description": "채팅 에이전트가 동일한 인수를 사용하여 같은 도구를 반복적으로 호출하고 동일한 오류가 발생하는 경우를 감지합니다. 이 기능이 활성화되면, Theia는 먼저 루프를 끊기 위해 추적 중인 파일 상태를 강제로 새로 고친 다음, 계속할지 여부를 묻고, 동일한 오류가 여전히 지속될 경우 요청을 실패로 처리합니다."
+          },
+          "failThreshold": {
+            "description": "리프레시로 루프를 끊을 수 없다고 가정할 때, Theia가 요청을 실패로 처리하기까지 허용되는 연속된 동일한 툴 호출 오류 횟수입니다. 이 값은 리프레시 임계값보다 커야 합니다. 툴 호출 루프 가드가 활성화된 경우에만 적용됩니다."
+          },
+          "promptThreshold": {
+            "description": "동일한 도구 호출 오류가 연속으로 발생한 횟수. 이 횟수에 도달하면 Theia가 에이전트가 계속 재시도할지 여부를 묻습니다. 계속하거나 중지할 수 있으며, 해당 결정은 세션이 끝날 때까지 또는 영구적으로 기억됩니다. 절대 확인 메시지를 표시하지 않으려면 0으로 설정하십시오. 이 값은 새로고침 임계값보다 크고 실패 임계값보다 작아야 합니다. 도구 호출 루프 보호 기능이 활성화된 경우에만 적용됩니다."
+          },
+          "refreshThreshold": {
+            "description": "Theia가 루프를 끊기 위해 추적 중인 파일 상태의 새로 고침을 강제하는, 연속적으로 발생하는 동일한 툴 호출 오류의 횟수입니다. 툴 호출 루프 가드가 활성화된 경우에만 적용됩니다."
+          }
+        },
         "universal": {
           "description": "이 에이전트는 일반적인 프로그래밍 및 소프트웨어 개발 질문에 대해 간결하고 정확한 답변을 제공함으로써 소프트웨어 개발자를 지원하도록 설계되었습니다. 또한 사용자가 제기할 수 있는 모든 일반적인 질문에 대한 대체 답변 역할을 합니다. 현재 범용 에이전트는 기본적으로 어떠한 컨텍스트도 보유하지 않습니다. 즉, 현재 사용자 컨텍스트나 작업 공간에 접근할 수 없습니다."
         },
@@ -285,8 +302,7 @@
           "ai": "AI",
           "generating": "생성",
           "noRenderer": "오류: 렌더러를 찾을 수 없습니다",
-          "scrollToBottom": "최신 메시지로 이동",
-          "you": "당신"
+          "scrollToBottom": "최신 메시지로 이동"
         },
         "chatInput": {
           "clearHistory": "입력 프롬프트 기록 지우기",
@@ -442,7 +458,16 @@
           "deny-with-reason": "이유를 제시하며 거부...",
           "denyLatest": "최신 도구 확인 거부",
           "executionDenied": "도구 실행이 거부되었습니다",
-          "header": "도구 실행 확인"
+          "header": "도구 실행 확인",
+          "loopguard": {
+            "continue-forever": "계속, 다시 묻지 않음",
+            "continue-session": "이 채팅에서 더 이상 묻지 말고 계속 진행하세요",
+            "header": "잠재적인 루프가 감지되었습니다",
+            "message": "에이전트가 동일한 실패한 도구 호출을 반복하는 상태에 걸린 것으로 보입니다. 계속 재시도하시겠습니까?",
+            "messageDetailed": "에이전트가 동일한 인수를 사용하여 \"{0}\"을 호출했으나, {1}번 연속으로 동일한 오류가 발생했습니다. 계속 재시도하시겠습니까?",
+            "stop-forever": "중지, 다시는 묻지 않기",
+            "stop-session": "잠깐, 이 채팅에서 다시 묻지 마세요"
+          }
         },
         "unableToSummarizeCurrentSession": "현재 세션을 요약할 수 없습니다. 요약 에이전트가 비활성화되지 않았는지 확인해 주세요.",
         "unknown-part-renderer": {
@@ -455,8 +480,12 @@
         "yourMessage": "귀하의 메시지"
       },
       "chatgpt": {
+        "authenticationMode": {
+          "description": "기존 Codex 인증 또는 공식 OpenAI OSS 토큰 공유 중 하나를 선택하십시오. 한 번에 하나의 계정만 로그인할 수 있습니다. 모드를 변경하면 로그아웃되고, 대기 중인 로그인이 취소되며, 요청이 무효화됩니다. 백엔드의 모든 프론트엔드는 선택한 모드를 공유합니다."
+        },
+        "callbackPrompt": "브라우저에서 클라이언트 ID를 포함한 전체 리디렉션 URL을 복사하여 붙여넣으십시오.",
         "category": "ChatGPT",
-        "codePrompt": "브라우저에서 인증 코드나 전체 리디렉션 URL을 붙여넣으세요.",
+        "codexCallbackPrompt": "브라우저에서 인증 코드나 리디렉션 URL을 붙여넣으세요.",
         "commands": {
           "signIn": "로그인",
           "signOut": "로그아웃"
@@ -470,26 +499,31 @@
         "compactionTokenThreshold": {
           "description": "ChatGPT 모델의 서버 측 압축에 대한 전역 입력 토큰 임계값을 재정의합니다. 이 설정이 지정되지 않은 경우, 전역 설정 또는 공급자 기본값이 적용됩니다. 설정된 경우, 값은 50,000 토큰 이상이어야 합니다."
         },
+        "connected": "ChatGPT에 연결되어 있습니다. 요청 시 사용자의 ChatGPT 구독이 사용됩니다.",
+        "connectedAs": "{0}로 ChatGPT에 연결되었습니다. 요청 시 귀하의 ChatGPT 구독이 사용됩니다.",
         "discovery": {
+          "enableSharing": "ChatGPT에 연결되어 있지만 토큰 공유가 활성화되어 있지 않습니다. 이 계정에서 토큰 공유를 활성화하려면 다시 연결하십시오.",
           "overridden": "모델 목록은 수동으로 구성됩니다. ChatGPT 요금제에서 허용하는 모델을 제공받으려면 목록을 지우십시오.",
+          "sharingDisabled": "토큰 공유 비활성화됨",
           "signedOut": "ChatGPT에 로그인되어 있지 않습니다. ChatGPT 요금제의 모델을 사용하려면 로그인하십시오."
         },
         "enabled": {
           "mdDescription": "ChatGPT 제공자를 활성화하세요. 활성화되면 인증을 위한 상태 표시줄 항목이 나타나며, 사용자의 ChatGPT 구독에서 사용 가능한 모델이 검색됩니다."
         },
-        "enterCode": "코드를 수동으로 입력하세요",
+        "enterCallback": "콜백 URL 붙여넣기",
         "models": {
           "mdDescription": "ChatGPT 구독을 통해 제공되는 모델입니다. 이 모델들은 로그인한 상태에서만 사용할 수 있습니다. 이 필드를 비워두면 ChatGPT 요금제에서 실제로 허용하는 모델이 제공되며, 로그인 후 해당 모델에 대한 쿼리가 실행됩니다.",
           "signIn": "ChatGPT로 로그인"
         },
+        "sharingRequired": "ChatGPT에 연결되어 있지만 토큰 공유가 활성화되어 있지 않습니다. 다시 로그인하여 활성화하십시오.",
         "signInFailed": "ChatGPT 로그인에 실패했습니다: {0}",
         "signOutConfirm": "ChatGPT에서 로그아웃하시겠습니까?",
         "signOutTitle": "ChatGPT에서 로그아웃하기",
-        "signedIn": "ChatGPT에 로그인했습니다.",
-        "signedInAs": "{0}으로 ChatGPT에 로그인했습니다.",
         "statusBar": {
-          "signedIn": "{0}으로 ChatGPT에 로그인되어 있습니다. 클릭하면 로그아웃됩니다.",
-          "signedOut": "ChatGPT에 로그인되어 있지 않습니다. 클릭하여 로그인하세요."
+          "connected": "{0}로 ChatGPT에 연결되었습니다. 요청 시 귀하의 ChatGPT 구독이 사용됩니다. 클릭하여 로그아웃하세요.",
+          "enableSharing": "{0}로 연결되었으나 토큰 공유가 활성화되어 있지 않습니다. 다시 연결하려면 클릭하세요.",
+          "sharingDisabled": "토큰 공유 비활성화됨",
+          "signedOut": "ChatGPT에 연결되어 있지 않습니다. 클릭하여 로그인하세요."
         },
         "waiting": "브라우저에서 ChatGPT 로그인을 완료하세요."
       },
@@ -1118,6 +1152,7 @@
             "placeholder": "agents/<id>/agent.md 파일을 생성할 위치를 선택하세요",
             "title": "새 사용자 지정 에이전트의 위치를 선택하십시오"
           },
+          "defaultAgentTag": "채팅에서 에이전트가 언급되지 않았을 때 표시되는 응답입니다. {0} 설정을 통해 변경할 수 있습니다.",
           "defaultChatAgent": "기본 채팅 에이전트",
           "defaultChatAgentNone": "기본 제공",
           "defaultChatAgentNoneDescription": "명시적인 기본값은 없습니다. Theia가 기본 채팅 에이전트를 선택합니다.",
@@ -1447,6 +1482,9 @@
           "slashCommandsGroupDescription": "채팅창에서 /name을 입력하여 호출하는 프롬프트 조각으로, 하나 이상의 에이전트가 사용할 수 있습니다.",
           "slashCommandsSectionHeader": "슬래시 명령어"
         },
+        "theiaAgent": {
+          "description": "프로젝트 지침을 따르고, 관련 기술을 불러오며, 필요한 경우 전문가에게 업무를 위임하는 범용 편집 에이전트입니다."
+        },
         "toolConfirmationOverrides": {
           "stripTooltip": "명령줄 플래그를 통해 이 세션에 하나 이상의 AI 도구가 자동으로 승인됩니다.",
           "title": "AI 도구 확인 설정 재정의"
@@ -1506,7 +1544,6 @@
         "variableConfiguration": {
           "argCountPlural": "{0} 인수",
           "argCountSingular": "인수 1개",
-          "argEnum": "다음 중 하나: {0}",
           "contextGroup": "컨텍스트 변수",
           "contextGroupDescription": "프롬프트에서 {0} 이름으로 참조되며, 에이전트와 해당 도구가 확인할 수 있는 컨텍스트로서 요청에 첨부될 수도 있습니다.",
           "copyVariableName": "변수 이름 복사",
@@ -1520,7 +1557,6 @@
           "required": "필수",
           "usedByAgents": "에이전트 사용"
         },
-        "waitingForInput": "사용자의 입력을 기다리고 있습니다",
         "walkthrough": {
           "aiSupport": {
             "description": "\n{0}\nAI 지원 기능이 포함되어 있습니다: 프로젝트에 대해 전문 상담원과 채팅하고, 상담원이 코드를 수정하고 작업을 실행하도록 허용하며, 입력하는 대로 코드를 자동 완성하고 터미널에서 도움을 받을 수 있습니다.\n\n이러한 기능은 기본적으로 비활성화되어 있으므로, 사용자의 재량에 따라 활성화할 수 있습니다.\n\n기능을 활성화하면, 접근 권한을 부여한 언어 모델에 대한 요청이 지속적으로 발생할 수 있습니다. 이로 인해 비용이 발생할 수 있으므로 주의 깊게 모니터링해야 합니다.\n\n[문서 읽기]({1}\n).\n\n여러분의 피드백, 기여 및 후원을 환영합니다! [GitHub 프로젝트]({2}\n)를 방문하여 지속적인 개발을 지원해 주세요. 커뮤니티의 일원이 되어 주셔서 감사합니다!\n\n이 모든 기능은 AI 기반 도구 및 IDE를 위한 프레임워크인 Theia AI를 기반으로 구축되었으며, 현재 안정 버전이 공개되어 있습니다. [프레임워크 문서]({3}\n)를 확인해 주세요.\n",
@@ -1547,6 +1583,10 @@
           "goFurther": {
             "description": "채팅은 시작에 불과합니다. AI는 사용자가 입력하는 동안 코드를 자동 완성해 주며, *Ctrl+I*를 통해 터미널 작업도 지원합니다.\n\n- [프롬프트 및 스킬]({0}\n): 에이전트가 사용하는 지침을 읽고 적용하세요.\n- [MCP 서버]({1}\n): {3}\n에 기본으로 포함된 도구 외에도 추가 도구를 활용하세요.\n- [토큰 사용량]({2}\n): 요청 시 소비되는 토큰을 확인하세요.\n- [관점 전환]({5}\n) (실험적 기능): *AI First* 레이아웃을 사용하면 채팅창이 메인 영역으로 이동하고, 탐색기 및 소스 제어 기능이 오른쪽에 배치됩니다.\n\nAI 기록 보기는(사용 가능한 경우) 모델에 실제로 전송된 내용을 보여줍니다.\n\n자세한 내용은 [문서]({4}\n)에서 확인하실 수 있으며, 여러분의 피드백은 언제나 환영합니다.\n",
             "title": "더 알아보기"
+          },
+          "modelAliases": {
+            "description": "에이전트는 역할별로 모델을 요청합니다(예: *default/code*).\n\n[모델 별칭 페이지 열기]({0}\n)를 통해 각 역할이 사용할 모델을 선택할 수 있습니다.\n",
+            "title": "모델 별칭 설정"
           },
           "title": "AI 시작하기",
           "toolConfirmation": {
@@ -1798,6 +1838,11 @@
         "stopServerFailed": "MCP 서버 \"{0}\"을 중지하는 데 실패했습니다.",
         "typeRemoteOAuth": "원격(OAuth)"
       },
+      "ollama": {
+        "requestTimeout": {
+          "description": "Ollama 서버로부터 데이터를 수신하기 위해 대기할 최대 시간(밀리초 단위). 비활성화하려면 0으로 설정하십시오."
+        }
+      },
       "openai": {
         "allowEnvApiKey": {
           "description": "Theia가 환경에서 발견된 OpenAI API 키(`OPENAI_API_KEY`)를 사용하도록 허용합니다. 키가 사용되기 전에 한 번 확인을 요청받게 되며, 동의를 철회하려면 이 값을 `false`로 다시 설정하십시오."
@@ -1950,18 +1995,20 @@
             }
           }
         },
-        "askAi": "Ask AI",
+        "askAiTerminal": "이 명령어에 대해 AI에게 물어보세요",
         "askTerminalCommand": "터미널 명령어에 대해 문의하기...",
+        "generateCommand": "AI를 통해 명령어 생성",
         "hitEnterConfirm": "확인하려면 엔터 키를 누르세요",
         "howCanIHelp": "어떻게 도와드릴까요?",
         "terminalCommandBlockAIVariable": {
           "description": "실행된 터미널 명령어와 그에 해당하는 출력을 저장합니다.",
-          "index": {
-            "description": "터미널 기록 내 명령어 블록의 인덱스입니다. 지정되지 않은 경우 기본적으로 마지막 명령어가 사용됩니다."
-          },
           "quickPick": {
             "placeholder": "명령어를 입력하여 필터링하세요",
+            "terminalTitle": "터미널 선택",
             "title": "터미널 기록에서 명령어와 해당 출력을 선택합니다"
+          },
+          "reference": {
+            "description": "터미널 및 명령 블록 참조(<terminalId>/<blockId>) 또는 레거시 명령 기록 인덱스입니다. 지정되지 않은 경우 기본적으로 마지막 명령이 사용됩니다."
           }
         },
         "tryAgain": "다시 시도해 보세요...",
@@ -1973,6 +2020,7 @@
         "failedToGetTokenUsageData": "토큰 사용량 데이터 가져오기 실패: {0}",
         "inputTokens": "입력 토큰",
         "label": "토큰 사용법",
+        "lastUsed": "마지막 사용",
         "noData": "아직 토큰 사용 데이터가 없습니다.",
         "note": "토큰 사용량은 애플리케이션 시작 시점부터 추적되며 저장되지 않습니다.",
         "outputTokens": "출력 토큰",
@@ -2060,8 +2108,7 @@
       },
       "preferences": {
         "linuxEnvHint": "Linux에서 데스크톱 바로 가기를 통해 애플리케이션을 실행하는 경우, 변수가 `~/.bashrc`뿐만 아니라 `~/.profile`에도 정의되어 있는지 확인하십시오. 자세한 내용은 [문서](https://theia-ide.org/docs/user_ai/#setting-api-keys)를 참조하십시오."
-      },
-      "showChat": "채팅 표시"
+      }
     },
     "ai-editor": {
       "contextMenu": "Ask AI",
@@ -2507,6 +2554,7 @@
         "selectPerspective": "관점 선택",
         "switchPerspective": "관점 전환 (실험적 기능)"
       },
+      "pinnedTabSizing": "고정된 편집기 탭의 크기를 제어합니다. 고정된 탭은 일반적으로 고정 해제될 때까지 닫히지 않습니다. 탭을 고정하면 탭 모음의 맨 앞쪽에 있는 고정 그룹의 끝으로 이동합니다. “축소”로 설정하면 고정된 탭이 추가로 콤팩트한 고정 크기로 표시됩니다.",
       "quitMessage": "저장되지 않은 변경 사항은 저장되지 않습니다.",
       "resetWorkbenchLayout": "워크벤치 레이아웃 재설정",
       "searchbox": {
@@ -2531,6 +2579,7 @@
       "severity": {
         "log": "로그"
       },
+      "shellEnvironmentResolutionTimeout": "애플리케이션 시작 시 로그인 셸의 환경 설정을 해결하는 것을 포기하기 전까지의 시간(초)을 제어합니다. 이 설정의 `PATH`를 통해 터미널, 작업, 디버그 어댑터 및 확장 프로그램이 셸 구성에서 제공하는 도구를 찾을 수 있습니다. 이 설정은 애플리케이션을 다음에 시작할 때부터 적용됩니다.",
       "silentNotifications": "알림 팝업 표시를 억제할지 여부를 제어합니다.",
       "tabDefaultSize": "탭의 기본 크기를 지정합니다.",
       "tabMaximize": "더블 클릭 시 탭을 최대화할지 여부를 제어합니다.",
@@ -2614,20 +2663,14 @@
       "editor.bracketPairColorization.enabled": "괄호 쌍 색상 표시 기능을 활성화할지 여부를 제어합니다. 괄호 강조 표시 색상을 재정의하려면 `#workbench.colorCustomizations#`를 사용하세요.",
       "editor.codeActions.triggerOnFocusChange": "`#files.autoSave#`가 `afterDelay`로 설정되었을 때 `#editor.codeActionsOnSave#` 트리거를 활성화합니다. 창 및 포커스 변경 시 코드 액션이 트리거되려면 `always`로 설정되어야 합니다.",
       "editor.detectIndentation": "파일 열기 시 파일 내용을 기반으로 `#editor.tabSize#` 및 `#editor.insertSpaces#`가 자동으로 감지될지 여부를 제어합니다.",
+      "editor.hover.enabled2": "`Control` 또는 `Alt`(`#editor.multiCursorModifier#`와 반대되는 수정 키)를 누른 상태에서 마우스를 올리면 툴팁이 표시됩니다.",
       "editor.inlayHints.enabled1": "인레이 힌트는 기본적으로 표시되며 Ctrl+Alt 키를 누르고 있을 때 숨겨집니다.",
       "editor.inlayHints.enabled2": "인레이 힌트는 기본적으로 숨겨져 있으며 Ctrl+Alt 키를 누르고 있을 때 표시됩니다.",
       "editor.inlayHints.fontFamily": "편집기 내 인레이 힌트의 글꼴 패밀리를 제어합니다. 빈 값으로 설정 시 `#editor.fontFamily#`이 사용됩니다.",
       "editor.inlayHints.fontSize": "편집기 내 인레이 힌트의 글꼴 크기를 제어합니다. 기본적으로 설정된 값이 `5`보다 작거나 편집기 글꼴 크기보다 클 경우 `#editor.fontSize#`가 사용됩니다.",
-      "editor.inlineSuggest.edits.experimental.enabled": "인라인 제안에서 실험적 편집 기능을 활성화할지 여부를 제어합니다.",
-      "editor.inlineSuggest.edits.experimental.onlyShowWhenCloseToCursor": "커서가 제안 근처에 있을 때만 인라인 제안을 표시할지 여부를 제어합니다.",
-      "editor.inlineSuggest.edits.experimental.useInterleavedLinesDiff": "인라인 제안에서 실험적인 인터리브된 라인 차이 비교 기능을 활성화할지 여부를 제어합니다.",
-      "editor.inlineSuggest.edits.experimental.useMixedLinesDiff": "인라인 제안에서 실험적 편집 기능을 활성화할지 여부를 제어합니다.",
       "editor.insertSpaces": "`Tab` 키를 누를 때 공백을 삽입합니다. `#editor.detectIndentation#`이 켜져 있을 때는 파일 내용에 따라 이 설정이 재정의됩니다.",
-      "editor.multiCursorPaste": {
-        "description": "붙여넣은 텍스트의 줄 수가 커서 위치의 줄 수와 일치할 때 붙여넣기를 제어합니다.",
-        "spread": "커서를 한 번 이동할 때마다 텍스트 한 줄이 붙여넣어집니다."
-      },
       "editor.quickSuggestions": "입력 중 자동으로 제안이 표시될지 여부를 제어합니다. 이 설정은 주석, 문자열 및 기타 코드 입력 시 적용됩니다. 빠른 제안은 유령 텍스트로 표시되거나 제안 위젯과 함께 표시되도록 구성할 수 있습니다. 또한 특수 문자로 제안이 트리거되는지 제어하는 `#editor.suggestOnTriggerCharacters#` 설정을 참고하십시오.",
+      "editor.suggest.selectionMode": "위젯이 표시될 때 제안 항목이 선택되는지 여부를 제어합니다. 이 설정은 자동으로 트리거되는 제안(`#editor.quickSuggestions#` 및 `#editor.suggestOnTriggerCharacters#`)에만 적용되며, `Ctrl+Space`와 같이 명시적으로 호출된 경우에는 제안 항목이 항상 선택된다는 점에 유의하십시오.",
       "editor.suggestFontSize": "제안 위젯의 글꼴 크기. `0`으로 설정 시 `#editor.fontSize#` 값이 사용됩니다.",
       "editor.suggestLineHeight": "제안 위젯의 줄 높이. `0`으로 설정 시 `#editor.lineHeight#` 값이 사용됩니다. 최소값은 8입니다.",
       "editor.tabSize": "탭이 해당하는 공백 수. `#editor.detectIndentation#`이 켜져 있을 때 이 설정은 파일 내용에 따라 재정의됩니다.",
@@ -2930,6 +2973,8 @@
         "workspace-functions": "작업 공간 기능"
       },
       "hostedPlugin": "호스팅 플러그인",
+      "restrictedSettings": "제한 모드에서는 적용되지 않는 작업 공간 설정",
+      "saveFailed": "{0}을(를) 저장할 수 없습니다.",
       "sessionOverride": {
         "suffix": "세션에 의해 재정의됨",
         "suffixTooltip": "이 환경 설정은 --session-preference를 통해 세션 값이 설정됩니다. 여기서 이 값을 편집하면 해당 세션이 끝날 때까지 세션 재정의가 해제됩니다."
@@ -2940,7 +2985,8 @@
         "tooltipChangeNote": "이 중 하나를 편집하면 해당 실행에 대한 세션 재정의가 지워집니다. 다음 실행부터 저장된 값을 사용하려면 --session-preference 인수를 지정하지 않고 다시 시작하십시오.",
         "tooltipHeader": "이 세션에서는 이러한 설정이 무시됩니다."
       },
-      "toolbar": "도구 모음"
+      "toolbar": "도구 모음",
+      "writeFailed": "{0}에 설정을 저장하는 데 실패했습니다."
     },
     "property-view": {
       "lastModified": "마지막 수정일",
@@ -3020,6 +3066,8 @@
         "resetConfirmationTitle": "이 편집기에서 병합 결과를 정말 재설정하시겠습니까?"
       },
       "multiDiffEditor": {
+        "goToNextFile": "다음 파일로 이동",
+        "goToPreviousFile": "이전 파일로 이동",
         "loadFailed": "차이점(diff)을 불러오는 데 실패했습니다: {0}"
       },
       "noChanges": "변경된 파일이 없습니다.",
@@ -3080,13 +3128,20 @@
       "taskIdLabel": "#{0}",
       "taskRestricted": "제한 모드에서는 작업 실행이 비활성화됩니다.",
       "taskTerminatedBySignal": "작업 '{0}'가 신호{1}로 종료되었습니다.",
-      "terminalWillBeReusedByTasks": "터미널은 작업에서 재사용됩니다."
+      "terminalWillBeReusedByTasks": "터미널은 작업에서 재사용됩니다.",
+      "variables": {
+        "defaultBuildTask": {
+          "description": "기본 빌드 작업의 이름"
+        }
+      }
     },
     "telemetry": {
       "filters": "각 텔레메트리 싱크로 전달되는 토픽 패턴을 제한합니다. 항목을 지정하지 않으면 모든 싱크 관심사가 허용되며, 배열을 비워두면 해당 싱크가 비활성화됩니다."
     },
     "terminal": {
+      "blockActions": "터미널 블록 작업",
       "defaultProfile": "{0}에서 사용되는 기본 프로필",
+      "enableCommandBlockActions": "터미널에서 명령 블록 동작을 활성화합니다. 각 명령 블록에 동작 버튼이 추가됩니다. 이 버튼의 메뉴를 통해 명령어나 출력을 복사하거나, 블록의 맨 위나 맨 아래로 스크롤하거나, AI 기능이 활성화된 경우 해당 블록에 대해 AI에게 질문할 수 있습니다. 변경 사항은 이 설정을 수정한 후 실행되는 명령에만 적용됩니다. {0}이 활성화된 경우에만 작동합니다.",
       "enableCommandHistory": "셸 인젝션을 사용하여 터미널 명령어와 그 출력을 별도로 추적합니다. 이를 통해 UI에서 명령어를 시각적으로 구분하거나 AI 에이전트가 터미널에 보다 체계적으로 접근할 수 있는 등의 사용 사례가 가능해집니다. 이 설정을 토글하더라도 이미 열려 있는 터미널에는 영향을 미치지 않습니다.\n\n&nbsp;\n\n이 기능은 현재 bash 또는 zsh를 실행하는 작업 터미널과 사용자 터미널에서만 지원됩니다.",
       "enableCommandSeparator": "터미널에서 실행된 명령어와 그 출력 결과 사이에 시각적 구분선을 표시합니다. 변경 사항은 이 설정을 수정한 후 실행되는 명령어에만 적용됩니다. '{0}'가 활성화된 경우에만 작동합니다.",
       "enableCopy": "Ctrl+C(macOS에서는 Cmd+C)를 활성화하여 선택한 텍스트 복사",
@@ -3100,7 +3155,10 @@
       "profiles": "새 터미널 생성 시 표시할 프로필 목록입니다. 경로 속성을 선택적 인자와 함께 수동으로 설정하세요.\n기존 프로필을 `null`로 설정하면 목록에서 해당 프로필이 숨겨집니다. 예시: `\"{0}\": null`.",
       "rendererType": "터미널의 렌더링 방식을 제어합니다.",
       "rendererTypeDeprecationMessage": "렌더러 유형은 더 이상 옵션으로 지원되지 않습니다.",
+      "scrollBlockBottom": "블록 하단으로 스크롤",
+      "scrollBlockTop": "블록 상단으로 스크롤",
       "selectProfile": "새 터미널에 대한 프로필 선택",
+      "selectSplitProfile": "분할 터미널에 사용할 프로필을 선택하세요",
       "shell.deprecated": "이 설정은 더 이상 권장되지 않습니다. 기본 셸을 구성하는 새로운 권장 방법은 'terminal.integrated.profiles.{0}'에 터미널 프로필을 생성하고 'terminal.integrated.defaultProfile.{0}'에서 해당 프로필 이름을 기본값으로 설정하는 것입니다.",
       "shellArgsLinux": "리눅스 터미널에서 사용할 명령줄 인수.",
       "shellArgsOsx": "macOS 터미널에서 사용할 명령줄 인수.",
@@ -3121,7 +3179,6 @@
       "deleteGroup": "그룹 삭제",
       "deletePage": "페이지 삭제",
       "deleteTerminal": "터미널 삭제",
-      "label": "터미널",
       "maximizeBottomPanel": "하단 패널 최대화",
       "minimizeBottomPanel": "하단 패널 최소화",
       "openTerminalManager": "터미널 관리자 열기",
@@ -3171,7 +3228,7 @@
       "confirmDialogMessage": "확장 프로그램 \"{0}\"은 검증되지 않았으며 보안 위험을 초래할 수 있습니다.",
       "confirmDialogTitle": "설치를 계속하시겠습니까?",
       "downloadCount": "다운로드 횟수: {0}",
-      "duplicateVSIX": "VSIX에서 '{0}'를 설치하는 데 실패했습니다. 해당 확장 프로그램이 이미 설치되어 있습니다. VSIX에서 새 버전을 설치하기 전에 기존 확장 프로그램을 제거하십시오.",
+      "duplicateVSIX": "VSIX에서 {0}을 설치하지 못했습니다. {1}",
       "errorFetching": "확장 프로그램 가져오기 중 오류 발생.",
       "errorFetchingConfigurationHint": "이는 네트워크 구성 문제로 인해 발생할 수 있습니다.",
       "failedInstallingVSIX": "{0}를 VSIX에서 설치하는 데 실패했습니다.",
@@ -3185,6 +3242,10 @@
       "onlyShowVerifiedExtensionsDescription": "이를 통해 {0}에서 검증된 확장 프로그램만 표시할 수 있습니다.",
       "onlyShowVerifiedExtensionsTitle": "검증된 확장 프로그램만 표시",
       "recommendedExtensions": "이 작업 공간에서 사용을 권장하는 확장 프로그램 이름 목록.",
+      "replaceBuiltInVSIXMessage": "확장 프로그램 '{0}'의 버전 {1}이 기본으로 설치되어 있습니다. 기본 설치된 버전 {1}을 이 VSIX 파일에 포함된 버전 {2}으로 교체하시겠습니까?",
+      "replaceVSIXMessage": "확장 프로그램 '{0}'의 버전 {1}이 이미 설치되어 있습니다. 이 VSIX 파일에 포함된 버전 {2}으로 대체하시겠습니까?",
+      "replaceVSIXTitle": "확장 프로그램이 이미 설치되어 있습니다",
+      "replacedVSIX": "확장자 '{0}'을 버전 {1}으로 변경했습니다. 적용하려면 창을 새로 고침하십시오.",
       "restrictedModeInstallWarning": "'{0}' 확장 프로그램은 제한 모드(Restricted Mode)에서 실행을 지원하지 않는 경우 비활성화될 수 있습니다. 확장 프로그램이 정상적으로 작동하도록 하려면 이 작업 공간을 신뢰하십시오.",
       "searchPlaceholder": "Open VSX 레지스트리 검색",
       "showInstalled": "설치된 확장 프로그램 표시",
