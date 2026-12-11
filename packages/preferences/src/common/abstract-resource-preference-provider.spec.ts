@@ -33,9 +33,13 @@ import {
     PreferenceProvider, PreferenceSchemaService, PreferenceScope, PreferenceService, URI
 } from '@theia/core/lib/common';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
+import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
+import { FileStat } from '@theia/filesystem/lib/common/files';
 import { WorkspaceTrustPreferenceExclusionPolicy } from '@theia/workspace/lib/browser/workspace-trust-preference-exclusion-policy';
 import { EditorManager } from '@theia/editor/lib/browser';
 import { PreferenceTransactionFactory } from '../browser/preference-transaction-manager.js';
+import { FolderPreferenceProvider, FolderPreferenceProviderFolder } from '../browser/folder-preference-provider.js';
+import { SectionPreferenceProviderSection, SectionPreferenceProviderUri } from './section-preference-provider.js';
 import { JSONValue } from '@theia/core/shared/@lumino/coreutils';
 import { ILogger } from '@theia/core';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
@@ -432,6 +436,7 @@ describe('AbstractResourcePreferenceProvider with preference scopes', () => {
     const WITHOUT_SCOPE = 'test.withoutScope';
     const WITHOUT_SCHEMA = 'test.withoutSchema';
     const DEFAULT_SCOPED = 'test.defaultScoped';
+    const WORKSPACE_SCOPED = 'test.workspaceScoped';
 
     let container: Container;
     let provider: WorkspaceSettingsProvider;
@@ -477,7 +482,8 @@ describe('AbstractResourcePreferenceProvider with preference scopes', () => {
             properties: {
                 [FOLDER_SCOPED]: { type: 'string', default: 'default', scope: PreferenceScope.Folder },
                 [WITHOUT_SCOPE]: { type: 'string', default: 'default', overridable: true },
-                [DEFAULT_SCOPED]: { type: 'string', default: 'default', scope: PreferenceScope.Default }
+                [DEFAULT_SCOPED]: { type: 'string', default: 'default', scope: PreferenceScope.Default },
+                [WORKSPACE_SCOPED]: { type: 'string', default: 'default', scope: PreferenceScope.Workspace }
             }
         });
         schemas.registerOverrideIdentifier('typescript');
@@ -573,5 +579,33 @@ describe('AbstractResourcePreferenceProvider with preference scopes', () => {
         expect(await provider.setPreference(FOLDER_SCOPED, 'changed')).to.be.true;
         expect(await provider.setPreference(WITHOUT_SCHEMA, 'changed')).to.be.true;
         expect(workspaceStorage.writes.map(({ key }) => key)).to.deep.equal([FOLDER_SCOPED, WITHOUT_SCHEMA]);
+    });
+
+    it('should apply the schema scopes again when a folder provider changes from the Workspace to the Folder scope', async () => {
+        await workspaceStorage.change({ [WORKSPACE_SCOPED]: 'folder' });
+        const onWorkspaceLocationChanged = new Emitter<FileStat | undefined>();
+        const workspace = { isMultiRootWorkspaceOpened: false, onWorkspaceChanged: Event.None, onWorkspaceLocationChanged: onWorkspaceLocationChanged.event };
+        container.bind<Pick<WorkspaceService, 'isMultiRootWorkspaceOpened' | 'onWorkspaceChanged' | 'onWorkspaceLocationChanged'>>(WorkspaceService)
+            .toConstantValue(workspace);
+        container.bind(SectionPreferenceProviderUri).toConstantValue(new URI('file:///folder/.theia/settings.json'));
+        container.bind(SectionPreferenceProviderSection).toConstantValue('settings');
+        container.bind<Pick<FileStat, 'resource'>>(FolderPreferenceProviderFolder).toConstantValue({ resource: new URI('file:///folder') });
+        container.bind(FolderPreferenceProvider).toSelf().inSingletonScope();
+        const folder = container.get(FolderPreferenceProvider);
+        await folder.ready;
+        await flushChanges();
+        const folderChanges: string[] = [];
+        folder.onDidPreferencesChanged(changes => folderChanges.push(...changes.map(({ preferenceName, scope }) => `${preferenceName}@${PreferenceScope[scope]}`)));
+
+        expect(folder.get(WORKSPACE_SCOPED)).to.equal('folder');
+
+        workspace.isMultiRootWorkspaceOpened = true;
+        // As when a single folder is saved as a workspace file: the roots stay the same.
+        onWorkspaceLocationChanged.fire(undefined);
+        await flushChanges();
+
+        expect(folder.get(WORKSPACE_SCOPED)).to.be.undefined;
+        expect(await folder.setPreference(WORKSPACE_SCOPED, 'multi-root')).to.be.false;
+        expect(folderChanges).to.deep.equal([`${WORKSPACE_SCOPED}@Folder`]);
     });
 });
