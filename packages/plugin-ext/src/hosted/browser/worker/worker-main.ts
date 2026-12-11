@@ -17,6 +17,7 @@
 import 'reflect-metadata';
 import { Container } from '@theia/core/shared/inversify';
 import * as theia from '@theia/plugin';
+import { DEFAULT_SUPPORTED_API_VERSION } from '@theia/core/shared/@theia/application-package/lib/api';
 import { emptyPlugin, MAIN_RPC_CONTEXT, Plugin } from '../../../common/plugin-api-rpc.js';
 import { ExtPluginApi } from '../../../common/plugin-ext-api-contribution.js';
 import { PluginMetadata, PluginPackage } from '../../../common/plugin-protocol.js';
@@ -95,6 +96,9 @@ pluginManager.setPluginHost({
                         isUnderDevelopment: !!plg.isUnderDevelopment
                     };
                     const apiImpl = apiFactory(plugin);
+                    if (plugin.model.engine.type === 'vscode') {
+                        Object.assign(apiImpl, { version: DEFAULT_SUPPORTED_API_VERSION });
+                    }
                     pluginsApiImpl.set(plugin.model.id, apiImpl);
                     pluginsModulesNames.set(plugin.lifecycle.frontendModuleName!, plugin);
                     return { target: result, plugin };
