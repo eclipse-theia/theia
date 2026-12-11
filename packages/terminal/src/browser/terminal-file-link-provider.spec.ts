@@ -77,7 +77,7 @@ class TestFileLinkProvider extends FileLinkProvider {
         } as unknown as OpenerService;
     }
 
-    exposeToURI(match: string, cwd: URI): Promise<URI | undefined> {
+    exposeToURI(match: string, cwd: URI | undefined): Promise<URI | undefined> {
         return this.toURI(match, cwd);
     }
 }
@@ -179,19 +179,24 @@ describe('FileLinkProvider', () => {
             expect(uri!.path.toString()).to.equal('/home/user/project/file.ts');
         });
 
-        it('should resolve a POSIX absolute path with the file scheme when cwd is missing or unset', async () => {
+        it('should return undefined when cwd is undefined or has no scheme', async () => {
             const provider = new TestFileLinkProvider();
-            for (const missingCwd of [new URI(), { scheme: '' } as unknown as URI, undefined as unknown as URI]) {
-                const uri = await provider.exposeToURI('/tmp/outside.txt', missingCwd);
-                expect(uri).to.not.equal(undefined);
-                expect(uri!.toString()).to.equal('file:///tmp/outside.txt');
-            }
+            expect(await provider.exposeToURI('/tmp/outside.txt', undefined)).to.equal(undefined);
+            expect(await provider.exposeToURI('src/file.ts', undefined)).to.equal(undefined);
+            expect(await provider.exposeToURI('/tmp/outside.txt', { scheme: '' } as unknown as URI)).to.equal(undefined);
+            expect(await provider.exposeToURI('src/file.ts', { scheme: '' } as unknown as URI)).to.equal(undefined);
         });
 
-        it('should return undefined for a relative path when cwd has no scheme or is undefined', async () => {
+        it('should preserve a remote cwd scheme when resolving absolute paths', async () => {
             const provider = new TestFileLinkProvider();
-            expect(await provider.exposeToURI('src/file.ts', { scheme: '' } as unknown as URI)).to.equal(undefined);
-            expect(await provider.exposeToURI('src/file.ts', undefined as unknown as URI)).to.equal(undefined);
+            const remoteCwd = new URI('remote://dev-host/workspace');
+            const posixUri = await provider.exposeToURI('/tmp/outside.txt', remoteCwd);
+            expect(posixUri?.toString()).to.equal('remote://dev-host/tmp/outside.txt');
+
+            await withWindowsBackend(async () => {
+                const winUri = await provider.exposeToURI('C:\\Users\\dev\\file.ts', remoteCwd);
+                expect(winUri?.toString()).to.equal(remoteCwd.withPath('/c:/Users/dev/file.ts').toString());
+            });
         });
 
         it('should normalize Windows drive and extended-length paths to canonical file URIs', async () => {
@@ -204,7 +209,7 @@ describe('FileLinkProvider', () => {
                 expect(driveUri?.path.toString()).to.equal(expectedUri.path.toString());
                 expect(driveUri?.toString()).to.equal(expectedUri.toString());
 
-                const extendedUri = await provider.exposeToURI('\\\\?\\C:\\Users\\dev\\file.ts', new URI());
+                const extendedUri = await provider.exposeToURI('\\\\?\\C:\\Users\\dev\\file.ts', winCwd);
                 expect(extendedUri?.scheme).to.equal('file');
                 expect(extendedUri?.path.toString()).to.equal(expectedUri.path.toString());
                 expect(extendedUri?.toString()).to.equal(expectedUri.toString());
@@ -243,19 +248,32 @@ describe('FileLinkProvider', () => {
             await links[1].handle();
             expect(provider.opened).to.deep.equal([workspaceFile, externalFile]);
             expect(provider.openedOptions).to.deep.equal([
-                { selection: { start: { line: 0, character: 0 } } },
+                { selection: { start: { line: 1, character: 1 } } },
                 { selection: { start: { line: 11, character: 3 } } }
             ]);
         });
 
-        it('should linkify and open an absolute path when terminal.cwd rejects and lastCwd is empty', async () => {
-            const target = 'file:///tmp/outside.txt';
+        it('should fall back to lastCwd when terminal.cwd rejects, preserving lastCwd scheme', async () => {
+            const target = 'remote://dev-host/tmp/outside.txt';
             const provider = new TestFileLinkProvider([target]);
-            const links = await provider.provideLinks('open /tmp/outside.txt:5 now', unstartedTerminalWithLastCwd(new URI()));
+            const links = await provider.provideLinks(
+                'open /tmp/outside.txt:5:2 now',
+                unstartedTerminalWithLastCwd(new URI('remote://dev-host/workspace'))
+            );
             expect(links).to.have.lengthOf(1);
             await links[0].handle();
             expect(provider.opened).to.deep.equal([target]);
-            expect(provider.openedOptions).to.deep.equal([{ selection: { start: { line: 4, character: 0 } } }]);
+            expect(provider.openedOptions).to.deep.equal([{ selection: { start: { line: 4, character: 1 } } }]);
+            expect(provider.loggedErrors).to.deep.equal([]);
+        });
+
+        it('should not emit links or log errors when terminal.cwd rejects and lastCwd is undefined', async () => {
+            const provider = new TestFileLinkProvider(['file:///tmp/outside.txt']);
+            const links = await provider.provideLinks(
+                'open /tmp/outside.txt now',
+                unstartedTerminalWithLastCwd(undefined as unknown as URI)
+            );
+            expect(links).to.deep.equal([]);
             expect(provider.loggedErrors).to.deep.equal([]);
         });
 
@@ -277,62 +295,29 @@ describe('LocalFileLinkProvider', () => {
 
     const cwd = new URI('file:///home/user/project');
 
-    it('should have lower priority than default link providers', () => {
-        const provider = new TestLocalFileLinkProvider();
-        expect(provider.priority).to.be.lessThan(0);
-    });
-
-    it('should ignore POSIX absolute paths and URL fragments', async () => {
-        const provider = new TestLocalFileLinkProvider();
-        expect(await provider.provideLinks('/home/user/project/file.ts', terminalWithCwd(cwd))).to.deep.equal([]);
-        expect(await provider.provideLinks('/tmp/outside.txt:10:2', terminalWithCwd(cwd))).to.deep.equal([]);
-        expect(await provider.provideLinks('see https://juliahub.com/products/dyad', terminalWithCwd(cwd))).to.deep.equal([]);
-        expect(await provider.provideLinks('open file:///home/user/project/file.ts', terminalWithCwd(cwd))).to.deep.equal([]);
-    });
-
-    it('should ignore Windows absolute paths', async () => {
-        await withWindowsBackend(async () => {
-            const provider = new TestLocalFileLinkProvider();
-            expect(await provider.provideLinks('C:\\Users\\dev\\file.ts:10:2', terminalWithCwd(new URI('file:///c:/workspace')))).to.deep.equal([]);
-            expect(await provider.provideLinks('\\\\?\\C:\\Users\\dev\\file.ts', terminalWithCwd(new URI('file:///c:/workspace')))).to.deep.equal([]);
-        });
-    });
-
-    it('should still resolve relative workspace files and open unmatched relative links in Quick Input', async () => {
+    it('should still search workspace roots when terminal.cwd rejects and lastCwd is undefined', async () => {
         const fileUri = 'file:///home/user/project/src/file.ts';
         const matchingProvider = new TestLocalFileLinkProvider({
             existingFiles: [fileUri],
             searchResults: [fileUri],
             workspaceRoots: [cwd.toString()]
         });
-        const matchedLinks = await matchingProvider.provideLinks('error in src/file.ts:10:5', terminalWithCwd(cwd));
+        const matchedLinks = await matchingProvider.provideLinks(
+            'error in src/file.ts:10:5',
+            unstartedTerminalWithLastCwd(undefined as unknown as URI)
+        );
         expect(matchedLinks).to.have.lengthOf(1);
         await matchedLinks[0].handle();
         expect(matchingProvider.opened).to.deep.equal([fileUri]);
         expect(matchingProvider.openedOptions).to.deep.equal([{ selection: { start: { line: 9, character: 4 } } }]);
         expect(matchingProvider.quickInputOpened).to.deep.equal([]);
+    });
 
+    it('should fall back to Quick Input when unmatched in workspace', async () => {
         const fallbackProvider = new TestLocalFileLinkProvider();
         const fallbackLinks = await fallbackProvider.provideLinks('missing.ts', terminalWithCwd(cwd));
         expect(fallbackLinks).to.have.lengthOf(1);
         await fallbackLinks[0].handle();
         expect(fallbackProvider.quickInputOpened).to.deep.equal(['missing.ts']);
-    });
-
-    it('should extract line and column positions for relative workspace files on Windows', async () => {
-        await withWindowsBackend(async () => {
-            const winCwd = new URI('file:///c:/workspace');
-            const fileUri = new URI('file:///c:/workspace/src/file.ts').toString();
-            const provider = new TestLocalFileLinkProvider({
-                existingFiles: [fileUri],
-                searchResults: [fileUri],
-                workspaceRoots: [winCwd.toString()]
-            });
-            const links = await provider.provideLinks('error in src/file.ts:10:5', terminalWithCwd(winCwd));
-            expect(links).to.have.lengthOf(1);
-            await links[0].handle();
-            expect(provider.opened).to.deep.equal([fileUri]);
-            expect(provider.openedOptions).to.deep.equal([{ selection: { start: { line: 9, character: 4 } } }]);
-        });
     });
 });

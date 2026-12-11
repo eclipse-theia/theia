@@ -25,11 +25,6 @@ import { TerminalWidgetImpl } from './terminal-widget-impl.js';
 
 export const TerminalLinkProvider = Symbol('TerminalLinkProvider');
 export interface TerminalLinkProvider {
-    /**
-     * The priority of this link provider. Higher values take precedence when links overlap.
-     * Defaults to `0` if not specified.
-     */
-    readonly priority?: number;
     provideLinks(line: string, terminal: TerminalWidget, cancellationToken?: CancellationToken): Promise<TerminalLink[]>;
 }
 
@@ -79,27 +74,16 @@ export class TerminalLinkProviderContribution implements TerminalContribution {
     protected async provideTerminalLinks(terminal: TerminalWidgetImpl, line: number, provideLinks: (links?: ILink[]) => void): Promise<void> {
         const context = getLinkContext(terminal.getTerminal(), line);
 
-        const providers = [...this.terminalLinkContributionProvider.getContributions(true)]
-            .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
         const linkProviderPromises: Promise<TerminalLink[]>[] = [];
-        for (const provider of providers) {
+        for (const provider of this.terminalLinkContributionProvider.getContributions(true)) {
             linkProviderPromises.push(provider.provideLinks(context.text, terminal));
         }
 
-        const acceptedLinks: TerminalLink[] = [];
         const xtermLinks: ILink[] = [];
         for (const providerResult of await Promise.allSettled(linkProviderPromises)) {
             if (providerResult.status === 'fulfilled') {
-                for (const providedLink of providerResult.value) {
-                    const overlaps = acceptedLinks.some(existing =>
-                        providedLink.startIndex < existing.startIndex + existing.length &&
-                        existing.startIndex < providedLink.startIndex + providedLink.length
-                    );
-                    if (!overlaps) {
-                        acceptedLinks.push(providedLink);
-                        xtermLinks.push(this.xtermLinkFactory(providedLink, terminal, context));
-                    }
-                }
+                const providedLinks = providerResult.value;
+                xtermLinks.push(...providedLinks.map(link => this.xtermLinkFactory(link, terminal, context)));
             } else {
                 this.logger.warn('Terminal link provider failed to provide links', providerResult.reason);
             }

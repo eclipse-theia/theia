@@ -68,40 +68,35 @@ export class FileLinkProvider extends AbstractFileOpeningLinkProvider {
         return false;
     }
 
-    protected async toURI(match: string, cwd: URI): Promise<URI | undefined> {
-        const path = await this.extractPath(match);
-        if (!path || this.isUrlAuthorityMatch(match, path)) {
+    protected async toURI(match: string, cwd: URI | undefined): Promise<URI | undefined> {
+        if (!cwd?.scheme) {
             return;
         }
-        const pathObj = this.toNormalizedPath(path);
-        if (pathObj.isAbsolute) {
-            return cwd?.scheme ? cwd.withPath(pathObj) : new URI().withScheme('file').withPath(pathObj);
+        const path = await this.extractPath(match);
+        if (!path) {
+            return;
         }
-        return cwd?.scheme ? cwd.resolve(pathObj) : undefined;
-    }
-
-    protected isUrlAuthorityMatch(match: string, path: string): boolean {
         // A '//'-leading match is a URL authority, not a local file: the path regex excludes ':'
         // but not '/', so a printed URL matches from its '//host/path' remainder. Such a path
         // cannot form a file URI (no authority component) and is already linkified by the URL link
         // provider, so skip it rather than let `withPath` throw. The Windows path regex splits the
         // leading '//' into a single slash during extraction, so the raw match is checked too.
-        return match.startsWith('//') || path.startsWith('//');
+        if (match.startsWith('//') || path.startsWith('//')) {
+            return;
+        }
+        const pathObj = new Path(path.replace(/^\\\\\?\\/, ''));
+        return pathObj.isAbsolute ? cwd.withPath(pathObj) : cwd.resolve(pathObj);
     }
 
-    protected toNormalizedPath(path: string): Path {
-        return new Path(path.replace(/^\\\\\?\\/, ''));
-    }
-
-    protected async getCwd(terminal: TerminalWidget): Promise<URI> {
+    protected async getCwd(terminal: TerminalWidget): Promise<URI | undefined> {
         if (terminal instanceof TerminalWidgetImpl) {
             try {
                 return await terminal.cwd;
             } catch {
-                return terminal.lastCwd ?? new URI();
+                return terminal.lastCwd;
             }
         }
-        return terminal.lastCwd ?? new URI();
+        return terminal.lastCwd;
     }
 
     protected async extractPath(link: string): Promise<string | undefined> {
@@ -123,21 +118,21 @@ export class FileLinkProvider extends AbstractFileOpeningLinkProvider {
 
     protected async extractPosition(link: string): Promise<Position> {
         const matches: string[] | null = (await this.createRegExp()).exec(link);
-        const info: Position = { line: 0, character: 0 };
+        const info: Position = { line: 1, character: 1 };
 
         if (!matches) {
             return info;
         }
 
         const lineAndColumnMatchIndex = this.getLineAndColumnMatchIndex();
-        for (let i = 0; i < lineAndColumnClauseCount; i++) {
+        for (let i = 0; i < lineAndColumnClause.length; i++) {
             const lineMatchIndex = lineAndColumnMatchIndex + (lineAndColumnClauseGroupCount * i);
             const rowNumber = matches[lineMatchIndex];
             if (rowNumber) {
-                info.line = Math.max(0, parseInt(rowNumber, 10) - 1);
+                info.line = parseInt(rowNumber, 10) - 1;
                 const columnNumber = matches[lineMatchIndex + 2];
                 if (columnNumber) {
-                    info.character = Math.max(0, parseInt(columnNumber, 10) - 1);
+                    info.character = parseInt(columnNumber, 10) - 1;
                 }
                 break;
             }
@@ -167,8 +162,6 @@ export class FileDiffPostLinkProvider extends FileLinkProvider {
 
 @injectable()
 export class LocalFileLinkProvider extends FileLinkProvider {
-    readonly priority = -100;
-
     override async createRegExp(): Promise<RegExp> {
         // match links that might not start with a separator, e.g. 'foo.bar', but don't match single words e.g. 'foo'
         const baseLocalUnixLinkClause =
@@ -192,22 +185,21 @@ export class LocalFileLinkProvider extends FileLinkProvider {
         while (regExpResult = regExp.exec(line)) {
             const match = regExpResult[0];
             const searchTerm = await this.extractPath(match);
-            if (!searchTerm || this.isUrlAuthorityMatch(match, searchTerm) || this.toNormalizedPath(searchTerm).isAbsolute) {
-                continue;
-            }
-            links.push({
-                startIndex: regExp.lastIndex - match.length,
-                length: match.length,
-                handle: async () => {
-                    const fileUri = await this.isValidWorkspaceFile(searchTerm, terminal);
-                    if (fileUri) {
-                        const position = await this.extractPosition(match);
-                        this.openURI(fileUri, position);
-                    } else {
-                        this.quickInputService.open(match);
+            if (searchTerm) {
+                links.push({
+                    startIndex: regExp.lastIndex - match.length,
+                    length: match.length,
+                    handle: async () => {
+                        const fileUri = await this.isValidWorkspaceFile(searchTerm, terminal);
+                        if (fileUri) {
+                            const position = await this.extractPosition(match);
+                            this.openURI(fileUri, position);
+                        } else {
+                            this.quickInputService.open(match);
+                        }
                     }
-                }
-            });
+                });
+            }
         }
         return links;
     }
@@ -226,7 +218,7 @@ export class LocalFileLinkProvider extends FileLinkProvider {
         const workspaceRoots = this.workspaceService.tryGetRoots().map(root => root.resource.toString());
         // try and find a matching file in the workspace
         const files = (await this.searchService.find(searchTerm, {
-            rootUris: [cwd.toString(), ...workspaceRoots],
+            rootUris: [...(cwd ? [cwd.toString()] : []), ...workspaceRoots],
             fuzzyMatch: true,
             limit: 1
         }));
@@ -287,4 +279,3 @@ const unixLineAndColumnMatchIndex = 11;
 
 // Each line and column clause have 6 groups (ie no. of expressions in round brackets)
 const lineAndColumnClauseGroupCount = 6;
-const lineAndColumnClauseCount = 6;
