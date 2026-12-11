@@ -23,6 +23,7 @@ import { expect } from 'chai';
 import { DebugProtocol } from '@vscode/debugprotocol';
 import { DebugChannel } from '../common/debug-service.js';
 import { DebugSessionConnection } from './debug-session-connection.js';
+import { timeout } from '@theia/core/lib/common/promise-util';
 
 disableJSDOM();
 
@@ -59,6 +60,36 @@ class SilentDebugChannel implements DebugChannel {
     onMessage(): void { }
     onError(): void { }
     onClose(): void { }
+    close(): void { }
+}
+
+/** A debug adapter whose messages are given by the test. */
+class ScriptedDebugChannel implements DebugChannel {
+    protected messageHandler: (message: string) => void = () => { };
+    onSend: (request: DebugProtocol.Request) => void = () => { };
+
+    send(content: string): void {
+        this.onSend(JSON.parse(content));
+    }
+
+    receive(message: DebugProtocol.ProtocolMessage): void {
+        this.messageHandler(JSON.stringify(message));
+    }
+
+    onMessage(cb: (message: string) => void): void {
+        this.messageHandler = cb;
+    }
+
+    protected closeHandler: (code: number, reason: string) => void = () => { };
+    onClose(cb: (code: number, reason: string) => void): void {
+        this.closeHandler = cb;
+    }
+
+    fireClose(): void {
+        this.closeHandler(0, '');
+    }
+
+    onError(): void { }
     close(): void { }
 }
 
@@ -109,6 +140,66 @@ describe('DebugSessionConnection', () => {
                 expect(response.success).to.be.false;
                 expect(response.message).to.contain('timed out');
             });
+        });
+    });
+
+    describe('message order', () => {
+
+        function output(text: string): DebugProtocol.OutputEvent {
+            return { type: 'event', seq: 0, event: 'output', body: { output: text } };
+        }
+
+        it('handles an event sent right after a response once the code awaiting the response has continued', async () => {
+            const channel = new ScriptedDebugChannel();
+            const connection = new DebugSessionConnection('test', async () => channel, undefined);
+            const log: string[] = [];
+            connection.on('output', event => log.push(`event ${event.body.output}`));
+            channel.onSend = request => {
+                const response: DebugProtocol.ThreadsResponse = {
+                    type: 'response', seq: 0, request_seq: request.seq, command: request.command, success: true, body: { threads: [] }
+                };
+                channel.receive(response);
+                channel.receive(output('after response'));
+            };
+            await connection.sendRequest('threads', {});
+            log.push('response');
+            await timeout(0);
+            expect(log).to.deep.equal(['response', 'event after response']);
+        });
+
+        it('handles consecutive events in order, without waiting for a new task between them', async () => {
+            const channel = new ScriptedDebugChannel();
+            const connection = new DebugSessionConnection('test', async () => channel, undefined);
+            await connection.sendRequest('threads', {}, 1).catch(() => { /* only to create the channel */ });
+            const log: string[] = [];
+            connection.on('output', event => log.push(event.body.output));
+            channel.receive(output('1'));
+            channel.receive(output('2'));
+            channel.receive(output('3'));
+            await timeout(0);
+            expect(log).to.deep.equal(['1', '2', '3']);
+        });
+
+        it('handles the messages that arrive with the close before it closes', async () => {
+            const channel = new ScriptedDebugChannel();
+            const connection = new DebugSessionConnection('test', async () => channel, undefined);
+            const log: string[] = [];
+            connection.on('output', event => log.push(`output ${event.body.output}`));
+            connection.on('terminated', () => log.push('terminated'));
+            connection.onDidClose(() => log.push('closed'));
+            channel.onSend = request => {
+                // The last messages of the adapter and the close arrive in one task.
+                channel.receive(output('last line'));
+                channel.receive({ type: 'event', seq: 0, event: 'terminated' } as DebugProtocol.TerminatedEvent);
+                const response: DebugProtocol.DisconnectResponse = { type: 'response', seq: 0, request_seq: request.seq, command: request.command, success: true };
+                channel.receive(response);
+                channel.fireClose();
+            };
+            const result = await connection.sendRequest('disconnect', {});
+            expect(result.success).to.be.true;
+            await timeout(0);
+            expect(log).to.deep.equal(['output last line', 'terminated', 'closed']);
+            expect(connection.closed).to.be.true;
         });
     });
 });
