@@ -23,9 +23,11 @@ import 'reflect-metadata';
 
 import { expect } from 'chai';
 import { Container } from '@theia/core/shared/inversify';
+import { URI } from '@theia/core';
+import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { SkillService } from '@theia/ai-core/lib/browser/skill-service';
 import { Skill } from '@theia/ai-core/lib/common/skill';
-import { ListSkills } from './skill-file-functions.js';
+import { GetSkillFileContent, ListSkills } from './skill-file-functions.js';
 
 disableJSDOM();
 
@@ -79,5 +81,74 @@ describe('ListSkills', () => {
 
     it('reports when nothing matches', async () => {
         expect(await call({ query: 'calendar' })).to.contain('No skill matches \'calendar\'');
+    });
+});
+
+describe('GetSkillFileContent', () => {
+    let tool: GetSkillFileContent;
+    let readUris: string[];
+
+    const skillLocation = '/skills/pdf/SKILL.md';
+    const files = new Map<string, string>([
+        [URI.fromFilePath(skillLocation).toString(), '---\nname: pdf\ndescription: PDF\n---\nSee references/REFERENCE.md'],
+        [URI.fromFilePath('/skills/pdf/references/REFERENCE.md').toString(), 'reference content'],
+        [URI.fromFilePath('/skills/pdf-secret/SECRET.md').toString(), 'secret'],
+        [URI.fromFilePath('/skills/other/SKILL.md').toString(), 'other skill']
+    ]);
+
+    before(() => {
+        disableJSDOM = enableJSDOM();
+    });
+
+    after(() => {
+        disableJSDOM();
+    });
+
+    beforeEach(() => {
+        readUris = [];
+        const skill: Skill = { name: 'pdf', qualifiedName: 'pdf', description: 'PDF', location: skillLocation };
+        const fileService = {
+            read: async (uri: URI) => {
+                readUris.push(uri.toString());
+                const value = files.get(uri.toString());
+                if (value === undefined) {
+                    throw new Error(`not found: ${uri.path}`);
+                }
+                return { value };
+            }
+        };
+        const container = new Container();
+        container.bind(SkillService).toConstantValue({ getSkill: (name: string) => name === 'pdf' ? skill : undefined } as unknown as SkillService);
+        container.bind(FileService).toConstantValue(fileService as unknown as FileService);
+        container.bind(GetSkillFileContent).toSelf();
+        tool = container.get(GetSkillFileContent);
+    });
+
+    const call = async (args: object): Promise<string> =>
+        await tool.getTool().handler(JSON.stringify(args)) as string;
+
+    it('returns the SKILL.md body without frontmatter when no path is given', async () => {
+        expect(await call({ skillName: 'pdf' })).to.equal('See references/REFERENCE.md');
+    });
+
+    it('returns a file relative to the skill directory', async () => {
+        expect(await call({ skillName: 'pdf', path: 'references/REFERENCE.md' })).to.equal('reference content');
+        expect(await call({ skillName: 'pdf', path: './references/../references/REFERENCE.md' })).to.equal('reference content');
+        expect(await call({ skillName: 'pdf', path: 'references\\REFERENCE.md' })).to.equal('reference content');
+    });
+
+    for (const path of ['../other/SKILL.md', 'references/../../other/SKILL.md', '../pdf-secret/SECRET.md', '/skills/other/SKILL.md', 'C:/skills/other/SKILL.md', '.']) {
+        it(`rejects '${path}' without reading it`, async () => {
+            expect(await call({ skillName: 'pdf', path })).to.contain('must be relative and stay within the directory');
+            expect(readUris).to.be.empty;
+        });
+    }
+
+    it('reports a missing skill file', async () => {
+        expect(await call({ skillName: 'pdf', path: 'references/MISSING.md' })).to.contain('Failed to load skill file');
+    });
+
+    it('reports an unknown skill', async () => {
+        expect(await call({ skillName: 'unknown', path: 'references/REFERENCE.md' })).to.contain('Skill not found');
     });
 });

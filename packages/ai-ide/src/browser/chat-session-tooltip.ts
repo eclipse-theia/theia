@@ -109,7 +109,7 @@ export function buildSessionTooltip(
     } else if (status === 'awaitingInput') {
         const badge = document.createElement('div');
         badge.className = 'theia-chat-session-badge-attention-tooltip';
-        badge.textContent = nls.localize('theia/ai/ide/waitingForInput', 'Waiting for your input');
+        badge.textContent = nls.localizeByDefault('Waiting for your input');
         container.appendChild(badge);
     } else if (descendantNeedsAttention) {
         // The session itself is not awaiting the user, but one of its delegated children is;

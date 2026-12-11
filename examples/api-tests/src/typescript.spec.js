@@ -492,10 +492,32 @@ describe('TypeScript', function () {
         assert.isTrue(contextKeyService.match('editorTextFocus'));
         assert.isFalse(contextKeyService.match('renameInputVisible'));
 
-        commands.executeCommand('editor.action.rename');
-        await waitForAnimation(() => contextKeyService.match('renameInputVisible')
+        const renameInputReady = () => contextKeyService.match('renameInputVisible')
             && document.activeElement instanceof HTMLInputElement
-            && document.activeElement.selectionEnd === 'demoVariable'.length);
+            && document.activeElement.selectionEnd === 'demoVariable'.length;
+        const renameInputState = () => `renameInputVisible: ${contextKeyService.match('renameInputVisible')}, `
+            + `active element: ${document.activeElement?.tagName}, selection end: ${document.activeElement?.selectionEnd}`;
+        // Running the rename again cancels a pending one, so only retry when it ended without showing its input,
+        // for example because tsserver was not ready.
+        let renameRunning = false;
+        let renameStarted = 0;
+        const runRename = () => {
+            renameRunning = true;
+            renameStarted = Date.now();
+            const ended = () => renameRunning = false;
+            Promise.resolve(commands.executeCommand('editor.action.rename')).then(ended, ended);
+        };
+        runRename();
+        await waitForAnimation(() => {
+            if (renameInputReady()) {
+                return true;
+            }
+            if (!renameRunning && Date.now() - renameStarted > 1000) {
+                console.log('Re-try rename, which ended without its input: ' + renameInputState());
+                runRename();
+            }
+            return false;
+        }, 100000, () => 'Rename input not ready: ' + renameInputState());
         assert.isFalse(contextKeyService.match('editorTextFocus'));
         assert.isTrue(contextKeyService.match('renameInputVisible'));
 

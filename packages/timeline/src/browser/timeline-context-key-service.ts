@@ -28,9 +28,21 @@ export class TimelineContextKeyService {
         return this._timelineItem;
     }
 
+    protected _timelineForWorkspace: ContextKey<boolean>;
+    get timelineForWorkspace(): ContextKey<boolean> {
+        return this._timelineForWorkspace;
+    }
+
+    protected _timelineHasWorkspaceProvider: ContextKey<boolean>;
+    get timelineHasWorkspaceProvider(): ContextKey<boolean> {
+        return this._timelineHasWorkspaceProvider;
+    }
+
     @postConstruct()
     protected init(): void {
         this._timelineItem = this.contextKeyService.createKey<string | undefined>('timelineItem', undefined);
+        this._timelineForWorkspace = this.contextKeyService.createKey<boolean>('timelineForWorkspace', false);
+        this._timelineHasWorkspaceProvider = this.contextKeyService.createKey<boolean>('timelineHasWorkspaceProvider', false);
     }
 
 }

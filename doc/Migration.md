@@ -171,6 +171,26 @@ If you worked around the ripgrep problem by overriding the `@vscode/ripgrep` rep
 
 ### v1.78.0
 
+#### LSP upgraded to `vscode-languageserver-protocol` 3.18.7
+
+Theia now depends on `vscode-languageserver-protocol` 3.18.7 (pulling `vscode-languageserver-types` 3.18.6 and `vscode-jsonrpc` 10.0.2), re-exported as `@theia/core/shared/vscode-languageserver-protocol`.
+
+`Diagnostic.message` is now `string | MarkupContent`, so code that treats the message as a plain string no longer compiles. Use the accessor added in 3.18:
+
+```ts
+import { Diagnostic } from '@theia/core/shared/vscode-languageserver-protocol';
+
+// before
+const text: string = diagnostic.message;
+
+// after
+const text: string = Diagnostic.getMessageString(diagnostic);
+```
+
+This also applies to diagnostics reached through other APIs, for example `ProblemMarker.data.message` in `@theia/markers`.
+
+Note that Monaco's `IMarkerData.message` is still `string`, so markdown diagnostic messages cannot currently be rendered. Flattening to a string with `getMessageString` is the correct handling for now.
+
 #### Express 5
 
 `@theia/core` upgraded `express` from 4.x to 5.3.0 (`@types/express` 5.0.6) and `body-parser` from 1.x to 2.4.0 (`@types/body-parser` 2.2.0). Adopters implementing `BackendApplicationContribution.configure(app)` or consuming `@theia/core/shared/express` should review the [Express 5 migration guide](https://expressjs.com/en/guide/migrating-5.html):

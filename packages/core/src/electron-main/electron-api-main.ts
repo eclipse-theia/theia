@@ -46,6 +46,7 @@ import {
     CHANNEL_SHOW_ITEM_IN_FOLDER,
     CHANNEL_READ_CLIPBOARD,
     CHANNEL_WRITE_CLIPBOARD,
+    CHANNEL_COPY_OR_CUT_SELECTION,
     CHANNEL_IPC_CONNECTION,
     CHANNEL_IS_FULL_SCREEN,
     InternalMenuDto,
@@ -296,6 +297,20 @@ export class TheiaMainApi implements ElectronMainApplicationContribution {
         }));
         ipcMain.on(CHANNEL_WRITE_CLIPBOARD, (event, text) => {
             clipboard.writeText(text).catch(error => console.warn('Could not write to the clipboard', error));
+        });
+        ipcMain.handle(CHANNEL_COPY_OR_CUT_SELECTION, (event, command: unknown, windowName?: string) => {
+            if (command !== 'copy' && command !== 'cut') {
+                throw new Error('Invalid clipboard command');
+            }
+            const electronWindow = this.resolveWindow(event, windowName);
+            if (!electronWindow) {
+                throw new Error(`There is no known window '${windowName}'. Thus, the '${command}' command could not be executed.`);
+            }
+            if (command === 'copy') {
+                electronWindow.webContents.copy();
+            } else {
+                electronWindow.webContents.cut();
+            }
         });
 
         nativeKeymap.onDidChangeKeyboardLayout(() => {

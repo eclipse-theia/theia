@@ -623,6 +623,10 @@ export const isToolCallHtmlAppResult = (item: unknown): item is ToolCallHtmlAppR
 export const isToolCallContent = (result: unknown): result is ToolCallContent =>
     !!(result && typeof result === 'object' && 'content' in result && Array.isArray((result as ToolCallContent).content));
 
+export function getToolCallImageResults(result: ToolCallResult): ToolCallImageResult[] {
+    return isToolCallContent(result) ? result.content.filter((item): item is ToolCallImageResult => item.type === 'image') : [];
+}
+
 export const isToolCallErrorResult = (item: unknown): item is ToolCallErrorResult =>
     !!(item && typeof item === 'object' && 'type' in item && (item as ToolCallErrorResult).type === 'error' && 'data' in item);
 
@@ -655,6 +659,7 @@ export function formatToolCallContentForModel(result: ToolCallResult): string {
             if (c.type === 'text') { return c.text; }
             if (c.type === 'html') { return `[interactive app displayed to the user${c.title ? ': ' + c.title : ''}]`; }
             if (c.type === 'error') { return c.data; }
+            if (c.type === 'image') { return '[image attached]'; }
             return JSON.stringify(c);
         }).join('\n');
     }

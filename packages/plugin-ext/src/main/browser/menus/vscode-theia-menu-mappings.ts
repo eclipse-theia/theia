@@ -33,6 +33,7 @@ import {
     SCM_HISTORY_TITLE_MENU, SCM_HISTORY_ITEM_CONTEXT_MENU, SCM_HISTORY_ITEM_REF_CONTEXT_MENU
 } from '@theia/scm/lib/browser/scm-history-graph-widget';
 import { TIMELINE_ITEM_CONTEXT_MENU } from '@theia/timeline/lib/browser/timeline-tree-widget';
+import { TIMELINE_TITLE_MENU } from '@theia/timeline/lib/browser/timeline-widget';
 import { COMMENT_CONTEXT, COMMENT_THREAD_CONTEXT, COMMENT_TITLE } from '../comments/comment-thread-widget.js';
 import { VIEW_ITEM_CONTEXT_MENU } from '../view/tree-view-widget.js';
 import { WEBVIEW_CONTEXT_MENU, WebviewWidget } from '../webview/webview.js';
@@ -73,6 +74,7 @@ export const implementedVSCodeContributionPoints = [
     'scm/historyItemRef/context',
     'scm/title',
     'timeline/item/context',
+    'timeline/title',
     'testing/item/context',
     'testing/message/context',
     'testing/profiles/context',
@@ -117,6 +119,7 @@ export const codeToTheiaMappings = new Map<string, MenuPath[]>([
     ['testing/message/context', [TEST_RUNS_CONTEXT_MENU]],
     ['testing/profiles/context', [PLUGIN_TEST_VIEW_TITLE_MENU]],
     ['timeline/item/context', [TIMELINE_ITEM_CONTEXT_MENU]],
+    ['timeline/title', [TIMELINE_TITLE_MENU]],
     ['view/item/context', [VIEW_ITEM_CONTEXT_MENU]],
     ['view/title', [PLUGIN_VIEW_TITLE_MENU]],
     ['webview/context', [WEBVIEW_CONTEXT_MENU]],

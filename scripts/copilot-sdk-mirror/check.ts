@@ -34,10 +34,12 @@ import type * as Mirror from '../../packages/ai-copilot/src/node/copilot-sdk-typ
 
 declare function value<T>(): T;
 
-// Passed to the SDK.
-export const options: Sdk.CopilotClientOptions = value<Mirror.CopilotClientOptions>();
+// Passed to the SDK. `@github/copilot-sdk` takes the flat client options. The grouped ones of newer SDKs,
+// published as `@microsoft/copilot-sdk`, are not covered by this check yet.
+export const options: Sdk.CopilotClientOptions = value<Mirror.LegacyCopilotClientOptions>();
 export const sessionConfig: Sdk.SessionConfig = value<Mirror.SessionConfig>();
 export const tool: Sdk.Tool = value<Mirror.Tool>();
+export const toolResult: Sdk.ToolResultObject = value<Mirror.ToolResultObject>();
 export const messageOptions: Sdk.MessageOptions = value<Mirror.MessageOptions>();
 export const systemMessage: Sdk.SystemMessageConfig = value<Mirror.SystemMessageConfig>();
 export const permissionHandler: Sdk.PermissionHandler = value<Mirror.PermissionHandler>();
@@ -49,7 +51,7 @@ export const decision: Sdk.PermissionRequestResult = value<Mirror.PermissionRequ
 export const models: Mirror.ModelInfo[] = value<Sdk.ModelInfo[]>();
 export const client: Mirror.CopilotClient = value<Sdk.CopilotClient>();
 export const session: Mirror.CopilotSession = value<Sdk.CopilotSession>();
-export const clientConstructor: Mirror.CopilotClientConstructor = value<typeof Sdk.CopilotClient>();
+export const clientConstructor: new (options: Mirror.LegacyCopilotClientOptions) => Mirror.CopilotClient = value<typeof Sdk.CopilotClient>();
 export const runtimeConnection: Mirror.RuntimeConnectionFactory = value<typeof Sdk.RuntimeConnection>();
 export const invocation: Mirror.ToolInvocation = value<Sdk.ToolInvocation>();
 export const request: Mirror.PermissionRequest = value<Sdk.PermissionRequest>();

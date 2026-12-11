@@ -149,6 +149,7 @@ import {
     CallHierarchyOutgoingCall,
     TypeHierarchyItem,
     TimelineItem,
+    TimelineTriggerKind,
     EnvironmentVariableMutatorType,
     SemanticTokensLegend,
     SemanticTokensBuilder,
@@ -886,8 +887,23 @@ export function createAPIFactory(
             registerResourceLabelFormatter(formatter: theia.ResourceLabelFormatter): theia.Disposable {
                 return labelServiceExt.$registerResourceLabelFormatter(formatter);
             },
-            registerTimelineProvider(scheme: string | string[], provider: theia.TimelineProvider): theia.Disposable {
-                return timelineExt.registerTimelineProvider(plugin, scheme, provider);
+            registerTimelineProvider(
+                idOrScheme: string | readonly string[],
+                labelOrProvider: string | theia.TimelineProvider,
+                scheme?: string | readonly string[],
+                provider?: theia.TimelineProvider
+            ): theia.Disposable {
+                if (typeof labelOrProvider === 'object') {
+                    // Support the signature of the former proposed API: `registerTimelineProvider(scheme, provider)`,
+                    // where the provider defines its `id` and `label`.
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                    const { id, label } = labelOrProvider as any;
+                    return timelineExt.registerTimelineProvider(plugin, id, label, idOrScheme, labelOrProvider);
+                }
+                return timelineExt.registerTimelineProvider(plugin, idOrScheme as string, labelOrProvider, scheme!, provider!);
+            },
+            registerWorkspaceTimelineProvider(id: string, label: string, provider: theia.WorkspaceTimelineProvider): theia.Disposable {
+                return timelineExt.registerWorkspaceTimelineProvider(plugin, id, label, provider);
             },
             registerNotebookSerializer(notebookType: string, serializer: theia.NotebookSerializer, options?: theia.NotebookDocumentContentOptions): theia.Disposable {
                 return notebooksExt.registerNotebookSerializer(plugin, notebookType, serializer, options);
@@ -1542,6 +1558,7 @@ export function createAPIFactory(
             CallHierarchyOutgoingCall,
             TypeHierarchyItem,
             TimelineItem,
+            TimelineTriggerKind,
             EnvironmentVariableMutatorType,
             SemanticTokensLegend,
             SemanticTokensBuilder,

@@ -166,10 +166,12 @@ export function isCommonJsModule(moduleName: string, fromDir: string): boolean {
         return true;
     }
     // A dual package provides a separate entry point for the `import` condition under an explicit subpath key,
-    // which is an ES module.
-    const exportsEntry = typeof packageJson.exports === 'object' && packageJson.exports
-        ? (packageJson.exports as Record<string, unknown>)[subModuleName ? `./${subModuleName}` : '.']
-        : undefined;
+    // which is an ES module. The conditions of the main module may also be listed directly in `exports`.
+    const exportsEntry = !subModuleName
+        ? resolveExportsEntry(packageJson.exports)
+        : typeof packageJson.exports === 'object' && packageJson.exports
+            ? (packageJson.exports as Record<string, unknown>)[`./${subModuleName}`]
+            : undefined;
     if (typeof exportsEntry === 'object' && exportsEntry && 'import' in exportsEntry) {
         return false;
     }

@@ -2,6 +2,7 @@
   "ai-chat-ui.show-settings": "Mostrar configuración de IA",
   "ai.executePlanWithCoder": "Ejecutar el plan actual con Coder",
   "aiConfiguration:open": "Abrir la vista Configuración de IA",
+  "aiConfiguration:openToSide": "Abrir la vista de configuración de AI en el lateral",
   "aiConfiguration:openTools": "Configuración de Open AI Tools",
   "aiHistory:clear": "Historial de IA: Borrar historial",
   "aiHistory:open": "Abrir vista Historial de AI",
@@ -210,6 +211,7 @@
           "generic": "No se ha podido conectar con el proveedor de IA. Comprueba tu conexión a Internet, la URL del punto final configurada y cualquier configuración de proxy o cortafuegos.",
           "refused": "El punto final del proveedor de IA ha rechazado la conexión. Comprueba el host y el puerto, y asegúrate de que cualquier servidor de modelos local (por ejemplo, Ollama) esté en funcionamiento.",
           "reset": "La conexión con el proveedor de IA se ha restablecido antes de recibir una respuesta. A menudo se trata de un problema pasajero; por favor, vuelve a intentarlo.",
+          "responseTimeout": "El proveedor de IA no ha respondido a tiempo. En el caso de un servidor de modelos local (por ejemplo, Ollama), aumenta el tiempo de espera de la solicitud en la configuración del proveedor.",
           "timeout": "Se ha agotado el tiempo de espera de la conexión con el proveedor de IA. Comprueba la configuración de tu red, VPN o proxy.",
           "tls": "No se ha podido verificar el certificado TLS del punto final del proveedor de IA. Si utilizas un punto final personalizado o autofirmado, comprueba su certificado o la configuración del proxy.",
           "unreachable": "No se puede acceder al servidor del proveedor de IA. Comprueba tu conexión de red, la VPN o la configuración del proxy."
@@ -233,6 +235,7 @@
           "description": "Habilite la fijación de agentes para mantener automáticamente activo un agente de chat mencionado en todas las indicaciones, lo que reduce la necesidad de repetir las menciones. Puede desactivar o cambiar de agente manualmente en cualquier momento."
         },
         "revertSuggestion": "Revertir sugerencia",
+        "saveLeftUnsavedChanges": "No se ha podido guardar {0}: el editor aún tiene cambios sin guardar.",
         "sessionStorageScope": {
           "description": "Elija si desea conservar las sesiones de chat en almacenes separados por espacio de trabajo o en un único almacén global. Si no hay ningún espacio de trabajo abierto, las sesiones se guardarán en el almacenamiento global.",
           "global": "Almacenar las sesiones de chat en un único almacén, compartido entre todos los espacios de trabajo.",
@@ -260,6 +263,20 @@
           "denialReason": "La confirmación ha expirado tras {0} segundos",
           "description": "Tiempo de espera en segundos para los cuadros de diálogo de confirmación de la herramienta. Cuando se establece un valor positivo, las confirmaciones de la herramienta se rechazarán automáticamente tras el tiempo especificado. Establezca el valor en 0 para desactivarlo (valor predeterminado)."
         },
+        "toolLoopGuard": {
+          "enabled": {
+            "description": "Detecta cuándo un agente de chat invoca repetidamente la misma herramienta con los mismos argumentos y obtiene el mismo error. Cuando está activada, Theia primero fuerza una actualización del estado del archivo rastreado para romper el bucle, luego te pregunta si deseas continuar y, finalmente, rechaza la solicitud si el error idéntico persiste."
+          },
+          "failThreshold": {
+            "description": "Número de errores consecutivos idénticos en la llamada a la herramienta tras los cuales Theia rechaza la solicitud, suponiendo que el bucle no se haya podido romper mediante una actualización. Debe ser mayor que el umbral de actualización. Solo se aplica cuando está activada la protección contra bucles en las llamadas a herramientas."
+          },
+          "promptThreshold": {
+            "description": "Número de errores consecutivos idénticos en la llamada a una herramienta tras los cuales Theia te pregunta si el agente debe seguir intentándolo. Puedes elegir entre continuar o detener el proceso, y recordar esa decisión durante el resto de la sesión o de forma permanente. Establece el valor en 0 para que nunca se muestre el mensaje. Debe ser mayor que el umbral de actualización y menor que el umbral de fallo. Solo se aplica cuando está activada la protección contra bucles de llamadas a herramientas."
+          },
+          "refreshThreshold": {
+            "description": "Número de errores idénticos consecutivos en las llamadas a herramientas tras los cuales Theia fuerza una actualización del estado del archivo rastreado para romper el bucle. Solo se aplica cuando está activada la protección contra bucles en las llamadas a herramientas."
+          }
+        },
         "universal": {
           "description": "Este agente está diseñado para ayudar a los desarrolladores de software proporcionando respuestas concisas y precisas a preguntas generales sobre programación y desarrollo de software. También es el recurso de reserva para cualquier pregunta genérica que pueda plantear el usuario. El agente universal no tiene actualmente ningún contexto por defecto, es decir, no puede acceder al contexto actual del usuario ni al espacio de trabajo."
         },
@@ -285,8 +302,7 @@
           "ai": "IA",
           "generating": "Generación",
           "noRenderer": "Error: No se ha encontrado ningún renderizador.",
-          "scrollToBottom": "Ir al último mensaje",
-          "you": "Usted"
+          "scrollToBottom": "Ir al último mensaje"
         },
         "chatInput": {
           "clearHistory": "Borrar el historial de solicitudes de entrada",
@@ -442,7 +458,16 @@
           "deny-with-reason": "Denegar con motivo...",
           "denyLatest": "Rechazar la confirmación de la última herramienta",
           "executionDenied": "Ejecución de la herramienta denegada.",
-          "header": "Confirmar ejecución de la herramienta"
+          "header": "Confirmar ejecución de la herramienta",
+          "loopguard": {
+            "continue-forever": "Continuar, no volver a preguntar",
+            "continue-session": "Continuar, no volver a preguntar en este chat",
+            "header": "Se ha detectado un posible bucle",
+            "message": "Parece que el agente se ha quedado atascado repitiendo la misma llamada a la herramienta que falla. ¿Quieres seguir intentándolo?",
+            "messageDetailed": "El agente ha llamado a «{0}» con los mismos argumentos y ha recibido el mismo error {1} veces seguidas. ¿Quieres seguir intentándolo?",
+            "stop-forever": "Detener, no volver a preguntar",
+            "stop-session": "Basta, no vuelvas a preguntar en este chat"
+          }
         },
         "unableToSummarizeCurrentSession": "No se puede resumir la sesión actual. Confirme que el agente de resumen no está deshabilitado.",
         "unknown-part-renderer": {
@@ -455,8 +480,12 @@
         "yourMessage": "Tu mensaje"
       },
       "chatgpt": {
+        "authenticationMode": {
+          "description": "Selecciona la autenticación Codex heredada o el intercambio oficial de tokens de OpenAI OSS. Solo se puede iniciar sesión con una cuenta a la vez. Al cambiar de modo, se cierra la sesión, se cancela el inicio de sesión pendiente y se invalidan las solicitudes; todas las interfaces de usuario del backend comparten el modo seleccionado."
+        },
+        "callbackPrompt": "Pega la URL de redireccionamiento completa de tu navegador, incluyendo el ID de cliente.",
         "category": "ChatGPT",
-        "codePrompt": "Pega el código de autorización o la URL de redireccionamiento completa desde tu navegador",
+        "codexCallbackPrompt": "Pega el código de autorización o la URL de redireccionamiento desde tu navegador",
         "commands": {
           "signIn": "Iniciar sesión",
           "signOut": "Cerrar sesión"
@@ -470,26 +499,31 @@
         "compactionTokenThreshold": {
           "description": "Anula el umbral global de tokens de entrada para la compactación del lado del servidor en los modelos de ChatGPT. Si no se establece, se aplica la configuración global o el valor predeterminado del proveedor. Si se establece, el valor debe ser de al menos 50 000 tokens."
         },
+        "connected": "Conectado a ChatGPT. Las solicitudes consumen tu suscripción a ChatGPT.",
+        "connectedAs": "Conectado a ChatGPT como {0}. Las solicitudes consumen tu suscripción a ChatGPT.",
         "discovery": {
+          "enableSharing": "Conectado a ChatGPT, pero el uso compartido de tokens no está habilitado. Vuelve a conectarte para habilitarlo en esta cuenta.",
           "overridden": "La lista de modelos se configura manualmente. Borra los datos para que aparezcan los modelos que te permite tu plan de ChatGPT.",
+          "sharingDisabled": "Compartir tokens desactivado",
           "signedOut": "No has iniciado sesión en ChatGPT. Inicia sesión para utilizar los modelos de tu plan de ChatGPT."
         },
         "enabled": {
           "mdDescription": "Activa el proveedor de ChatGPT. Una vez activado, aparecerá una entrada en la barra de estado para la autenticación y se detectarán los modelos disponibles de tu suscripción a ChatGPT."
         },
-        "enterCode": "Introduce el código manualmente",
+        "enterCallback": "Pega la URL de devolución de llamada",
         "models": {
           "mdDescription": "Modelos que se pueden utilizar a través de tu suscripción a ChatGPT. Solo están disponibles mientras estés conectado. Deja este campo en blanco para ofrecer los modelos que tu plan de ChatGPT realmente te permite utilizar, los cuales se consultan una vez que hayas iniciado sesión.",
           "signIn": "Iniciar sesión con ChatGPT"
         },
+        "sharingRequired": "Conectado a ChatGPT, pero el uso compartido de tokens no está habilitado. Inicia sesión de nuevo para habilitarlo.",
         "signInFailed": "El inicio de sesión en ChatGPT ha fallado: {0}",
         "signOutConfirm": "¿Estás seguro de que quieres cerrar sesión en ChatGPT?",
         "signOutTitle": "Cerrar sesión en ChatGPT",
-        "signedIn": "He iniciado sesión en ChatGPT.",
-        "signedInAs": "Has iniciado sesión en ChatGPT como {0}.",
         "statusBar": {
-          "signedIn": "Has iniciado sesión en ChatGPT como {0}. Haz clic para cerrar sesión.",
-          "signedOut": "No has iniciado sesión en ChatGPT. Haz clic para iniciar sesión."
+          "connected": "Conectado a ChatGPT como {0}. Las solicitudes consumen tu suscripción a ChatGPT. Haz clic para cerrar sesión.",
+          "enableSharing": "Conectado como {0}, pero el uso compartido de tokens no está habilitado. Haz clic para volver a conectarte.",
+          "sharingDisabled": "Compartir tokens desactivado",
+          "signedOut": "No estás conectado a ChatGPT. Haz clic para iniciar sesión."
         },
         "waiting": "Completa el proceso de inicio de sesión en ChatGPT en tu navegador."
       },
@@ -1118,6 +1152,7 @@
             "placeholder": "Elige dónde crear el archivo agents/<id>/agent.md",
             "title": "Selecciona la ubicación para el nuevo agente personalizado"
           },
+          "defaultAgentTag": "Respuestas cuando no se menciona a ningún agente en el chat. Cámbialo con la configuración {0}.",
           "defaultChatAgent": "Agente de chat predeterminado",
           "defaultChatAgentNone": "Predeterminado integrado",
           "defaultChatAgentNoneDescription": "No hay un valor predeterminado explícito; Theia selecciona el agente de chat predeterminado.",
@@ -1447,6 +1482,9 @@
           "slashCommandsGroupDescription": "Fragmentos de indicaciones que se activan escribiendo /nombre en el chat, disponibles para uno o más agentes.",
           "slashCommandsSectionHeader": "Comandos de barra"
         },
+        "theiaAgent": {
+          "description": "Un agente de edición de uso general que sigue las instrucciones del proyecto, carga las habilidades pertinentes y delega en especialistas cuando resulta útil."
+        },
         "toolConfirmationOverrides": {
           "stripTooltip": "Una o varias herramientas de IA se aprueban automáticamente para esta sesión mediante opciones de la línea de comandos.",
           "title": "Anulaciones de la confirmación de la herramienta de IA"
@@ -1506,7 +1544,6 @@
         "variableConfiguration": {
           "argCountPlural": "{0} argumentos",
           "argCountSingular": "1 argumento",
-          "argEnum": "Uno de los siguientes: {0}",
           "contextGroup": "Variables de contexto",
           "contextGroupDescription": "Se hace referencia a ellos con un nombr{0}e en una indicación y también se pueden adjuntar a una solicitud como contexto que el agente y sus herramientas pueden examinar.",
           "copyVariableName": "Copiar nombre de variable",
@@ -1520,7 +1557,6 @@
           "required": "obligatorio",
           "usedByAgents": "Utilizado por los agentes."
         },
-        "waitingForInput": "A la espera de tu entrada",
         "walkthrough": {
           "aiSupport": {
             "description": "\n{0}\nIncluye soporte de IA: chatea con agentes especializados sobre tu proyecto, deja que modifiquen el código y ejecuten tareas, completa el código a medida que escribes y obtén ayuda en la terminal.\n\nEstas funciones están desactivadas por defecto, para que puedas activarlas a tu discreción.\n\nUna vez habilitadas, pueden generar solicitudes continuas a los modelos de lenguaje a los que les proporciones acceso. Esto podría suponer unos costes que deberás supervisar de cerca.\n\n[Lee la documentación]({1}\n).\n\n¡Agradecemos tus comentarios, contribuciones y patrocinios! Visita el [proyecto de GitHub]({2}\n) para apoyar el desarrollo en curso. ¡Gracias por formar parte de nuestra comunidad!\n\nTodo esto se basa en Theia AI, el marco para herramientas e IDE impulsados por IA, publicado como versión estable. [Lee la documentación del marco]({3}\n).\n",
@@ -1547,6 +1583,10 @@
           "goFurther": {
             "description": "El chat es solo el principio. La IA también autocompleta el código a medida que escribes y te ayuda en la terminal con *Ctrl+I*.\n\n- [Indicaciones y habilidades]({0}\n): lee y adapta las instrucciones con las que trabajan los agentes.\n- [Servidores MCP]({1}\n): añade herramientas además de las que incluye por def{3}\n.\n- [Uso de tokens]({2}\n): comprueba qué consumen tus solicitudes.\n- [Cambiar perspectiva]({5}\n) (experimental): el diseño *AI First* desplaza el chat al área principal, con el explorador y el control de código fuente a la derecha.\n\nLa vista «Historial de IA», cuando está disponible, muestra lo que se envió realmente al modelo.\n\nEncontrarás más información en [la documentación]({4}\n) y tus comentarios son siempre bienvenidos.\n",
             "title": "Más información"
+          },
+          "modelAliases": {
+            "description": "Los agentes solicitan modelos por rol, por ejemplo, *default/code*.\n\n[Abre la página «Alias de modelos»]({0}\n) para elegir qué modelo utiliza cada rol.\n",
+            "title": "Configurar alias de modelos"
           },
           "title": "Primeros pasos con la IA",
           "toolConfirmation": {
@@ -1798,6 +1838,11 @@
         "stopServerFailed": "No se ha podido detener el servidor MCP «{0}».",
         "typeRemoteOAuth": "Remoto (OAuth)"
       },
+      "ollama": {
+        "requestTimeout": {
+          "description": "Tiempo máximo, en milisegundos, de espera para recibir datos del servidor de Ollama. Establece este valor en 0 para desactivarlo."
+        }
+      },
       "openai": {
         "allowEnvApiKey": {
           "description": "Permite que Theia utilice una clave API de OpenAI que se encuentra en el entorno (`OPENAI_API_KEY`). Se te pedirá que lo confirmes una vez antes de que se utilice la clave; vuelve a establecerlo en `false` para revocar el consentimiento."
@@ -1950,18 +1995,20 @@
             }
           }
         },
-        "askAi": "Preguntar a la IA",
+        "askAiTerminal": "Pregunta a la IA sobre este comando",
         "askTerminalCommand": "Pregunta sobre un comando de terminal...",
+        "generateCommand": "Generar comando mediante IA",
         "hitEnterConfirm": "Pulse Intro para confirmar.",
         "howCanIHelp": "¿En qué puedo ayudarle?",
         "terminalCommandBlockAIVariable": {
           "description": "Almacena un comando de terminal ejecutado y su salida correspondiente.",
-          "index": {
-            "description": "Índice del bloque de comandos en el historial del terminal. Si no se especifica, el valor predeterminado es el último comando."
-          },
           "quickPick": {
             "placeholder": "Escriba para filtrar comandos",
+            "terminalTitle": "Selecciona un terminal",
             "title": "Selecciona un comando y su resultado del historial del terminal"
+          },
+          "reference": {
+            "description": "Una referencia a un terminal y a un bloque de comandos (<terminalId>/<blockId>), o un índice del historial de comandos heredado. Si no se especifica, se toma por defecto el último comando."
           }
         },
         "tryAgain": "Inténtalo de nuevo...",
@@ -1973,6 +2020,7 @@
         "failedToGetTokenUsageData": "No se han podido recuperar los datos de uso de tokens: {0}",
         "inputTokens": "Tokens de entrada",
         "label": "Uso de tokens",
+        "lastUsed": "Último uso",
         "noData": "Aún no hay datos disponibles sobre el uso de tokens.",
         "note": "El uso de tokens se registra desde el inicio de la aplicación y no se conserva.",
         "outputTokens": "Tokens de salida",
@@ -2060,8 +2108,7 @@
       },
       "preferences": {
         "linuxEnvHint": "En Linux, asegúrate de que la variable esté definida en `~/.profile` (no solo en `~/.bashrc`) si inicias la aplicación desde un acceso directo del escritorio. Consulta la [documentación](https://theia-ide.org/docs/user_ai/#setting-api-keys) para obtener más detalles."
-      },
-      "showChat": "Mostrar chat"
+      }
     },
     "ai-editor": {
       "contextMenu": "Preguntar a la IA",
@@ -2507,6 +2554,7 @@
         "selectPerspective": "Selecciona una perspectiva",
         "switchPerspective": "Cambiar de perspectiva (experimental)"
       },
+      "pinnedTabSizing": "Controla el tamaño de las pestañas del editor ancladas. Las pestañas ancladas no suelen cerrarse hasta que se desanclan. Al anclar una pestaña, esta se desplaza al final del grupo de pestañas ancladas, situado al principio de la barra de pestañas. Cuando se establece en «reducir», las pestañas ancladas se muestran además con un tamaño fijo y compacto.",
       "quitMessage": "Los cambios no guardados no se guardarán.",
       "resetWorkbenchLayout": "Restablecer diseño del banco de trabajo",
       "searchbox": {
@@ -2531,6 +2579,7 @@
       "severity": {
         "log": "Registro"
       },
+      "shellEnvironmentResolutionTimeout": "Controla el tiempo de espera, en segundos, antes de dejar de intentar resolver el entorno de tu shell de inicio de sesión al iniciar la aplicación. Su variable `PATH` permite que los terminales, las tareas, los adaptadores de depuración y las extensiones encuentren las herramientas que proporciona la configuración de tu shell. Entra en vigor la próxima vez que se inicie la aplicación.",
       "silentNotifications": "Controla si se suprimen las ventanas emergentes de notificación.",
       "tabDefaultSize": "Especifica el tamaño predeterminado de las pestañas.",
       "tabMaximize": "Controla si se maximizan las pestañas al hacer doble clic.",
@@ -2614,20 +2663,14 @@
       "editor.bracketPairColorization.enabled": "Controla si la coloración de pares de corchetes está habilitada o no. Utilice `#workbench.colorCustomizations#` para anular los colores de resaltado de corchetes.",
       "editor.codeActions.triggerOnFocusChange": "Habilite la activación de «#editor.codeActionsOnSave#» cuando «#files.autoSave#» esté configurado en «afterDelay». Las acciones de código deben estar configuradas en «always» para que se activen con los cambios de ventana y enfoque.",
       "editor.detectIndentation": "Controla si #editor.tabSize# y #editor.insertSpaces# se detectarán automáticamente al abrir un archivo en función del contenido del mismo.",
+      "editor.hover.enabled2": "Se muestra el menú emergente al mantener pulsada la tecla `Control` o `Alt` (el modificador opuesto a `#editor.multiCursorModifier#`)",
       "editor.inlayHints.enabled1": "Las sugerencias se muestran de forma predeterminada y se ocultan al mantener pulsadas las teclas Ctrl+Alt.",
       "editor.inlayHints.enabled2": "Las sugerencias de incrustación están ocultas de forma predeterminada y se muestran al mantener pulsadas las teclas Ctrl+Alt.",
       "editor.inlayHints.fontFamily": "Controla la familia de fuentes de las sugerencias de incrustación en el editor. Cuando se establece en vacío, se utiliza `#editor.fontFamily#`.",
       "editor.inlayHints.fontSize": "Controla el tamaño de la fuente de las sugerencias incrustadas en el editor. Por defecto, se utiliza `#editor.fontSize#` cuando el valor configurado es inferior a `5` o superior al tamaño de la fuente del editor.",
-      "editor.inlineSuggest.edits.experimental.enabled": "Controla si se habilitan las ediciones experimentales en las sugerencias en línea.",
-      "editor.inlineSuggest.edits.experimental.onlyShowWhenCloseToCursor": "Controla si solo se muestran sugerencias en línea cuando el cursor está cerca de la sugerencia.",
-      "editor.inlineSuggest.edits.experimental.useInterleavedLinesDiff": "Controla si se habilita la diferencia experimental de líneas intercaladas en las sugerencias en línea.",
-      "editor.inlineSuggest.edits.experimental.useMixedLinesDiff": "Controla si se habilitan las ediciones experimentales en las sugerencias en línea.",
       "editor.insertSpaces": "Insertar espacios al pulsar `Tab`. Esta configuración se anula en función del contenido del archivo cuando `#editor.detectIndentation#` está activado.",
-      "editor.multiCursorPaste": {
-        "description": "Controla el pegado cuando el número de líneas del texto pegado coincide con el número de líneas del cursor.",
-        "spread": "Cada cursor pega una sola línea del texto."
-      },
       "editor.quickSuggestions": "Controla si las sugerencias deben aparecer automáticamente mientras se escribe. Esto se puede controlar para escribir comentarios, cadenas y otro código. La sugerencia rápida se puede configurar para que se muestre como texto fantasma o con el widget de sugerencias. Ten en cuenta también la configuración `#editor.suggestOnTriggerCharacters#`, que controla si las sugerencias se activan mediante caracteres especiales.",
+      "editor.suggest.selectionMode": "Determina si se selecciona una sugerencia cuando aparece el widget. Ten en cuenta que esto solo se aplica a las sugerencias que se activan automáticamente (`#editor.quickSuggestions#` y `#editor.suggestOnTriggerCharacters#`) y que una sugerencia siempre se selecciona cuando se invoca explícitamente, por ejemplo, mediante `Ctrl+Espacio`.",
       "editor.suggestFontSize": "Tamaño de fuente para el widget de sugerencias. Cuando se establece en «0», se utiliza el valor de «#editor.fontSize#».",
       "editor.suggestLineHeight": "Altura de línea para el widget de sugerencias. Cuando se establece en «0», se utiliza el valor de «#editor.lineHeight#». El valor mínimo es 8.",
       "editor.tabSize": "El número de espacios que equivale una tabulación. Esta configuración se anula en función del contenido del archivo cuando #editor.detectIndentation# está activado.",
@@ -2930,6 +2973,8 @@
         "workspace-functions": "Funciones del espacio de trabajo"
       },
       "hostedPlugin": "Complemento alojado",
+      "restrictedSettings": "Configuraciones del espacio de trabajo que no se aplican en el modo restringido",
+      "saveFailed": "No se ha podido guardar {0}.",
       "sessionOverride": {
         "suffix": "Sobrescrito por la sesión",
         "suffixTooltip": "Esta preferencia tiene un valor de sesión establecido mediante --session-preference. Al editarla aquí, se borra la modificación de sesión para el resto de esta sesión."
@@ -2940,7 +2985,8 @@
         "tooltipChangeNote": "Al editar cualquiera de estos valores, se borra su configuración de sesión para esta ejecución. Para utilizar los valores guardados a partir del siguiente inicio, reinicia sin los argumentos --session-preference.",
         "tooltipHeader": "Estos ajustes se anulan para esta sesión"
       },
-      "toolbar": "Barra de herramientas"
+      "toolbar": "Barra de herramientas",
+      "writeFailed": "No se han podido guardar los ajustes en {0}."
     },
     "property-view": {
       "lastModified": "Última modificación",
@@ -3020,6 +3066,8 @@
         "resetConfirmationTitle": "¿De verdad quieres restablecer el resultado de la fusión en este editor?"
       },
       "multiDiffEditor": {
+        "goToNextFile": "Ir al siguiente archivo",
+        "goToPreviousFile": "Ir al archivo anterior",
         "loadFailed": "No se ha podido cargar la comparación: {0}"
       },
       "noChanges": "No hay archivos modificados.",
@@ -3080,13 +3128,20 @@
       "taskIdLabel": "#{0}",
       "taskRestricted": "La ejecución de tareas está desactivada en modo restringido.",
       "taskTerminatedBySignal": "La tarea «{0}» se ha terminado por la señal {1}.",
-      "terminalWillBeReusedByTasks": "El terminal será reutilizado por las tareas."
+      "terminalWillBeReusedByTasks": "El terminal será reutilizado por las tareas.",
+      "variables": {
+        "defaultBuildTask": {
+          "description": "El nombre de la tarea de compilación predeterminada"
+        }
+      }
     },
     "telemetry": {
       "filters": "Restringe los patrones de temas que se envían a cada receptor de telemetría. Las entradas que faltan permiten todos los intereses del receptor; los arreglos vacíos desactivan un receptor."
     },
     "terminal": {
+      "blockActions": "Acciones del bloque de terminal",
       "defaultProfile": "El perfil predeterminado utilizado en {0}",
+      "enableCommandBlockActions": "Habilitar las acciones de los bloques de comandos en la terminal. Se añade un botón de acción a cada bloque de comandos. Su menú permite copiar el comando o la salida, desplazarse hasta la parte superior o inferior del bloque, o consultar a la IA sobre el bloque si las funciones de IA están habilitadas. Los cambios solo se aplican a los comandos ejecutados después de modificar esta configuración. Solo funciona cuando está habilitado {0}.",
       "enableCommandHistory": "Realiza un seguimiento por separado de los comandos de terminal y su salida mediante la inyección de shell. Esto permite casos de uso como distinguir visualmente los comandos en la interfaz de usuario y proporcionar a los agentes de IA un acceso más estructurado a las terminales. Activar o desactivar esta configuración no afectará a las terminales que ya estén abiertas.\n\n&nbsp;\n\nActualmente, esta función solo es compatible con terminales de tareas y terminales de usuario que ejecuten bash o zsh.",
       "enableCommandSeparator": "Activa un separador visual entre los comandos ejecutados y su salida en el terminal. Los cambios solo se aplican a los comandos ejecutados después de modificar esta configuración. Solo funciona cuando está activada la opción «{0}».",
       "enableCopy": "Habilite Ctrl-C (Cmd-C en macOS) para copiar el texto seleccionado.",
@@ -3100,7 +3155,10 @@
       "profiles": "Los perfiles que se mostrarán al crear un nuevo terminal. Establezca la propiedad de ruta manualmente con argumentos opcionales.\nEstablezca un perfil existente en «null» para ocultar el perfil de la lista, por ejemplo: «{0}»: null.",
       "rendererType": "Controla cómo se representa el terminal.",
       "rendererTypeDeprecationMessage": "El tipo de renderizador ya no es compatible como opción.",
+      "scrollBlockBottom": "Desplázate hasta el final del bloque",
+      "scrollBlockTop": "Ir al inicio del bloque",
       "selectProfile": "Seleccione un perfil para el nuevo terminal.",
+      "selectSplitProfile": "Selecciona un perfil para el terminal dividido",
       "shell.deprecated": "Esto está obsoleto, la nueva forma recomendada de configurar su shell predeterminado es creando un perfil de terminal en «terminal.integrated.profiles.{0}» y estableciendo su nombre de perfil como predeterminado en «terminal.integrated.defaultProfile.{0}».",
       "shellArgsLinux": "Los argumentos de la línea de comandos que se deben utilizar en el terminal Linux.",
       "shellArgsOsx": "Los argumentos de la línea de comandos que se deben utilizar en el terminal de macOS.",
@@ -3121,7 +3179,6 @@
       "deleteGroup": "Eliminar grupo",
       "deletePage": "Eliminar página",
       "deleteTerminal": "Eliminar terminal",
-      "label": "Terminales",
       "maximizeBottomPanel": "Maximizar el panel inferior",
       "minimizeBottomPanel": "Minimizar el panel inferior",
       "openTerminalManager": "Abrir el Administrador de terminales",
@@ -3171,7 +3228,7 @@
       "confirmDialogMessage": "La extensión «{0}» no está verificada y podría suponer un riesgo para la seguridad.",
       "confirmDialogTitle": "¿Está seguro de que desea continuar con la instalación?",
       "downloadCount": "Recuento de descargas: {0}",
-      "duplicateVSIX": "No se ha podido instalar {0} desde VSIX. La extensión ya está instalada. Desinstala la extensión existente antes de instalar una nueva versión desde VSIX.",
+      "duplicateVSIX": "No se ha podido instalar {0} desde VSIX. {1}",
       "errorFetching": "Error al obtener las extensiones.",
       "errorFetchingConfigurationHint": "Esto podría deberse a problemas de configuración de la red.",
       "failedInstallingVSIX": "No se ha podido instalar {0} desde VSIX.",
@@ -3185,6 +3242,10 @@
       "onlyShowVerifiedExtensionsDescription": "Esto permite que {0} solo muestre extensiones verificadas.",
       "onlyShowVerifiedExtensionsTitle": "Mostrar solo extensiones verificadas",
       "recommendedExtensions": "Lista de los nombres de las extensiones recomendadas para su uso en este espacio de trabajo.",
+      "replaceBuiltInVSIXMessage": "La versión {1} de la extensión «{0}» está integrada. ¿Deseas sustituir la versión integrada {1} por la versión {2} de este archivo VSIX?",
+      "replaceVSIXMessage": "La versión {1} de la extensión «{0}» ya está instalada. ¿Deseas sustituirla por la versión {2} de este archivo VSIX?",
+      "replaceVSIXTitle": "Extensión ya instalada",
+      "replacedVSIX": "Se ha sustituido la extensión «{0}» por la versión {1}. Actualiza la ventana para utilizarla.",
       "restrictedModeInstallWarning": "La extensión «{0}» puede estar desactivada si no es compatible con el modo restringido. Confía en este espacio de trabajo para garantizar que la extensión funcione según lo esperado.",
       "searchPlaceholder": "Buscar en el Registro de VSX abierto",
       "showInstalled": "Mostrar extensiones instaladas",

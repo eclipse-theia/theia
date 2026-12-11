@@ -17,8 +17,10 @@
 import { assert, expect } from 'chai';
 import * as sinon from 'sinon';
 import { Uint8ArrayReadBuffer, Uint8ArrayWriteBuffer } from './uint8-array-message-buffer.js';
-import { ChannelMultiplexer, ForwardingChannel, MessageProvider } from './channel.js';
+import { ChannelMultiplexer, ForwardingChannel, MessageProvider, MessageTypes } from './channel.js';
 import { RpcProtocol } from './rpc-protocol.js';
+import { CancellationToken, CancellationTokenSource } from '../cancellation.js';
+import { Deferred, timeoutReject, wait } from '../promise-util.js';
 
 /**
  * A pipe with two channels at each end for testing.
@@ -120,6 +122,43 @@ describe('Message Channel', () => {
 
             expect(leftCloseSpy.called).to.be.true;
         });
+
+        it('should deliver Data and Close messages sent in the same batch as AckOpen', async () => {
+            const pipe = new ChannelPipe();
+            const leftMultiplexer = new ChannelMultiplexer(pipe.left);
+            // Don't create a right multiplexer to avoid AckOpen arriving synchronously;
+            // the test will send the acknowledgement in a later macrotask, as a real transport does.
+
+            const open = leftMultiplexer.open('test');
+
+            const received: string[] = [];
+            const closed = new Promise<void>(resolve => {
+                open.then(channel => {
+                    channel.onMessage(provider => received.push(provider().readString()));
+                    channel.onClose(() => resolve());
+                });
+            });
+
+            await wait(0); // delay sending AckOpen to a separate macrotask to simulate a real transport
+
+            // Send data and close the channel from the remote side in the same transport batch as
+            // the acknowledgement of the open, i.e. before the continuation of the local open() has
+            // run and installed its listeners on the channel.
+            const fireFrame = (type: MessageTypes, id: string, payload?: string): void => {
+                const buffer = new Uint8ArrayWriteBuffer();
+                buffer.writeUint8(type).writeString(id);
+                if (payload) {
+                    buffer.writeString(payload);
+                }
+                pipe.left.onMessageEmitter.fire(() => new Uint8ArrayReadBuffer(buffer.getCurrentContents()));
+            };
+            fireFrame(MessageTypes.AckOpen, 'test');
+            fireFrame(MessageTypes.Data, 'test', 'payload');
+            fireFrame(MessageTypes.Close, 'test');
+
+            await Promise.race([closed, timeoutReject(1000, 'Timed out waiting for the channel to close')]);
+            expect(received).to.deep.equal(['payload']);
+        });
     });
 
     describe('Channel close event ordering', () => {
@@ -196,6 +235,27 @@ describe('Message Channel', () => {
 
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             expect((protocol as any).pendingRequests.size).to.equal(0);
+        });
+    });
+
+    describe('RPC protocol cancellation', () => {
+        it('should cancel the token of a request still being handled when the channel closes', async () => {
+            const pipe = new ChannelPipe();
+            const handling = new Deferred<CancellationToken>();
+            new RpcProtocol(pipe.right, (_method, args) => {
+                const requestToken: CancellationToken = args[args.length - 1];
+                handling.resolve(requestToken);
+                return new Promise(resolve => requestToken.onCancellationRequested(resolve));
+            });
+            const client = new RpcProtocol(pipe.left, undefined, { mode: 'clientOnly' });
+
+            client.sendRequest('longRunning', [new CancellationTokenSource().token]).catch(() => { });
+            const token = await handling.promise;
+            expect(token.isCancellationRequested).to.be.false;
+
+            pipe.right.onCloseEmitter.fire({ reason: 'connection lost' });
+
+            expect(token.isCancellationRequested).to.be.true;
         });
     });
 });

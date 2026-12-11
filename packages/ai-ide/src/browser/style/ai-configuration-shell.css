@@ -226,6 +226,22 @@
   color: var(--theia-icon-foreground) !important;
 }
 
+.ai-configuration-tree .ai-configuration-tree-node-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-configuration-tree .ai-configuration-tree-node-tags {
+  flex: none;
+  margin-left: var(--theia-ui-padding);
+}
+
+.ai-configuration-tree .ai-configuration-tree-node-tags .ai-configuration-kind-badge {
+  padding: 0 var(--theia-ui-padding);
+  line-height: var(--theia-icon-size);
+}
+
 /* Selected node: the icon tracks the label colour. When the tree is focused the selected label uses the
    active-selection foreground (e.g. white in the light theme); when selected but not focused it uses the
    (neutral) inactive-selection foreground. Mirror both so the icon never stays white on an unfocused tree. */
@@ -235,6 +251,17 @@
 
 .ai-configuration-tree.theia-Tree:focus-within .theia-TreeNode.theia-mod-selected .ai-configuration-tree-node-icon {
   color: var(--theia-list-activeSelectionForeground) !important;
+}
+
+/* On a selected row, badges use the color of the icon and the name. */
+.ai-configuration-tree .theia-TreeNode.theia-mod-selected .ai-configuration-tree-node-tags .ai-configuration-kind-badge {
+  color: var(--theia-list-inactiveSelectionForeground, var(--theia-foreground));
+  border-color: var(--theia-list-inactiveSelectionForeground, var(--theia-foreground));
+}
+
+.ai-configuration-tree.theia-Tree:focus-within .theia-TreeNode.theia-mod-selected .ai-configuration-tree-node-tags .ai-configuration-kind-badge {
+  color: var(--theia-list-activeSelectionForeground);
+  border-color: var(--theia-list-activeSelectionForeground);
 }
 
 /* Shared trailing slot for a row's decoration: the item state dot and a category's action button occupy the

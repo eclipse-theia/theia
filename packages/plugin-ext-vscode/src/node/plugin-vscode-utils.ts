@@ -110,6 +110,20 @@ export async function unpackToDeploymentDir(
         return extensionDeploymentDir;
     }
 
+    const tempDir = await unpackToTempDir(env, sourcePath, extensionId, archiveExtractor);
+    return moveToDeploymentDir(tempDir, extensionDeploymentDir, extensionId);
+}
+
+/**
+ * Unpacks `sourcePath` to a new temp directory in the deployment directory.
+ * @returns the temp directory. The caller moves it into place or removes it.
+ */
+export async function unpackToTempDir(
+    env: PluginVSCodeEnvironment,
+    sourcePath: string,
+    extensionId: string,
+    archiveExtractor: ArchiveExtractor = defaultArchiveExtractor
+): Promise<string> {
     const tempDir = await getTempDir(env, TMP_DIR_PREFIX);
     try {
         console.log(`[${extensionId}]: trying to decompress "${sourcePath}" into "${tempDir}"...`);
@@ -126,7 +140,13 @@ export async function unpackToDeploymentDir(
         throw e;
     }
     console.log(`[${extensionId}]: decompressed to temp dir "${tempDir}"`);
+    return tempDir;
+}
 
+/**
+ * Renames `tempDir` to `extensionDeploymentDir`. Removes `tempDir` if that fails.
+ */
+export async function moveToDeploymentDir(tempDir: string, extensionDeploymentDir: string, extensionId: string): Promise<string> {
     try {
         console.log(`[${extensionId}]: renaming to extension dir "${extensionDeploymentDir}"...`);
         await fs.rename(tempDir, extensionDeploymentDir);
