@@ -15,7 +15,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { KeyStoreService } from '@theia/core/lib/common/key-store';
+import { MCPOAuthCredentialStore } from './mcp-oauth-credential-store.js';
 import { MCPOAuthFrontendDelegate } from '../common/mcp-oauth.js';
 import { MCPOAuthCallbackService } from './mcp-oauth-callback-service.js';
 import { MCPOAuthClientProviderFactory } from './mcp-oauth-client-provider-factory.js';
@@ -26,7 +26,7 @@ const EFFECTIVE_REDIRECT_URL = 'http://127.0.0.1:28932/mcp/oauth/callback';
 function createFactory(): { factory: MCPOAuthClientProviderFactory, calls: { redirect: number } } {
     const calls = { redirect: 0 };
     const factory = new MCPOAuthClientProviderFactory();
-    (factory as unknown as { keyStore: KeyStoreService }).keyStore = {} as KeyStoreService;
+    (factory as unknown as { credentialStore: MCPOAuthCredentialStore }).credentialStore = new MCPOAuthCredentialStore();
     (factory as unknown as { callbackService: MCPOAuthCallbackService }).callbackService =
         { createState: () => 'state' } as unknown as MCPOAuthCallbackService;
     (factory as unknown as { frontendDelegate: MCPOAuthFrontendDelegate }).frontendDelegate = {

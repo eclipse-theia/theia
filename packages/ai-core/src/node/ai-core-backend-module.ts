@@ -47,6 +47,7 @@ import {
 import { BackendLanguageModelRegistryImpl } from './backend-language-model-registry.js';
 import { TokenUsageServiceImpl } from './token-usage-service-impl.js';
 import { ModelSnapshotStore, ModelSnapshotStoreImpl } from './model-snapshot-store.js';
+import { OAuthCredentialFileStore, OAuthCredentialFileStoreImpl } from './oauth-credential-file-store.js';
 import { ModelDiscoveryFetcher, ModelDiscoveryFetcherImpl } from './model-discovery-fetcher.js';
 import { AgentSettingsPreferenceSchema } from '../common/agent-preferences.js';
 import { bindAICorePreferences } from '../common/ai-core-preferences.js';
@@ -122,6 +123,8 @@ export default new ContainerModule(bind => {
     // and the provider managers resolving them live in connection-scoped child containers.
     bind(ModelSnapshotStoreImpl).toSelf().inSingletonScope();
     bind(ModelSnapshotStore).toService(ModelSnapshotStoreImpl);
+    bind(OAuthCredentialFileStoreImpl).toSelf().inSingletonScope();
+    bind(OAuthCredentialFileStore).toService(OAuthCredentialFileStoreImpl);
     bind(ModelDiscoveryFetcherImpl).toSelf().inSingletonScope();
     bind(ModelDiscoveryFetcher).toService(ModelDiscoveryFetcherImpl);
     bind(ConnectionContainerModule).toConstantValue(aiCoreConnectionModule);

@@ -16,11 +16,16 @@
 
 import { expect } from 'chai';
 import http from 'http';
+import { promises as fs } from 'fs';
+import { tmpdir } from 'os';
+import * as path from 'path';
 import { syncBuiltinESMExports } from 'module';
 import * as sinon from 'sinon';
 import { Container } from '@theia/core/shared/inversify';
 import { ILogger } from '@theia/core/lib/common/logger';
-import { KeyStoreService } from '@theia/core/lib/common/key-store';
+import { OAuthCredentialFileStore, OAuthCredentialFileStoreImpl } from '@theia/ai-core/lib/node/oauth-credential-file-store';
+import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
+import { FileUri } from '@theia/core/lib/common/file-uri';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { ChatGptAuthState } from '../common/index.js';
@@ -31,7 +36,7 @@ import { VerifiedChatGptIdentity } from './chatgpt-id-token.js';
 
 const FIRST = 'dynamic_agent_client_first';
 const SECOND = 'dynamic_agent_client_second';
-const HOST_ACCOUNT = 'default:agent-host';
+const OSS_FILE = 'chatgpt_theia';
 const HOST_ID = 'urn:uuid:76b748d4-539f-4b65-94e1-7d96f7f00b38';
 const REVOKE_URL = 'https://auth.openai.com/discovered/revoke';
 
@@ -91,7 +96,7 @@ function grant(subject = 'first-subject', extra: Record<string, unknown> = {}): 
 
 function storedSession(expiresAt = Date.now() + 3600_000, scope = CHATGPT_SCOPE): string {
     return JSON.stringify({
-        version: 1, account: {
+        version: 1, hostId: HOST_ID, account: {
             clientId: FIRST, subject: 'first-subject', accountLabel: 'user@example.com',
             idTokenHint: JSON.stringify({ subject: 'first-subject' }),
             tokens: { accessToken: 'stored-token', refreshToken: 'stored-refresh', expiresAt, scope, sessionId: 'first-session' }
@@ -121,9 +126,9 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
     let service: TestAuthService;
     let container: Container;
     let secrets: Map<string, string>;
-    let getPassword: sinon.SinonStub;
-    let setPassword: sinon.SinonStub;
-    let deletePassword: sinon.SinonStub;
+    let readFile: sinon.SinonStub;
+    let writeFile: sinon.SinonStub;
+    let deleteFile: sinon.SinonStub;
     let fetchStub: sinon.SinonStub;
 
     function instantiate(config = DEFAULT_CHATGPT_AUTH_SERVICE_CONFIG): TestAuthService {
@@ -133,24 +138,23 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
     }
 
     function persisted(): {
+        hostId?: string;
         account?: {
             clientId: string; subject: string; idTokenHint?: string;
             tokens?: { accessToken: string; refreshToken?: string; scope: string; sessionId: string };
         }
     } {
-        return JSON.parse(secrets.get('default')!);
+        return JSON.parse(secrets.get(OSS_FILE)!);
     }
 
     beforeEach(() => {
-        secrets = new Map([[HOST_ACCOUNT, HOST_ID]]);
-        getPassword = sinon.stub().callsFake(async (_service: string, account: string) => secrets.get(account));
-        setPassword = sinon.stub().callsFake(async (_service: string, account: string, value: string) => { secrets.set(account, value); });
-        deletePassword = sinon.stub().callsFake(async (_service: string, account: string) => secrets.delete(account));
+        secrets = new Map([[OSS_FILE, JSON.stringify({ version: 1, hostId: HOST_ID })]]);
+        readFile = sinon.stub().callsFake(async (file: string) => secrets.get(file));
+        writeFile = sinon.stub().callsFake(async (file: string, value: string) => { secrets.set(file, value); });
+        deleteFile = sinon.stub().callsFake(async (file: string) => secrets.delete(file));
         container = new Container();
         container.bind(ChatGptAuthServiceConfig).toConstantValue(DEFAULT_CHATGPT_AUTH_SERVICE_CONFIG);
-        container.bind(KeyStoreService).toConstantValue({
-            getPassword, setPassword, deletePassword, findPassword: sinon.stub(), findCredentials: sinon.stub(), keys: sinon.stub()
-        } as unknown as KeyStoreService);
+        container.bind(OAuthCredentialFileStore).toConstantValue({ read: readFile, write: writeFile, delete: deleteFile });
         container.bind(ILogger).to(MockLogger).inSingletonScope();
         container.bind(TestAuthService).toSelf().inSingletonScope();
         service = container.get(TestAuthService);
@@ -164,10 +168,10 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
     });
 
     describe('configuration and host identity', () => {
-        it('uses configured callback, metadata and key store identifiers', async () => {
+        it('uses configured callback, metadata and credential file identifier', async () => {
             const config = {
                 ...DEFAULT_CHATGPT_AUTH_SERVICE_CONFIG, agentName: 'Custom',
-                callbackPort: 2468, callbackPath: '/custom/callback', keyStoreService: 'custom', keyStoreAccount: 'custom-account'
+                callbackPort: 2468, callbackPath: '/custom/callback', storageId: 'custom-app'
             };
             service = instantiate(config);
             const session = await service.startLogin();
@@ -179,12 +183,12 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
             await expectRejection(service.completeCurrentLogin(service.callback()), /callback/);
             expect(await service.completeCurrentLogin(service.callback(FIRST, 'code', redirectUri))).to.equal(true);
             expect((fetchStub.firstCall.args[1].body as URLSearchParams).get('redirect_uri')).to.equal(redirectUri);
-            expect(setPassword.lastCall.args.slice(0, 2)).to.deep.equal(['custom', 'custom-account']);
+            expect(writeFile.lastCall.args[0]).to.equal('chatgpt_custom-app');
         });
 
         for (const override of [
             { callbackHost: 'localhost' }, { callbackHost: '::1' }, { callbackHost: '0.0.0.0' }, { callbackHost: 'remote.example' }, { callbackPort: 0 }, { callbackPort: 65536 },
-            { callbackPath: '/callback?bad' }, { agentName: '' }
+            { callbackPath: '/callback?bad' }, { agentName: '' }, { storageId: 'codex' }
         ]) {
             it(`rejects unsafe configuration ${JSON.stringify(override)}`, async () => {
                 service = instantiate({ ...DEFAULT_CHATGPT_AUTH_SERVICE_CONFIG, ...override });
@@ -194,7 +198,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
         }
 
         it('persists a host id once and retains it across restart and signout', async () => {
-            secrets.delete(HOST_ACCOUNT);
+            secrets.delete(OSS_FILE);
             const first = new URL((await service.startLogin()).authorizationUrl).searchParams.get('ext_agent_host_id');
             expect(first).to.match(/^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
             await service.completeCurrentLogin(service.callback());
@@ -202,29 +206,29 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
             service = instantiate();
             const second = new URL((await service.startLogin()).authorizationUrl).searchParams.get('ext_agent_host_id');
             expect(second).to.equal(first);
-            expect(setPassword.getCalls().filter(call => call.args[1] === HOST_ACCOUNT)).to.have.lengthOf(1);
-            expect(secrets.get(HOST_ACCOUNT)).to.equal(first);
+            expect(writeFile.callCount).to.equal(3);
+            expect(persisted().hostId).to.equal(first);
         });
 
         it('reuses an existing host UUID URI without rewriting it', async () => {
             expect(new URL((await service.startLogin()).authorizationUrl).searchParams.get('ext_agent_host_id')).to.equal(HOST_ID);
-            expect(setPassword.called).to.equal(false);
+            expect(writeFile.called).to.equal(false);
         });
 
         it('coalesces host creation while concurrent login starts replace each other', async () => {
-            secrets.delete(HOST_ACCOUNT);
+            secrets.delete(OSS_FILE);
             const hostWrite = new Deferred<void>();
-            setPassword.callsFake(async (_service: string, account: string, value: string) => {
-                if (account === HOST_ACCOUNT) { await hostWrite.promise; }
-                secrets.set(account, value);
+            writeFile.callsFake(async (file: string, value: string) => {
+                await hostWrite.promise;
+                secrets.set(file, value);
             });
             const first = expectRejection(service.startLogin(), /cancelled/);
-            await waitFor(() => setPassword.called);
+            await waitFor(() => writeFile.called);
             const second = service.startLogin();
             hostWrite.resolve();
             await first;
             expect((await second).authorizationUrl).to.contain('ext_agent_host_id=');
-            expect(setPassword.calledOnce).to.equal(true);
+            expect(writeFile.calledOnce).to.equal(true);
         });
 
         it('binds the real listener only to the configured loopback host and port', async () => {
@@ -293,23 +297,23 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
             const parsed = JSON.parse(storedSession());
             parsed.version = 2;
             const oldSession = JSON.stringify(parsed);
-            secrets.set('default', oldSession);
+            secrets.set(OSS_FILE, oldSession);
             expect(await service.getCredentials()).to.equal(undefined);
             expect(fetchStub.called).to.equal(false);
-            expect(setPassword.called).to.equal(false);
-            expect(deletePassword.called).to.equal(false);
-            expect(secrets.get('default')).to.equal(oldSession);
+            expect(writeFile.called).to.equal(false);
+            expect(deleteFile.called).to.equal(false);
+            expect(secrets.get(OSS_FILE)).to.equal(oldSession);
         });
 
         for (const stored of ['not-json', '{}', JSON.stringify({ accessToken: 'legacy', refreshToken: 'legacy-refresh', accountId: 'legacy', expiresAt: Date.now() + 3600_000 })]) {
             it(`rejects incompatible stored data without deleting it: ${stored}`, async () => {
-                secrets.set('default', stored);
+                secrets.set(OSS_FILE, stored);
                 expect((await service.getAuthState()).isAuthenticated).to.equal(false);
                 expect(await service.getCredentials()).to.equal(undefined);
                 expect(fetchStub.called).to.equal(false);
-                expect(deletePassword.called).to.equal(false);
-                expect(setPassword.called).to.equal(false);
-                expect(secrets.get('default')).to.equal(stored);
+                expect(deleteFile.called).to.equal(false);
+                expect(writeFile.called).to.equal(false);
+                expect(secrets.get(OSS_FILE)).to.equal(stored);
             });
         }
 
@@ -320,19 +324,48 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
                 { version: 1, account: { clientId: FIRST, subject: ' ' } },
                 { version: 1, account: { ...JSON.parse(storedSession()).account, tokens: { accessToken: ' ' } } }
             ]) {
-                secrets.set('default', JSON.stringify(stored));
+                secrets.set(OSS_FILE, JSON.stringify(stored));
                 service = instantiate();
                 expect(await service.getCredentials()).to.equal(undefined);
             }
         });
 
-        it('coalesces concurrent key store reads', async () => {
+        it('logs a safe diagnostic when a custom credential store fails to load the session', async () => {
+            const logError = sinon.spy(container.get<ILogger>(ILogger), 'error');
+            readFile.rejects(new Error(`Could not read credentials: ${storedSession()}`));
+
+            await expectRejection(service.getAuthState(), /^Could not load the ChatGPT session\.$/);
+            expect(logError.args).to.deep.equal([['Could not read stored ChatGPT credentials. Check the credential store configuration and permissions.']]);
+        });
+
+        it('logs the built-in credential store repair guidance without exposing it to clients', async () => {
+            const profile = await fs.mkdtemp(path.join(tmpdir(), 'theia-chatgpt-'));
+            const directory = path.join(profile, 'oauth-credentials');
+            try {
+                await fs.writeFile(directory, storedSession(), { mode: 0o600 });
+                container.bind(EnvVariablesServer).toConstantValue({ getConfigDirUri: async () => FileUri.create(profile).toString() });
+                container.rebind(OAuthCredentialFileStore).to(OAuthCredentialFileStoreImpl);
+                service = instantiate();
+                const logError = sinon.spy(container.get<ILogger>(ILogger), 'error');
+
+                await expectRejection(service.getAuthState(), /^Could not load the ChatGPT session\.$/);
+                expect(logError.args).to.deep.equal([[
+                    `Unsafe OAuth credentials directory ${JSON.stringify(directory)}: expected a directory, not a symbolic link or other entry. `
+                    + 'Move the entry aside without following links and sign in again. '
+                    + 'Alternatively, set THEIA_CONFIG_DIR to a private profile directory outside the workspace and restart the backend.'
+                ]]);
+            } finally {
+                await fs.rm(profile, { recursive: true, force: true });
+            }
+        });
+
+        it('coalesces concurrent credential file reads', async () => {
             const reading = new Deferred<string>();
-            getPassword.onFirstCall().returns(reading.promise);
+            readFile.onFirstCall().returns(reading.promise);
             const first = service.getCredentials();
             const second = service.getCredentials();
             await flush();
-            expect(getPassword.calledOnce).to.equal(true);
+            expect(readFile.calledOnce).to.equal(true);
             reading.resolve(storedSession());
             expect(await first).to.include({ accessToken: 'stored-token', clientId: FIRST });
             expect(await second).to.deep.equal(await first);
@@ -340,12 +373,12 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
 
         it('does not republish a load which completes after signout', async () => {
             const reading = new Deferred<string>();
-            getPassword.onFirstCall().returns(reading.promise);
+            readFile.onFirstCall().returns(reading.promise);
             const credentials = service.getCredentials();
-            await waitFor(() => getPassword.called);
+            await waitFor(() => readFile.called);
             const signingOut = service.signOut();
-            secrets.set('default', storedSession());
-            reading.resolve(secrets.get('default')!);
+            secrets.set(OSS_FILE, storedSession());
+            reading.resolve(secrets.get(OSS_FILE)!);
             expect(await credentials).to.equal(undefined);
             await signingOut;
             expect((await service.getAuthState()).isAuthenticated).to.equal(false);
@@ -354,12 +387,12 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
 
         it('cancels a login waiting for the session without publishing old credentials', async () => {
             const reading = new Deferred<string>();
-            getPassword.onFirstCall().returns(reading.promise);
+            readFile.onFirstCall().returns(reading.promise);
             const starting = expectRejection(service.startLogin(), /cancelled/);
-            await waitFor(() => getPassword.called);
+            await waitFor(() => readFile.called);
             const signingOut = service.signOut();
-            secrets.set('default', storedSession());
-            reading.resolve(secrets.get('default')!);
+            secrets.set(OSS_FILE, storedSession());
+            reading.resolve(secrets.get(OSS_FILE)!);
             await starting;
             await signingOut;
             expect(await service.getCredentials()).to.equal(undefined);
@@ -384,7 +417,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
             expect(body.get('resource')).to.equal(CHATGPT_RESOURCE);
             expect(fetchStub.firstCall.args[0]).to.equal('https://auth.openai.com/api/accounts/oauth/token');
             expect([...body.keys()].sort()).to.deep.equal(['client_id', 'code', 'code_verifier', 'grant_type', 'redirect_uri', 'resource']);
-            expect(JSON.parse(secrets.get('default')!).version).to.equal(1);
+            expect(JSON.parse(secrets.get(OSS_FILE)!).version).to.equal(1);
             expect(persisted().account!.tokens?.accessToken).to.equal('opaque-token');
             expect(service.verifyIdentity.firstCall.args.slice(1)).to.deep.equal([FIRST, nonce]);
             expect(states).to.have.lengthOf(1);
@@ -410,7 +443,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
             fetchStub.resolves(grant());
             await service.startLogin();
             await expectRejection(service.completeCurrentLogin(service.callback()), /^The ChatGPT sign in could not be completed\.$/);
-            expect(setPassword.called).to.equal(false);
+            expect(writeFile.called).to.equal(false);
         });
 
         it('discards a login cancelled while its ID token is being verified', async () => {
@@ -422,7 +455,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
             await service.cancelCurrentLogin();
             identity.resolve({ subject: 'first-subject' });
             expect(await signingIn).to.equal(false);
-            expect(setPassword.called).to.equal(false);
+            expect(writeFile.called).to.equal(false);
         });
 
         it('supports a login without a refresh token', async () => {
@@ -438,7 +471,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
                 fetchStub.resolves(grant('first-subject', fields));
                 await service.startLogin();
                 await expectRejection(service.completeCurrentLogin(service.callback()), /usable token set/);
-                expect(setPassword.called).to.equal(false);
+                expect(writeFile.called).to.equal(false);
             });
         }
 
@@ -464,7 +497,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
         });
 
         it('reconnects a saved client when its callback omits client_id', async () => {
-            secrets.set('default', storedSession(undefined, 'openid'));
+            secrets.set(OSS_FILE, storedSession(undefined, 'openid'));
             await service.startLogin();
             const url = new URL(service.callback());
             url.searchParams.delete('client_id');
@@ -482,16 +515,16 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
         });
 
         it('rejects replacing an authenticated account until explicit logout', async () => {
-            secrets.set('default', storedSession());
+            secrets.set(OSS_FILE, storedSession());
             await expectRejection(service.startLogin(), /Sign out/);
             expect(fetchStub.called).to.equal(false);
             expect(persisted().account!.subject).to.equal('first-subject');
         });
 
         it('forgets registration and hint on logout so a different subject can bootstrap', async () => {
-            secrets.set('default', storedSession());
+            secrets.set(OSS_FILE, storedSession());
             await service.signOut();
-            expect(persisted()).to.deep.equal({ version: 1 });
+            expect(persisted()).to.deep.equal({ version: 1, hostId: HOST_ID });
             const url = new URL((await service.startLogin()).authorizationUrl);
             expect(url.searchParams.get('client_id')).to.equal('dynamic_agent_client');
             expect(url.searchParams.has('id_token_hint')).to.equal(false);
@@ -502,7 +535,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
         });
 
         it('rejects a different subject during same-registration reauthorization', async () => {
-            secrets.set('default', storedSession(undefined, 'openid'));
+            secrets.set(OSS_FILE, storedSession(undefined, 'openid'));
             fetchStub.resolves(grant('other-subject'));
             await service.startLogin();
             await expectRejection(service.completeCurrentLogin(service.callback()), /could not be completed/);
@@ -525,7 +558,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
 
         it('does not publish a session which could not be persisted', async () => {
             await service.startLogin();
-            setPassword.rejects(new Error('secret key store details'));
+            writeFile.rejects(new Error('secret credential file details'));
             await expectRejection(service.completeCurrentLogin(service.callback()), /could not be completed/);
             expect((await service.getAuthState()).isAuthenticated).to.equal(false);
         });
@@ -539,61 +572,61 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
             await service.cancelCurrentLogin();
             response.resolve(grant());
             expect(await signingIn).to.equal(false);
-            expect(setPassword.called).to.equal(false);
+            expect(writeFile.called).to.equal(false);
         });
 
         for (const previous of [false, true]) {
             it(`rolls back a cancelled login write with ${previous ? 'a previous session' : 'no previous session'}`, async () => {
-                if (previous) { secrets.set('default', storedSession(undefined, 'openid')); }
-                const saved = secrets.get('default');
+                if (previous) { secrets.set(OSS_FILE, storedSession(undefined, 'openid')); }
+                const saved = secrets.get(OSS_FILE);
                 const write = new Deferred<void>();
                 const states: ChatGptAuthState[] = [];
                 service.addClient({ onAuthStateChanged: state => states.push(state) });
                 await service.startLogin();
-                setPassword.onFirstCall().callsFake(async (_service: string, account: string, value: string) => {
+                writeFile.onFirstCall().callsFake(async (file: string, value: string) => {
                     await write.promise;
-                    secrets.set(account, value);
+                    secrets.set(file, value);
                 });
                 const signingIn = service.completeCurrentLogin(service.callback());
                 const result = service.waitForCurrentLogin();
-                await waitFor(() => setPassword.called);
+                await waitFor(() => writeFile.called);
                 await service.cancelCurrentLogin();
                 write.resolve();
                 expect(await signingIn).to.equal(false);
                 expect(await result).to.equal(false);
-                expect(secrets.get('default')).to.equal(saved);
+                expect(secrets.get(OSS_FILE)).to.equal(saved);
                 expect(states).to.be.empty;
                 expect((await service.getAuthState()).isAuthenticated).to.equal(previous);
-                expect(deletePassword.callCount).to.equal(previous ? 0 : 1);
+                expect(deleteFile.called).to.equal(false);
             });
         }
 
         it('rolls back a replaced login write before storing the replacement', async () => {
             const write = new Deferred<void>();
             await service.startLogin();
-            setPassword.onFirstCall().callsFake(async (_service: string, account: string, value: string) => {
-                await write.promise; secrets.set(account, value);
+            writeFile.onFirstCall().callsFake(async (file: string, value: string) => {
+                await write.promise; secrets.set(file, value);
             });
             const old = service.completeCurrentLogin(service.callback());
-            await waitFor(() => setPassword.called);
+            await waitFor(() => writeFile.called);
             await service.startLogin();
             fetchStub.resolves(grant('second-subject'));
             const current = service.completeCurrentLogin(service.callback(SECOND));
             await flush();
-            expect(setPassword.calledOnce).to.equal(true);
+            expect(writeFile.calledOnce).to.equal(true);
             write.resolve();
             expect(await old).to.equal(false);
             expect(await current).to.equal(true);
-            expect(deletePassword.firstCall.calledBefore(setPassword.lastCall)).to.equal(true);
+            expect(JSON.parse(writeFile.secondCall.args[1])).to.deep.equal({ version: 1, hostId: HOST_ID });
             expect(persisted().account!.clientId).to.equal(SECOND);
         });
 
         it('does not let a stale failed login write affect its replacement', async () => {
             const write = new Deferred<void>();
             await service.startLogin();
-            setPassword.onFirstCall().returns(write.promise);
+            writeFile.onFirstCall().returns(write.promise);
             const old = service.completeCurrentLogin(service.callback());
-            await waitFor(() => setPassword.called);
+            await waitFor(() => writeFile.called);
             await service.startLogin();
             fetchStub.resolves(grant('second-subject'));
             const current = service.completeCurrentLogin(service.callback(SECOND));
@@ -632,13 +665,13 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
         }
 
         it('never returns an expired access token from a successful refresh', async () => {
-            secrets.set('default', storedSession(Date.now() + 1000));
+            secrets.set(OSS_FILE, storedSession(Date.now() + 1000));
             fetchStub.resolves(grant('first-subject', { access_token: 'expired-token', expires_at: 1 }));
             await expectRejection(service.getCredentials(), /access token has expired/);
         });
 
         it('reuses the issued registration and verified hint for identity-only reauthorization', async () => {
-            secrets.set('default', storedSession(undefined, 'openid'));
+            secrets.set(OSS_FILE, storedSession(undefined, 'openid'));
             const reconnect = new URL((await service.startLogin()).authorizationUrl);
             expect(reconnect.searchParams.get('client_id')).to.equal(FIRST);
             expect(reconnect.searchParams.get('id_token_hint')).to.equal(persisted().account!.idTokenHint);
@@ -649,7 +682,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
 
     describe('refresh and generation protection', () => {
         beforeEach(() => {
-            secrets.set('default', storedSession(Date.now() + 1000));
+            secrets.set(OSS_FILE, storedSession(Date.now() + 1000));
             fetchStub.resolves(grant('first-subject', { id_token: undefined, access_token: 'refreshed-token', refresh_token: undefined }));
         });
 
@@ -726,7 +759,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
         it('disconnects an expired session without a refresh token and reuses its issued client', async () => {
             const parsed = JSON.parse(storedSession(Date.now() - 1));
             delete parsed.account.tokens.refreshToken;
-            secrets.set('default', JSON.stringify(parsed));
+            secrets.set(OSS_FILE, JSON.stringify(parsed));
             expect(await service.getCredentials()).to.equal(undefined);
             expect(new URL((await service.startLogin()).authorizationUrl).searchParams.get('client_id')).to.equal(FIRST);
             expect(fetchStub.called).to.equal(false);
@@ -751,11 +784,11 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
 
         it('rolls back a refresh write before logout and a concurrent new login can proceed', async () => {
             const write = new Deferred<void>();
-            setPassword.onFirstCall().callsFake(async (_service: string, account: string, value: string) => {
-                await write.promise; secrets.set(account, value);
+            writeFile.onFirstCall().callsFake(async (file: string, value: string) => {
+                await write.promise; secrets.set(file, value);
             });
             const refreshing = service.getCredentials();
-            await waitFor(() => setPassword.called);
+            await waitFor(() => writeFile.called);
             const signingOut = service.signOut();
             const starting = service.startLogin();
             expect((await service.getAuthState()).isAuthenticated).to.equal(false);
@@ -772,7 +805,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
     describe('loopback callback and disconnect', () => {
         for (const manual of [false, true]) {
             it(`settles state-verified access_denied without exchange (${manual ? 'manual' : 'listener'})`, async () => {
-                secrets.set('default', storedSession(undefined, 'openid'));
+                secrets.set(OSS_FILE, storedSession(undefined, 'openid'));
                 await service.startLogin();
                 const waiting = service.waitForCurrentLogin();
                 const denied = `${CHATGPT_REDIRECT_URI}?error=access_denied&state=${service.pendingState}`;
@@ -783,7 +816,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
                 }
                 expect(await waiting).to.equal(false);
                 expect(fetchStub.called).to.equal(false);
-                expect(setPassword.called).to.equal(false);
+                expect(writeFile.called).to.equal(false);
                 expect((await service.getAuthState()).isAuthenticated).to.equal(true);
             });
         }
@@ -809,12 +842,11 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
         });
 
         it('persists logout before slow remote discovery and retains only the host', async () => {
-            secrets.set('default', storedSession());
+            secrets.set(OSS_FILE, storedSession());
             const discovery = new Deferred<string | undefined>();
             service.revocationEndpoint.returns(discovery.promise);
             await service.signOut();
-            expect(persisted()).to.deep.equal({ version: 1 });
-            expect(secrets.get(HOST_ACCOUNT)).to.equal(HOST_ID);
+            expect(persisted()).to.deep.equal({ version: 1, hostId: HOST_ID });
             await service.startLogin();
             discovery.resolve(REVOKE_URL);
             await flush();
@@ -824,12 +856,12 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
         });
 
         it('blocks new login after durable logout failure until logout is retried', async () => {
-            secrets.set('default', storedSession());
-            setPassword.rejects(new Error('secret key store failure'));
+            secrets.set(OSS_FILE, storedSession());
+            writeFile.rejects(new Error('secret credential file failure'));
             await expectRejection(service.signOut(), /Could not persist/);
             await expectRejection(service.startLogin(), /Could not persist/);
             expect((await service.getAuthState()).isAuthenticated).to.equal(false);
-            setPassword.callsFake(async (_service: string, account: string, value: string) => { secrets.set(account, value); });
+            writeFile.callsFake(async (file: string, value: string) => { secrets.set(file, value); });
             await service.signOut();
             await service.startLogin();
         });
@@ -837,7 +869,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
         it('falls back to revoking the access token when no refresh token exists', async () => {
             const parsed = JSON.parse(storedSession());
             delete parsed.account.tokens.refreshToken;
-            secrets.set('default', JSON.stringify(parsed));
+            secrets.set(OSS_FILE, JSON.stringify(parsed));
             await service.signOut();
             expect(Object.fromEntries(fetchStub.firstCall.args[1].body as URLSearchParams)).to.deep.equal({
                 token: 'stored-token', client_id: FIRST, token_type_hint: 'access_token'
@@ -845,7 +877,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
         });
 
         it('disconnects locally without guessing a revocation URL when discovery has none', async () => {
-            secrets.set('default', storedSession());
+            secrets.set(OSS_FILE, storedSession());
             service.revocationEndpoint.resolves(undefined);
             await service.signOut();
             expect(fetchStub.called).to.equal(false);
@@ -853,7 +885,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
         });
 
         it('ignores discovery failure and disconnects without exposing its errors', async () => {
-            secrets.set('default', storedSession());
+            secrets.set(OSS_FILE, storedSession());
             service.revocationEndpoint.rejects(new Error('secret discovery error'));
             await service.signOut();
             expect(fetchStub.called).to.equal(false);
@@ -861,7 +893,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
         });
 
         it('ignores revocation failures and never exposes their errors', async () => {
-            secrets.set('default', storedSession());
+            secrets.set(OSS_FILE, storedSession());
             fetchStub.rejects(new Error('secret token in remote error'));
             await service.signOut();
             expect(persisted().account?.tokens).to.equal(undefined);
@@ -869,7 +901,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
         });
 
         it('notifies clients synchronously before revocation or local persistence completes', async () => {
-            secrets.set('default', storedSession());
+            secrets.set(OSS_FILE, storedSession());
             await service.getAuthState();
             const revoke = new Deferred<Response>();
             fetchStub.returns(revoke.promise);
@@ -882,7 +914,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
             expect(states[0].isAuthenticated).to.equal(false);
             expect(events).to.deep.equal(states);
             await waitFor(() => fetchStub.called);
-            expect(persisted()).to.deep.equal({ version: 1 });
+            expect(persisted()).to.deep.equal({ version: 1, hostId: HOST_ID });
             expect(await service.getCredentials()).to.equal(undefined);
             revoke.resolve(tokenResponse({}));
             await signingOut;
@@ -892,37 +924,37 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
         it('abandons a pending login and rolls back a login write during signout', async () => {
             await service.startLogin();
             const write = new Deferred<void>();
-            setPassword.onFirstCall().callsFake(async (_service: string, account: string, value: string) => {
-                await write.promise; secrets.set(account, value);
+            writeFile.onFirstCall().callsFake(async (file: string, value: string) => {
+                await write.promise; secrets.set(file, value);
             });
             const waiting = service.waitForCurrentLogin();
             const signingIn = service.completeCurrentLogin(service.callback());
-            await waitFor(() => setPassword.called);
+            await waitFor(() => writeFile.called);
             const signingOut = service.signOut();
             write.resolve();
             expect(await signingIn).to.equal(false);
             expect(await waiting).to.equal(false);
             await signingOut;
             expect(await service.getCredentials()).to.equal(undefined);
-            expect(persisted()).to.deep.equal({ version: 1 });
+            expect(persisted()).to.deep.equal({ version: 1, hostId: HOST_ID });
         });
     });
 
     it('clears a tentative login on logout even when its rollback failed', async () => {
         await service.startLogin();
         const write = new Deferred<void>();
-        setPassword.onFirstCall().callsFake(async (_service: string, account: string, value: string) => {
+        writeFile.onFirstCall().callsFake(async (file: string, value: string) => {
             await write.promise;
-            secrets.set(account, value);
+            secrets.set(file, value);
         });
-        deletePassword.rejects(new Error('failed rollback'));
+        writeFile.onSecondCall().rejects(new Error('failed rollback'));
         const signingIn = service.completeCurrentLogin(service.callback());
-        await waitFor(() => setPassword.called);
+        await waitFor(() => writeFile.called);
         const signingOut = service.signOut();
         write.resolve();
         expect(await signingIn).to.equal(false);
         await signingOut;
-        expect(persisted()).to.deep.equal({ version: 1 });
+        expect(persisted()).to.deep.equal({ version: 1, hostId: HOST_ID });
         service = instantiate();
         expect(await service.getCredentials()).to.equal(undefined);
     });
@@ -972,7 +1004,7 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
 
     describe('RPC facade', () => {
         it('exposes only the explicit frontend allowlist, without credentials, registration or mode helpers', async () => {
-            secrets.set('default', storedSession());
+            secrets.set(OSS_FILE, storedSession());
             const remote = createRemoteAuthService(service);
             expect(Object.keys(remote).sort()).to.deep.equal([
                 'cancelLogin', 'completeLogin', 'getAuthState', 'onAuthStateChanged', 'signOut', 'startLogin', 'waitForLogin'

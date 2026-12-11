@@ -19,8 +19,7 @@ import { MCPServer } from './mcp-server.js';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { CallToolResult, ListResourcesResult, ReadResourceResult } from '@modelcontextprotocol/sdk/types.js';
 import { MCPOAuthClientProviderFactory } from './mcp-oauth-client-provider-factory.js';
-import { MCPOAuthCredentialStore } from './mcp-oauth-credential-store.js';
-import { deriveCredentialScope, normalizeOAuthUrl } from './mcp-oauth-keystore.js';
+import { deriveCredentialScope, MCPOAuthCredentialStore, normalizeOAuthUrl } from './mcp-oauth-credential-store.js';
 import { PreferenceUtils, ILogger } from '@theia/core';
 import { JSONObject } from '@theia/core/shared/@lumino/coreutils';
 
@@ -265,7 +264,7 @@ export class MCPServerManagerImpl implements MCPServerManager {
     }
 
     protected credentialScopeKey(description: RemoteMCPServerDescription): string {
-        // Reuse the shared `deriveCredentialScope` so this check matches the factory/store keystore key exactly.
+        // Compare the same normalized resource URL used to look up that server's credentials.
         return deriveCredentialScope(description.serverUrl, description.oauth ?? {});
     }
 
