@@ -211,9 +211,9 @@ export class VSXExtensionsModel {
     /**
      * Fetches the README of an installed extension from the local plugin host.
      *
-     * The URL is same-origin, so it is fetched directly by the frontend. It must not go through the
-     * `RequestService`: in Electron, that service always proxies requests to the backend, which only
-     * allows URLs matching the contributed allow-list patterns and rejects the local plugin host URL.
+     * The URL is served by the frontend's own backend, so it is fetched directly by the frontend. It must not
+     * go through the `RequestService`: in Electron, that service always proxies requests to the backend, which
+     * only allows URLs matching the contributed allow-list patterns and rejects the local plugin host URL.
      */
     protected async fetchLocalReadme(url: string): Promise<string> {
         const response = await fetch(url);

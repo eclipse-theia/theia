@@ -169,6 +169,19 @@ Use `BundledResourceProvider.resolveExternalPath(path)` for any other bundled fi
 
 If you worked around the ripgrep problem by overriding the `@vscode/ripgrep` replacement in your own esbuild configuration, that override is no longer needed.
 
+### v1.79.0
+
+#### Electron: the frontend is loaded from a privileged scheme [#18271](https://github.com/eclipse-theia/theia/pull/18271)
+
+The Electron frontend is now loaded from `theia-app://theia`, a privileged standard scheme for which Chromium keeps a V8 code cache, instead of a `file:` URL under the application's `lib/frontend` directory. So the frontend has a new origin, which also differs from the backend's.
+
+What changes for adopters:
+
+- The `localStorage` of the previous origin, which holds the stored shell layout and the locale among others, is copied to the new origin on the first start, once per user data folder (`ElectronAppSchemeServiceImpl.migrateStorage`). IndexedDB and `sessionStorage` are not migrated. Plugin secrets keep their keys.
+- `ElectronAppSchemeService` registers the privileged schemes when `ElectronMainApplication` is resolved and serves the frontend once the app is ready, so an application that overrides `start()` needs no change. Electron honours only one call of `protocol.registerSchemesAsPrivileged`, so add your own schemes by overriding `ElectronAppSchemeServiceImpl.getPrivilegedSchemes()` instead of calling it yourself.
+- `ElectronSecurityTokenService` adds the security token to the frontend's requests to its backend and reports them to `ElectronAppSchemeService`, whose `onHeadersReceived` listener on the default session allows the frontend's origin in the responses. Electron keeps only one listener per event, so an application that registers its own must delegate to the service's `addBackendCorsHeaders()`.
+- `Endpoint` treats every origin that is not HTTP or HTTPS as not served by the backend, instead of only `file:` (`Endpoint.isServedByBackend(location)`). `Endpoint.PROTO_FILE` remains for compatibility.
+
 ### v1.78.0
 
 #### LSP upgraded to `vscode-languageserver-protocol` 3.18.7
