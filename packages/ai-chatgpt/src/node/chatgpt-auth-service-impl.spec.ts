@@ -16,11 +16,16 @@
 
 import { expect } from 'chai';
 import http from 'http';
+import { promises as fs } from 'fs';
+import { tmpdir } from 'os';
+import * as path from 'path';
 import { syncBuiltinESMExports } from 'module';
 import * as sinon from 'sinon';
 import { Container } from '@theia/core/shared/inversify';
 import { ILogger } from '@theia/core/lib/common/logger';
-import { OAuthCredentialFileStore } from '@theia/ai-core/lib/node/oauth-credential-file-store';
+import { OAuthCredentialFileStore, OAuthCredentialFileStoreImpl } from '@theia/ai-core/lib/node/oauth-credential-file-store';
+import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
+import { FileUri } from '@theia/core/lib/common/file-uri';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { ChatGptAuthState } from '../common/index.js';
@@ -322,6 +327,35 @@ describe('ChatGptAuthServiceImpl token sharing', () => {
                 secrets.set(OSS_FILE, JSON.stringify(stored));
                 service = instantiate();
                 expect(await service.getCredentials()).to.equal(undefined);
+            }
+        });
+
+        it('logs a safe diagnostic when a custom credential store fails to load the session', async () => {
+            const logError = sinon.spy(container.get<ILogger>(ILogger), 'error');
+            readFile.rejects(new Error(`Could not read credentials: ${storedSession()}`));
+
+            await expectRejection(service.getAuthState(), /^Could not load the ChatGPT session\.$/);
+            expect(logError.args).to.deep.equal([['Could not read stored ChatGPT credentials. Check the credential store configuration and permissions.']]);
+        });
+
+        it('logs the built-in credential store repair guidance without exposing it to clients', async () => {
+            const profile = await fs.mkdtemp(path.join(tmpdir(), 'theia-chatgpt-'));
+            const directory = path.join(profile, 'oauth-credentials');
+            try {
+                await fs.writeFile(directory, storedSession(), { mode: 0o600 });
+                container.bind(EnvVariablesServer).toConstantValue({ getConfigDirUri: async () => FileUri.create(profile).toString() });
+                container.rebind(OAuthCredentialFileStore).to(OAuthCredentialFileStoreImpl);
+                service = instantiate();
+                const logError = sinon.spy(container.get<ILogger>(ILogger), 'error');
+
+                await expectRejection(service.getAuthState(), /^Could not load the ChatGPT session\.$/);
+                expect(logError.args).to.deep.equal([[
+                    `Unsafe OAuth credentials directory ${JSON.stringify(directory)}: expected a directory, not a symbolic link or other entry. `
+                    + 'Move the entry aside without following links and sign in again. '
+                    + 'Alternatively, set THEIA_CONFIG_DIR to a private profile directory outside the workspace and restart the backend.'
+                ]]);
+            } finally {
+                await fs.rm(profile, { recursive: true, force: true });
             }
         });
 

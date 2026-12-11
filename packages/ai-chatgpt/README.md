@@ -36,11 +36,6 @@ Only one account can be signed in at a time across both modes. Changing modes si
 switching back requires a new login. To change accounts in either mode, run _ChatGPT: Sign out_, then _ChatGPT: Sign in_.
 All frontends connected to one backend share the current mode and session; use separate backends for independent users.
 
-The OSS session uses the existing `default` key-store account; Codex uses `default:codex` (under `theia-chatgpt` by default).
-Single-account Codex credentials stored by Theia 1.77 are imported into the Codex slot only when that slot is absent; the original slot
-is left unchanged. Signing out writes a disconnected marker, so those legacy credentials cannot be imported again.
-An OSS session is never imported into Codex, and legacy credentials are never accepted by OSS.
-
 ### Signing in with official OSS token sharing
 
 Click the ChatGPT status bar item or run _ChatGPT: Sign in_. The authorization page identifies the application and asks you to enable
@@ -53,7 +48,7 @@ No pre-issued Codex CLI client ID is used. Authorization starts at `https://auth
 The browser returns to `http://127.0.0.1:1455/auth/callback`, served by the Theia backend. If the backend is remote or the port is in use,
 paste the **full redirect URL** into Theia. The first sign-in must include the issued client ID; reconnects can reuse the saved ID when the
 callback omits it. A bare authorization code is insufficient for this flow.
-OAuth access, refresh and verified ID tokens are stored in the operating system's credential store. The returned OAuth access token
+The returned OAuth access token
 is the bearer for model requests when both `chatgpt.tokens.use.direct` and `resource.invoke` are granted. Access and refresh tokens
 never cross frontend RPC. Reconnect authorization URLs may carry a previously verified ID-token hint; signing out clears that hint.
 
@@ -68,7 +63,7 @@ omits `scope`, and retains the latest replacement refresh token. Requests consum
 All frontends attached to one backend share the current session; different users must use separate backend configuration directories.
 OAuth credentials are stored as unencrypted JSON in `oauth-credentials/` under the backend's Theia user configuration
  directory (`chatgpt_codex.json` for Codex and `chatgpt_theia.json` for the default OSS configuration). On POSIX systems
- the directory and files are owner-only. Existing keyring credentials are not migrated; sign in again after upgrading.
+ the directory and files are owner-only.
 Set `ai-features.chatGpt.enabled` to `false` to disable the provider, remove its models and hide its status bar item; the configured model list is preserved.
 
 ### Backend application configuration (OSS)

@@ -16,7 +16,7 @@
 
 import { ConnectionHandler, PreferenceContribution, RpcConnectionHandler } from '@theia/core';
 import { ConnectionContainerModule } from '@theia/core/lib/node/messaging/connection-container-module';
-import { ContainerModule } from '@theia/core/shared/inversify';
+import { ContainerModule, interfaces } from '@theia/core/shared/inversify';
 import {
     CHATGPT_AUTH_SERVICE_PATH,
     CHATGPT_LANGUAGE_MODELS_MANAGER_PATH,
@@ -52,15 +52,24 @@ const chatGptConnectionModule = ConnectionContainerModule.create(({ bind }) => {
     ).inSingletonScope();
 });
 
+function validateCredentialStorage<T extends ChatGptAuthServiceImpl>({ container }: interfaces.Context, service: T): T {
+    const oss = container.get<ChatGptAuthServiceConfig>(ChatGptAuthServiceConfig);
+    const codex = container.get<ChatGptCodexAuthServiceConfig>(ChatGptCodexAuthServiceConfig);
+    if (oss.storageId === codex.storageId) {
+        throw new Error('ChatGPT OSS and Codex backend authentication configurations must use distinct storageId values.');
+    }
+    return service;
+}
+
 export default new ContainerModule(bind => {
     bind(PreferenceContribution).toConstantValue({ schema: ChatGptPreferencesSchema });
     bind(ChatGptAuthServiceConfig).toConstantValue(DEFAULT_CHATGPT_AUTH_SERVICE_CONFIG);
-    bind(ChatGptAuthServiceImpl).toSelf().inSingletonScope();
+    bind(ChatGptAuthServiceImpl).toSelf().inSingletonScope().onActivation(validateCredentialStorage);
     bind(ChatGptCodexAuthServiceConfig).toDynamicValue(ctx => {
         const config = ctx.container.get<ChatGptAuthServiceConfig>(ChatGptAuthServiceConfig);
         return { ...config, clientId: CODEX_CLIENT_ID, callbackHost: 'localhost', storageId: 'codex' };
     }).inSingletonScope();
-    bind(ChatGptCodexAuthService).toSelf().inSingletonScope();
+    bind(ChatGptCodexAuthService).toSelf().inSingletonScope().onActivation(validateCredentialStorage);
     bind(ChatGptAuthServiceRouter).toSelf().inSingletonScope();
     bind(ChatGptBackendAuthService).toService(ChatGptAuthServiceRouter);
     bind(ChatGptAuthService).toService(ChatGptBackendAuthService);
