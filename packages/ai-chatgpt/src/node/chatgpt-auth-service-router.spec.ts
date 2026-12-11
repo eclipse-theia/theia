@@ -28,6 +28,7 @@ import { ChatGptAuthServiceConfig, DEFAULT_CHATGPT_AUTH_SERVICE_CONFIG } from '.
 import { ChatGptCodexAuthService, ChatGptCodexAuthServiceConfig } from './chatgpt-codex-auth-service.js';
 import * as codex from './chatgpt-codex-oauth.js';
 import { CHATGPT_SCOPE } from './chatgpt-oauth.js';
+import chatGptBackendModule from './chatgpt-backend-module.js';
 
 class TestCodexService extends ChatGptCodexAuthService {
     protected override async startCallbackServer(): Promise<http.Server | undefined> { return undefined; }
@@ -76,6 +77,50 @@ function codexSession(expiresAt = Date.now() + 3600_000): string {
         }
     });
 }
+
+describe('ChatGPT credential file configuration', () => {
+    let container: Container;
+    let read: sinon.SinonStub;
+    let write: sinon.SinonStub;
+    let deleteFile: sinon.SinonStub;
+
+    beforeEach(() => {
+        read = sinon.stub().resolves(undefined);
+        write = sinon.stub().resolves();
+        deleteFile = sinon.stub().resolves();
+        container = new Container();
+        container.load(chatGptBackendModule);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(OAuthCredentialFileStore).toConstantValue({ read, write, delete: deleteFile });
+    });
+
+    for (const service of [ChatGptAuthServiceImpl, ChatGptCodexAuthService]) {
+        it(`rejects equal custom storage IDs before resolving ${service.name}`, () => {
+            container.rebind(ChatGptAuthServiceConfig).toConstantValue({
+                ...DEFAULT_CHATGPT_AUTH_SERVICE_CONFIG, storageId: 'shared'
+            });
+            container.rebind(ChatGptCodexAuthServiceConfig).toConstantValue({
+                ...DEFAULT_CHATGPT_AUTH_SERVICE_CONFIG, clientId: codex.CHATGPT_CLIENT_ID, callbackHost: 'localhost', storageId: 'shared'
+            });
+            expect(() => container.get(service)).to.throw(/distinct storageId/);
+            expect(read.called || write.called || deleteFile.called).to.equal(false);
+        });
+    }
+
+    it('rejects a custom OSS storage ID that collides with the default Codex ID', () => {
+        container.rebind(ChatGptAuthServiceConfig).toConstantValue({
+            ...DEFAULT_CHATGPT_AUTH_SERVICE_CONFIG, storageId: 'codex'
+        });
+        expect(() => container.get(ChatGptAuthServiceRouter)).to.throw(/distinct storageId/);
+        expect(read.called || write.called || deleteFile.called).to.equal(false);
+    });
+
+    it('restores each mode from its own file with the default configuration', async () => {
+        await container.get(ChatGptAuthServiceImpl).getCredentials();
+        await container.get(ChatGptCodexAuthService).getCredentials();
+        expect(read.args).to.deep.equal([[OSS_FILE], [CODEX_FILE]]);
+    });
+});
 
 describe('ChatGPT authentication modes', () => {
     let container: Container;
