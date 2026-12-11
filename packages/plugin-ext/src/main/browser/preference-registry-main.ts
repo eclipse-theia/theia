@@ -18,7 +18,8 @@ import {
     PreferenceService,
     PreferenceServiceImpl,
     PreferenceScope,
-    PreferenceProviderProvider
+    PreferenceProviderProvider,
+    PreferenceSchemaService
 } from '@theia/core/lib/common/preferences';
 import { interfaces } from '@theia/core/shared/inversify';
 import {
@@ -64,12 +65,14 @@ export function getPreferences(preferenceProviderProvider: PreferenceProviderPro
 export class PreferenceRegistryMainImpl implements PreferenceRegistryMain, Disposable {
     private readonly proxy: PreferenceRegistryExt;
     private readonly preferenceService: PreferenceService;
+    private readonly schemaService: PreferenceSchemaService;
 
     protected readonly toDispose = new DisposableCollection();
 
     constructor(prc: RPCProtocol, container: interfaces.Container) {
         this.proxy = prc.getProxy(MAIN_RPC_CONTEXT.PREFERENCE_REGISTRY_EXT);
         this.preferenceService = container.get(PreferenceService);
+        this.schemaService = container.get(PreferenceSchemaService);
         const preferenceProviderProvider = container.get<PreferenceProviderProvider>(PreferenceProviderProvider);
         const preferenceServiceImpl = container.get(PreferenceServiceImpl);
         const workspaceService = container.get(WorkspaceService);
@@ -94,7 +97,7 @@ export class PreferenceRegistryMainImpl implements PreferenceRegistryMain, Dispo
     async $updateConfigurationOption(target: boolean | ConfigurationTarget | undefined,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         key: string, value: any, resource?: string, withLanguageOverride?: boolean, overrideIdentifier?: string): Promise<void> {
-        const scope = this.parseConfigurationTarget(target, resource);
+        const scope = this.parseConfigurationTarget(key, target, resource);
         if (this.useOverrideIdentifier(key, scope, withLanguageOverride, resource, overrideIdentifier)) {
             await this.preferenceService.set(key, value, scope, resource, overrideIdentifier);
         } else {
@@ -104,7 +107,7 @@ export class PreferenceRegistryMainImpl implements PreferenceRegistryMain, Dispo
 
     async $removeConfigurationOption(target: boolean | ConfigurationTarget | undefined,
         key: string, resource?: string, withLanguageOverride?: boolean, overrideIdentifier?: string): Promise<void> {
-        const scope = this.parseConfigurationTarget(target, resource);
+        const scope = this.parseConfigurationTarget(key, target, resource);
         if (this.useOverrideIdentifier(key, scope, withLanguageOverride, resource, overrideIdentifier)) {
             await this.preferenceService.set(key, undefined, scope, resource, overrideIdentifier);
         } else {
@@ -112,7 +115,7 @@ export class PreferenceRegistryMainImpl implements PreferenceRegistryMain, Dispo
         }
     }
 
-    private parseConfigurationTarget(target?: boolean | ConfigurationTarget, resource?: string): PreferenceScope {
+    private parseConfigurationTarget(key: string, target?: boolean | ConfigurationTarget, resource?: string): PreferenceScope {
         if (typeof target === 'boolean') {
             return target ? PreferenceScope.User : PreferenceScope.Workspace;
         }
@@ -124,7 +127,9 @@ export class PreferenceRegistryMainImpl implements PreferenceRegistryMain, Dispo
             case ConfigurationTarget.WorkspaceFolder:
                 return PreferenceScope.Folder;
             default:
-                return resource ? PreferenceScope.Folder : PreferenceScope.Workspace;
+                return resource && this.schemaService.isValidInScope(key, PreferenceScope.Folder)
+                    ? PreferenceScope.Folder
+                    : PreferenceScope.Workspace;
         }
     }
 
