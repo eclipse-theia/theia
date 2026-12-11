@@ -16,16 +16,25 @@
 
 import '../../../src/browser/style/multi-diff-editor.css';
 
-import { interfaces } from '@theia/core/shared/inversify';
+import { Container, interfaces } from '@theia/core/shared/inversify';
 import { CommandContribution, URI } from '@theia/core';
 import { KeybindingContribution, LabelProviderContribution, NavigatableWidgetOptions, OpenHandler, WidgetFactory } from '@theia/core/lib/browser';
 import { TabBarToolbarContribution } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
-import { MultiDiffEditorOpenHandler, MultiDiffEditorLabelProvider } from './multi-diff-editor.js';
+import { ActiveMonacoEditorContribution } from '@theia/monaco/lib/browser/monaco-editor-service';
+import { MultiDiffEditor, MultiDiffEditorData, MultiDiffEditorOpenHandler, MultiDiffEditorLabelProvider } from './multi-diff-editor.js';
+import { MultiDiffEditorUriData } from './multi-diff-editor-uri.js';
 import { MultiDiffEditorContribution } from './multi-diff-editor-contribution.js';
-import { MultiDiffEditorWidgetFactory } from './multi-diff-editor-widget-factory.js';
+import { MultiDiffEditorCreator, MultiDiffEditorWidgetFactory } from './multi-diff-editor-widget-factory.js';
 
 export function bindMultiDiffEditor(bind: interfaces.Bind): void {
-    bind(MultiDiffEditorWidgetFactory).toDynamicValue(ctx => new MultiDiffEditorWidgetFactory(ctx.container)).inSingletonScope();
+    bind(MultiDiffEditorCreator).toFactory(ctx => (data: MultiDiffEditorUriData) => {
+        const child = new Container({ defaultScope: 'Singleton' });
+        child.parent = ctx.container;
+        child.bind(MultiDiffEditorData).toConstantValue(data);
+        child.bind(MultiDiffEditor).toSelf();
+        return child.get(MultiDiffEditor);
+    });
+    bind(MultiDiffEditorWidgetFactory).toSelf().inSingletonScope();
     bind(WidgetFactory).toDynamicValue(ctx => ({
         id: MultiDiffEditorOpenHandler.ID,
         createWidget: (options: NavigatableWidgetOptions) => ctx.container.get(MultiDiffEditorWidgetFactory).createMultiDiffEditor(new URI(options.uri))
@@ -36,7 +45,7 @@ export function bindMultiDiffEditor(bind: interfaces.Bind): void {
     bind(LabelProviderContribution).to(MultiDiffEditorLabelProvider).inSingletonScope();
 
     bind(MultiDiffEditorContribution).toSelf().inSingletonScope();
-    for (const identifier of [CommandContribution, KeybindingContribution, TabBarToolbarContribution]) {
+    for (const identifier of [CommandContribution, KeybindingContribution, TabBarToolbarContribution, ActiveMonacoEditorContribution]) {
         bind(identifier).toService(MultiDiffEditorContribution);
     }
 }

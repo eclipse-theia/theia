@@ -19,6 +19,8 @@ import { Command, CommandContribution, CommandHandler, CommandRegistry, Emitter,
 import { ApplicationShell, codicon, KeybindingContribution, KeybindingRegistry, Widget, WidgetManager } from '@theia/core/lib/browser';
 import { ContextKey, ContextKeyService } from '@theia/core/lib/browser/context-key-service';
 import { TabBarToolbarContribution, TabBarToolbarRegistry } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
+import { ICodeEditor } from '@theia/monaco-editor-core/esm/vs/editor/browser/editorBrowser.js';
+import { ActiveMonacoEditorContribution } from '@theia/monaco/lib/browser/monaco-editor-service';
 import { MultiDiffEditor } from './multi-diff-editor.js';
 
 export namespace MultiDiffEditorCommands {
@@ -70,7 +72,7 @@ export namespace MultiDiffEditorCommands {
 export const MULTI_DIFF_EDITOR_FOCUS = 'multiDiffEditorFocus';
 
 @injectable()
-export class MultiDiffEditorContribution implements CommandContribution, KeybindingContribution, TabBarToolbarContribution {
+export class MultiDiffEditorContribution implements CommandContribution, KeybindingContribution, TabBarToolbarContribution, ActiveMonacoEditorContribution {
 
     @inject(ApplicationShell)
     protected readonly shell: ApplicationShell;
@@ -96,6 +98,11 @@ export class MultiDiffEditorContribution implements CommandContribution, Keybind
         });
     }
 
+    getActiveEditor(): ICodeEditor | undefined {
+        const active = this.findMultiDiffEditor(this.shell.activeWidget);
+        return active?.getActiveModifiedEditor() as ICodeEditor | undefined;
+    }
+
     registerCommands(commands: CommandRegistry): void {
         commands.registerCommand(MultiDiffEditorCommands.GO_TO_PREVIOUS_FILE, this.newCommandHandler(
             editor => editor.goToPreviousEntry(),
@@ -115,12 +122,12 @@ export class MultiDiffEditorContribution implements CommandContribution, Keybind
         ));
         commands.registerCommand(MultiDiffEditorCommands.COLLAPSE_ALL, this.newCommandHandler(
             editor => editor.collapseAll(),
-            editor => editor.entries.length > 0,
+            editor => editor.entryCount > 0,
             editor => !editor.areAllEntriesCollapsed()
         ));
         commands.registerCommand(MultiDiffEditorCommands.EXPAND_ALL, this.newCommandHandler(
             editor => editor.expandAll(),
-            editor => editor.entries.length > 0,
+            editor => editor.entryCount > 0,
             editor => editor.areAllEntriesCollapsed()
         ));
     }
