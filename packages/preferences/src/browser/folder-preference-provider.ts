@@ -41,6 +41,16 @@ export class FolderPreferenceProvider extends SectionPreferenceProvider {
 
     private _folderUri: URI;
 
+    protected override async doInit(): Promise<void> {
+        // getScope() follows whether a workspace file is open, which can change while this provider lives.
+        // Saving a single folder as a workspace file changes no root, so onWorkspaceChanged alone misses it.
+        this.toDispose.pushAll([
+            this.workspaceService.onWorkspaceLocationChanged(() => this.applyExclusions()),
+            this.workspaceService.onWorkspaceChanged(() => this.applyExclusions())
+        ]);
+        return super.doInit();
+    }
+
     get folderUri(): URI {
         if (!this._folderUri) {
             this._folderUri = this.folder.resource;
