@@ -23,10 +23,10 @@ FrontendApplicationConfigProvider.set({});
 import 'reflect-metadata';
 
 import { expect } from 'chai';
-import { dump, load } from 'js-yaml';
+import { dump } from 'js-yaml';
 import URI from '@theia/core/lib/common/uri';
+import { FileChange, FileChangesEvent, FileChangeType } from '@theia/filesystem/lib/common/files';
 import { parseTemplateWithMetadata, ParsedTemplate } from './prompttemplate-parser.js';
-import { serializeFrontmatter } from '../common/frontmatter.js';
 import {
     CustomizationSource, DefaultPromptFragmentCustomizationService, CUSTOM_AGENTS_DIRECTORY, CUSTOM_AGENT_FILE_NAME
 } from './frontend-prompt-customization-service.js';
@@ -436,21 +436,15 @@ interface FakeFileStat {
 }
 
 /**
- * Minimal in-memory {@link FileService} covering exactly the operations the customAgents.yml
- * migration uses (exists/read/resolve/createFile/move/delete). Files are keyed by their URI
- * string; directories are implied by the paths of the files they contain.
+ * Minimal in-memory {@link FileService} covering the operations the custom-agent tests use
+ * (exists/read/resolve). Files are keyed by their URI string; directories are implied by the
+ * paths of the files they contain.
  */
 class FakeFileService {
     readonly files = new Map<string, string>();
-    /** Target URIs for which `createFile` should throw, to simulate write failures. */
-    readonly failCreateFor = new Set<string>();
 
     write(uri: URI, content: string): void {
         this.files.set(uri.toString(), content);
-    }
-
-    content(uri: URI): string | undefined {
-        return this.files.get(uri.toString());
     }
 
     protected childrenOf(dirUriStr: string): FakeFileStat[] {
@@ -490,6 +484,30 @@ class FakeFileService {
         return { value: this.files.get(key)! };
     }
 
+    /** URIs whose writes or moves fail, to simulate I/O errors. */
+    readonly failing = new Set<string>();
+
+    async writeFile(uri: URI, content: { toString(): string }): Promise<void> {
+        const key = uri.toString();
+        if (this.failing.has(key)) {
+            throw new Error('EACCES: ' + key);
+        }
+        this.files.set(key, content.toString());
+    }
+
+    async move(source: URI, target: URI, options?: { overwrite?: boolean }): Promise<void> {
+        const sourceKey = source.toString();
+        const targetKey = target.toString();
+        if (this.failing.has(sourceKey) || !this.files.has(sourceKey)) {
+            throw new Error('EACCES: ' + sourceKey);
+        }
+        if (this.files.has(targetKey) && !options?.overwrite) {
+            throw new Error('EEXIST: ' + targetKey);
+        }
+        this.files.set(targetKey, this.files.get(sourceKey)!);
+        this.files.delete(sourceKey);
+    }
+
     async resolve(uri: URI): Promise<FakeFileStat> {
         const key = uri.toString();
         if (this.files.has(key)) {
@@ -501,276 +519,7 @@ class FakeFileService {
         }
         return { resource: uri, isFile: false, isDirectory: true, children };
     }
-
-    async createFile(uri: URI, value?: { toString(): string }): Promise<void> {
-        const key = uri.toString();
-        if (this.failCreateFor.has(key)) {
-            throw new Error('simulated write failure for ' + key);
-        }
-        this.files.set(key, value ? value.toString() : '');
-    }
-
-    async move(source: URI, target: URI): Promise<void> {
-        const sourceKey = source.toString();
-        if (!this.files.has(sourceKey)) {
-            throw new Error('ENOENT: ' + sourceKey);
-        }
-        const content = this.files.get(sourceKey)!;
-        this.files.delete(sourceKey);
-        this.files.set(target.toString(), content);
-    }
-
-    async delete(uri: URI): Promise<void> {
-        const key = uri.toString();
-        this.files.delete(key);
-        const prefix = key.endsWith('/') ? key : key + '/';
-        for (const existing of Array.from(this.files.keys())) {
-            if (existing.startsWith(prefix)) {
-                this.files.delete(existing);
-            }
-        }
-    }
 }
-
-describe('DefaultPromptFragmentCustomizationService - customAgents.yml migration', () => {
-    before(() => disableJSDOM = enableJSDOM());
-    after(() => disableJSDOM());
-
-    /** Test subclass: skip @postConstruct and pin the scope so we don't need preferences/env. */
-    class MigrationTestService extends DefaultPromptFragmentCustomizationService {
-        templatesDir!: URI;
-        protected override init(): void { }
-        protected override getTemplatesDirectoryURI(): Promise<URI> {
-            return Promise.resolve(this.templatesDir);
-        }
-        testParse(raw: string): unknown {
-            return this.parseCustomAgentsYaml(raw);
-        }
-        testUnfold(raw: string): string {
-            return this.unfoldPromptBlockScalars(raw);
-        }
-    }
-
-    const scope = new URI('file:///ws/.prompts');
-    const yamlURI = scope.resolve('customAgents.yml');
-    const backupURI = scope.resolve('customAgents.yml.bak');
-    const agentMd = (id: string): URI => scope.resolve(CUSTOM_AGENTS_DIRECTORY).resolve(id).resolve(CUSTOM_AGENT_FILE_NAME);
-
-    const agents = [
-        { id: 'foo', name: 'Foo', description: 'Foo agent', prompt: 'Foo prompt', defaultLLM: 'default/universal' },
-        { id: 'bar', name: 'Bar', description: 'Bar agent', prompt: 'Bar prompt', defaultLLM: 'default/universal' }
-    ];
-
-    let fileService: FakeFileService;
-    let service: MigrationTestService;
-
-    beforeEach(() => {
-        fileService = new FakeFileService();
-        service = new MigrationTestService();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (service as any).fileService = fileService;
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (service as any).logger = { debug(): void { }, info(): void { }, warn(): void { }, error(): void { } };
-        service.templatesDir = scope;
-    });
-
-    it('fresh migration writes agent.md per entry, folds in sibling prompt files, and backs up the yaml', async () => {
-        fileService.write(yamlURI, dump(agents));
-        fileService.write(scope.resolve('Foo_prompt.prompttemplate'), 'custom foo prompt');
-
-        const [report] = await service.migrateCustomAgentsYaml();
-
-        expect(report.migrated).to.equal(2);
-        expect(report.alreadyPresent).to.equal(0);
-        expect(report.failed).to.equal(0);
-        expect(report.yamlBackedUp).to.be.true;
-        expect(report.promptOverridesMigrated).to.equal(1);
-
-        expect(await fileService.exists(agentMd('foo'))).to.be.true;
-        expect(await fileService.exists(agentMd('bar'))).to.be.true;
-        // The sibling override is moved into the agent folder and removed from the scope root.
-        expect(await fileService.exists(scope.resolve('Foo_prompt.prompttemplate'))).to.be.false;
-        expect(await fileService.exists(scope.resolve(CUSTOM_AGENTS_DIRECTORY).resolve('foo').resolve('Foo_prompt.prompttemplate'))).to.be.true;
-        // The yaml is renamed to .bak rather than deleted.
-        expect(await fileService.exists(yamlURI)).to.be.false;
-        expect(await fileService.exists(backupURI)).to.be.true;
-    });
-
-    it('rerun after a successful migration is a no-op', async () => {
-        fileService.write(yamlURI, dump(agents));
-        await service.migrateCustomAgentsYaml();
-        const fooAfterFirstRun = fileService.content(agentMd('foo'));
-
-        const reports = await service.migrateCustomAgentsYaml();
-
-        // The yaml is already backed up, so there is nothing left to migrate.
-        expect(reports).to.have.lengthOf(0);
-        expect(fileService.content(agentMd('foo'))).to.equal(fooAfterFirstRun);
-    });
-
-    it('is idempotent: never overwrites an already-migrated agent.md', async () => {
-        fileService.write(yamlURI, dump(agents));
-        fileService.write(agentMd('foo'), 'PRE-EXISTING FOO');
-
-        const [report] = await service.migrateCustomAgentsYaml();
-
-        expect(report.alreadyPresent).to.equal(1);
-        expect(report.migrated).to.equal(1); // only 'bar' is written
-        expect(fileService.content(agentMd('foo'))).to.equal('PRE-EXISTING FOO');
-        expect(await fileService.exists(agentMd('bar'))).to.be.true;
-    });
-
-    it('partial failure with no existing backup still renames the yaml to .bak and reports the failure', async () => {
-        fileService.write(yamlURI, dump(agents));
-        fileService.failCreateFor.add(agentMd('bar').toString());
-
-        const [report] = await service.migrateCustomAgentsYaml();
-
-        expect(report.migrated).to.equal(1); // 'foo' succeeds
-        expect(report.failed).to.equal(1); // 'bar' fails
-        // The yaml was renamed to .bak (preserved, never silently deleted), so this is reported truthfully.
-        expect(report.yamlBackedUp).to.be.true;
-        expect(await fileService.exists(yamlURI)).to.be.false;
-        expect(await fileService.exists(backupURI)).to.be.true;
-    });
-
-    it('partial failure preserves a pre-existing .bak and leaves the yaml in place', async () => {
-        fileService.write(yamlURI, dump(agents));
-        fileService.write(backupURI, 'ORIGINAL BACKUP');
-        fileService.failCreateFor.add(agentMd('bar').toString());
-
-        const [report] = await service.migrateCustomAgentsYaml();
-
-        expect(report.failed).to.equal(1);
-        expect(report.yamlBackedUp).to.be.false;
-        // An existing .bak is never overwritten...
-        expect(fileService.content(backupURI)).to.equal('ORIGINAL BACKUP');
-        // ...and because a backup already exists, the yaml is left untouched for inspection.
-        expect(await fileService.exists(yamlURI)).to.be.true;
-    });
-
-    describe('folded block-scalar prompts', () => {
-        // A folded YAML scalar (`>-`) collapses single newlines into spaces, which merges markdown
-        // headings into the paragraph below them. Migration must recover the original line breaks.
-        const foldedYaml =
-            '- id: rel\n' +
-            '  name: Rel\n' +
-            '  description: Release agent\n' +
-            '  defaultLLM: default/code\n' +
-            '  prompt: >-\n' +
-            '    ## Task\n' +
-            '    Do the thing.\n' +
-            '\n' +
-            '    ## Workflow\n' +
-            '    Step one.\n';
-
-        it('migrates a folded prompt with its headings on separate lines', async () => {
-            fileService.write(yamlURI, foldedYaml);
-
-            const [report] = await service.migrateCustomAgentsYaml();
-
-            expect(report.migrated).to.equal(1);
-            const content = fileService.content(agentMd('rel'))!;
-            // js-yaml would have folded these into '## Task Do the thing.'; the fix keeps them split.
-            expect(content).to.contain('## Task\nDo the thing.');
-            expect(content).to.contain('## Workflow\nStep one.');
-            expect(content).to.not.contain('## Task Do the thing.');
-        });
-
-        it('loads an un-migrated folded prompt with separated headings at runtime', async () => {
-            fileService.write(yamlURI, foldedYaml);
-
-            const [agent] = await service.getCustomAgents();
-
-            expect(agent.prompt).to.contain('## Task\nDo the thing.');
-            expect(agent.prompt).to.not.contain('## Task Do the thing.');
-        });
-
-        it('leaves plain and quoted prompt values untouched', () => {
-            const plain = 'prompt: just a short prompt';
-            const quoted = 'prompt: "> not a header"';
-            expect(service.testUnfold(plain)).to.equal(plain);
-            expect(service.testUnfold(quoted)).to.equal(quoted);
-            // Folded headers (with or without indicators) become literal.
-            expect(service.testUnfold('prompt: >-')).to.equal('prompt: |-');
-            expect(service.testUnfold('prompt: >2-')).to.equal('prompt: |2-');
-        });
-    });
-
-    describe('correcting already-migrated agents', () => {
-        // Reproduces the bytes the v1.73.0 migration wrote: parse the backup the old (folded) way and
-        // serialize it with the same frontmatter format the migration used.
-        const buggyAgentMd = (raw: string, id: string): string => {
-            const entry = (load(raw) as Array<{ id: string; name: string; description: string; prompt: string; defaultLLM: string }>).find(e => e.id === id)!;
-            return serializeFrontmatter({ name: entry.name, description: entry.description, defaultLLM: entry.defaultLLM }, entry.prompt);
-        };
-        const foldedYaml =
-            '- id: rel\n' +
-            '  name: Rel\n' +
-            '  description: Release agent\n' +
-            '  defaultLLM: default/code\n' +
-            '  prompt: >-\n' +
-            '    ## Task\n' +
-            '    Do the thing.\n';
-
-        it('rewrites an untouched agent.md to recover folded headings', async () => {
-            // Simulate the post-v1.73.0 state: yaml already backed up, agent.md written with merged headings.
-            fileService.write(backupURI, foldedYaml);
-            fileService.write(agentMd('rel'), buggyAgentMd(foldedYaml, 'rel'));
-
-            const [report] = await service.migrateCustomAgentsYaml();
-
-            expect(report.corrected).to.equal(1);
-            expect(fileService.content(agentMd('rel'))!).to.contain('## Task\nDo the thing.');
-        });
-
-        it('does not touch an agent.md the user edited after migration', async () => {
-            fileService.write(backupURI, foldedYaml);
-            const edited = buggyAgentMd(foldedYaml, 'rel') + '\n\nManually added section.';
-            fileService.write(agentMd('rel'), edited);
-
-            const reports = await service.migrateCustomAgentsYaml();
-
-            // Nothing is migrated and the edited file is not eligible for correction, so no report.
-            expect(reports).to.have.lengthOf(0);
-            expect(fileService.content(agentMd('rel'))).to.equal(edited);
-        });
-
-        it('reports nothing to do when the backup prompt has no folded headings', async () => {
-            fileService.write(backupURI, dump(agents));
-            fileService.write(agentMd('foo'), buggyAgentMd(dump(agents), 'foo'));
-
-            const reports = await service.migrateCustomAgentsYaml();
-
-            // Nothing to migrate and nothing correctable -> no report for the scope.
-            expect(reports).to.have.lengthOf(0);
-        });
-    });
-
-    describe('hasPendingCustomAgentMigration', () => {
-        it('is true while a legacy customAgents.yml exists', async () => {
-            fileService.write(yamlURI, dump(agents));
-            expect(await service.hasPendingCustomAgentMigration()).to.be.true;
-        });
-
-        it('is true when a backup has correctable agents', async () => {
-            const foldedYaml =
-                '- id: rel\n  name: Rel\n  description: d\n  defaultLLM: default/code\n  prompt: >-\n    ## Task\n    Body.\n';
-            fileService.write(backupURI, foldedYaml);
-            const entry = (load(foldedYaml) as Array<{ name: string; description: string; prompt: string; defaultLLM: string }>)[0];
-            fileService.write(agentMd('rel'), serializeFrontmatter({ name: entry.name, description: entry.description, defaultLLM: entry.defaultLLM }, entry.prompt));
-
-            expect(await service.hasPendingCustomAgentMigration()).to.be.true;
-        });
-
-        it('is false once everything is migrated and correct', async () => {
-            fileService.write(yamlURI, dump(agents));
-            await service.migrateCustomAgentsYaml();
-
-            expect(await service.hasPendingCustomAgentMigration()).to.be.false;
-        });
-    });
-});
 
 describe('DefaultPromptFragmentCustomizationService - custom agent scopes', () => {
     before(() => disableJSDOM = enableJSDOM());
@@ -787,6 +536,10 @@ describe('DefaultPromptFragmentCustomizationService - custom agent scopes', () =
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             (this as any).customAgentDirs = new Set(paths);
         }
+        setAdditionalTemplateDirs(paths: string[]): void {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            (this as any).additionalTemplateDirs = new Set(paths);
+        }
     }
 
     const agentMd = (scope: URI, id: string): URI => scope.resolve(CUSTOM_AGENTS_DIRECTORY).resolve(id).resolve(CUSTOM_AGENT_FILE_NAME);
@@ -795,23 +548,27 @@ describe('DefaultPromptFragmentCustomizationService - custom agent scopes', () =
 
     let fileService: FakeFileService;
     let service: AgentScopeTestService;
+    let warnings: string[];
 
     beforeEach(() => {
         fileService = new FakeFileService();
         service = new AgentScopeTestService();
+        warnings = [];
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (service as any).fileService = fileService;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (service as any).logger = { debug(): void { }, info(): void { }, warn(): void { }, error(): void { } };
+        (service as any).logger = { debug(): void { }, info(): void { }, warn(message: string): void { warnings.push(message); }, error(): void { } };
     });
 
-    it('lists the built-in .agents scope before .prompts and the global directory', async () => {
-        service.setCustomAgentDirs(['/ws/.agents', '/ws/.prompts']);
+    it('lists the built-in .agents scope first and the global directory last', async () => {
+        service.setCustomAgentDirs(['/ws/.agents']);
+        service.setAdditionalTemplateDirs(['/ws/templates']);
 
         const locations = await service.getCustomAgentsLocations();
 
-        const agentDirParents = locations.filter(l => l.kind === 'agents-dir').map(l => l.uri.parent.path.toString());
-        expect(agentDirParents).to.deep.equal(['/ws/.agents', '/ws/.prompts', '/global/prompt-templates']);
+        expect(locations.map(l => l.uri.toString())).to.deep.equal([
+            'file:///ws/.agents/agents', 'file:///ws/templates/agents', 'file:///global/prompt-templates/agents'
+        ]);
     });
 
     it('discovers custom agents stored under the .agents directory', async () => {
@@ -833,6 +590,116 @@ describe('DefaultPromptFragmentCustomizationService - custom agent scopes', () =
 
         expect(agents).to.have.lengthOf(1);
         expect(agents[0].description).to.equal('agents version');
+    });
+
+    describe('deprecated .prompts scope', () => {
+        const prompts = new URI('file:///ws/.prompts');
+        const deprecationWarnings = (): string[] => warnings.filter(w => w.includes('deprecated'));
+
+        it('still loads agents stored under .prompts', async () => {
+            service.setCustomAgentDirs(['/ws/.agents', '/ws/.prompts']);
+            fileService.write(agentMd(prompts, 'old'), agentFile('Old', 'Old agent'));
+
+            const agents = await service.getCustomAgents();
+
+            expect(agents.map(a => a.id)).to.deep.equal(['old']);
+        });
+
+        it('warns once per .prompts scope that contains agents', async () => {
+            service.setCustomAgentDirs(['/a/.agents', '/a/.prompts', '/b/.agents', '/b/.prompts']);
+            fileService.write(agentMd(new URI('file:///a/.prompts'), 'one'), agentFile('One', 'first'));
+            fileService.write(agentMd(new URI('file:///a/.prompts'), 'two'), agentFile('Two', 'second'));
+            fileService.write(agentMd(new URI('file:///b/.prompts'), 'three'), agentFile('Three', 'third'));
+
+            await service.getCustomAgents();
+            await service.getCustomAgents();
+
+            expect(deprecationWarnings()).to.have.lengthOf(2);
+            expect(deprecationWarnings()[0]).to.include('file:///a/.prompts/agents').and.to.include('.agents/agents');
+            expect(deprecationWarnings()[1]).to.include('file:///b/.prompts/agents');
+        });
+
+        it('warns once when custom agents are loaded concurrently', async () => {
+            service.setCustomAgentDirs(['/ws/.agents', '/ws/.prompts']);
+            fileService.write(agentMd(prompts, 'old'), agentFile('Old', 'Old agent'));
+
+            await Promise.all([service.getCustomAgents(), service.getCustomAgents()]);
+
+            expect(deprecationWarnings()).to.have.lengthOf(1);
+        });
+
+        it('warns even if every .prompts agent is shadowed by one in .agents', async () => {
+            service.setCustomAgentDirs(['/ws/.agents', '/ws/.prompts']);
+            fileService.write(agentMd(new URI('file:///ws/.agents'), 'shared'), agentFile('FromAgents', 'agents version'));
+            fileService.write(agentMd(prompts, 'shared'), agentFile('FromPrompts', 'prompts version'));
+
+            await service.getCustomAgents();
+
+            expect(deprecationWarnings()).to.have.lengthOf(1);
+        });
+
+        it('does not warn when .prompts holds no agents', async () => {
+            service.setCustomAgentDirs(['/ws/.agents', '/ws/.prompts']);
+            fileService.write(agentMd(new URI('file:///ws/.agents'), 'foo'), agentFile('Foo', 'Foo agent'));
+            fileService.write(new URI('file:///ws/.prompts/other.prompttemplate'), 'not an agent');
+
+            await service.getCustomAgents();
+
+            expect(deprecationWarnings()).to.be.empty;
+        });
+
+        it('does not offer .prompts as a creation location, even when it holds agents', async () => {
+            service.setCustomAgentDirs(['/ws/.agents', '/ws/.prompts']);
+            // The workspace prompt-templates directory defaults to `.prompts` as well.
+            service.setAdditionalTemplateDirs(['/ws/.prompts']);
+            fileService.write(agentMd(prompts, 'old'), agentFile('Old', 'Old agent'));
+
+            const locations = await service.getCustomAgentsLocations();
+
+            expect(locations.map(l => l.uri.toString())).to.deep.equal([
+                'file:///ws/.agents/agents', 'file:///global/prompt-templates/agents'
+            ]);
+        });
+    });
+
+    describe('legacy customAgents.yml', () => {
+        const legacyAgents = [{ id: 'legacy', name: 'Legacy', description: 'Legacy agent', prompt: 'Legacy prompt', defaultLLM: 'default/universal' }];
+
+        it('does not load agents defined only in a customAgents.yml', async () => {
+            service.setCustomAgentDirs(['/ws/.agents']);
+            fileService.write(new URI('file:///ws/.agents/customAgents.yml'), dump(legacyAgents));
+            fileService.write(agentMd(new URI('file:///ws/.agents'), 'foo'), agentFile('Foo', 'Foo agent'));
+
+            const agents = await service.getCustomAgents();
+
+            expect(agents.map(a => a.id)).to.deep.equal(['foo']);
+        });
+
+        it('warns once per customAgents.yml and writes nothing', async () => {
+            service.setCustomAgentDirs(['/ws/.agents', '/ws/.prompts']);
+            fileService.write(new URI('file:///ws/.agents/customAgents.yml'), dump(legacyAgents));
+            fileService.write(new URI('file:///ws/.prompts/customAgents.yml'), dump(legacyAgents));
+            const filesBefore = new Map(fileService.files);
+
+            await service.getCustomAgents();
+            await service.getCustomAgents();
+
+            const legacyWarnings = warnings.filter(w => w.includes('customAgents.yml'));
+            expect(legacyWarnings).to.have.lengthOf(2);
+            expect(legacyWarnings[0]).to.include('file:///ws/.agents/customAgents.yml');
+            expect(legacyWarnings[1]).to.include('file:///ws/.prompts/customAgents.yml');
+            expect(legacyWarnings[0]).to.include('no longer supported');
+            expect(fileService.files).to.deep.equal(filesBefore);
+        });
+
+        it('warns once when custom agents are loaded concurrently', async () => {
+            service.setCustomAgentDirs(['/ws/.agents']);
+            fileService.write(new URI('file:///ws/.agents/customAgents.yml'), dump(legacyAgents));
+
+            await Promise.all([service.getCustomAgents(), service.getCustomAgents()]);
+
+            expect(warnings.filter(w => w.includes('customAgents.yml'))).to.have.lengthOf(1);
+        });
     });
 });
 
@@ -868,5 +735,488 @@ describe('DefaultPromptFragmentCustomizationService - custom agent change detect
 
     it('ignores unrelated files such as skills', () => {
         expect(service.isAgentChange('file:///ws/.agents/skills/foo/SKILL.md')).to.be.false;
+    });
+});
+
+describe('DefaultPromptFragmentCustomizationService - editing custom agent prompts', () => {
+    before(() => disableJSDOM = enableJSDOM());
+    after(() => disableJSDOM());
+
+    /** Test subclass: skip @postConstruct, pin the scopes and load agent-folder customizations on demand. */
+    class EditTestService extends DefaultPromptFragmentCustomizationService {
+        protected override init(): void { }
+        protected override getTemplatesDirectoryURI(): Promise<URI> {
+            return Promise.resolve(new URI('file:///global/prompt-templates'));
+        }
+        setCustomAgentDirs(paths: string[]): void {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            (this as any).customAgentDirs = new Set(paths);
+        }
+        async loadAgentFolderCustomizations(scope: URI): Promise<void> {
+            await this.processCustomAgentFolders(this.activeCustomizations, new Set(), this.allCustomizations, scope, 2, CustomizationSource.FOLDER);
+        }
+    }
+
+    const agents = new URI('file:///ws/.agents');
+    const prompts = new URI('file:///ws/.prompts');
+    const agentFolder = (scope: URI, id: string): URI => scope.resolve(CUSTOM_AGENTS_DIRECTORY).resolve(id);
+    const agentFile = (name: string): string => `---\nname: ${name}\ndescription: ${name} agent\ndefaultLLM: default/universal\n---\n${name} prompt`;
+
+    let fileService: FakeFileService;
+    let service: EditTestService;
+    let opened: string[];
+    let inMemory: string[];
+
+    beforeEach(() => {
+        fileService = new FakeFileService();
+        service = new EditTestService();
+        opened = [];
+        inMemory = [];
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const internals = service as any;
+        internals.fileService = fileService;
+        internals.logger = { debug(): void { }, info(): void { }, warn(): void { }, error(): void { } };
+        internals.openerService = {
+            getOpener: async () => ({ open: async (uri: URI) => { opened.push(uri.toString()); } })
+        };
+        internals.inMemoryResources = {
+            resolve: (uri: URI) => { throw new Error('not found: ' + uri.toString()); },
+            add: (uri: URI) => { inMemory.push(uri.toString()); return { dispose(): void { } }; }
+        };
+        service.setCustomAgentDirs(['/ws/.agents', '/ws/.prompts']);
+        fileService.write(agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Foo'));
+    });
+
+    it('opens agent.md when the agent prompt has no override', async () => {
+        await service.createBuiltInPromptFragmentCustomization('foo_prompt', 'Foo prompt');
+
+        expect(opened).to.deep.equal([agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME).toString()]);
+        expect(inMemory).to.be.empty;
+    });
+
+    it('opens agent.md from every edit entry point', async () => {
+        await service.createPromptFragmentCustomization('foo_prompt', 'Foo prompt');
+        await service.editBuiltInPromptFragmentCustomization('foo_prompt', 'Foo prompt');
+        await service.editPromptFragmentCustomization('foo_prompt', 'unknown-customization');
+
+        const agentMdUri = agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME).toString();
+        expect(opened).to.deep.equal([agentMdUri, agentMdUri, agentMdUri]);
+        expect(inMemory).to.be.empty;
+    });
+
+    it('opens an existing prompt.prompttemplate override', async () => {
+        const override = agentFolder(agents, 'foo').resolve('prompt.prompttemplate');
+        fileService.write(override, 'overridden');
+
+        await service.createBuiltInPromptFragmentCustomization('foo_prompt', 'Foo prompt');
+
+        expect(opened).to.deep.equal([override.toString()]);
+        expect(inMemory).to.be.empty;
+    });
+
+    it('opens an existing <name>_prompt.prompttemplate override', async () => {
+        const override = agentFolder(agents, 'foo').resolve('Foo_prompt.prompttemplate');
+        fileService.write(override, 'overridden');
+
+        await service.createBuiltInPromptFragmentCustomization('foo_prompt', 'Foo prompt');
+
+        expect(opened).to.deep.equal([override.toString()]);
+    });
+
+    it('keeps opening agent.md under the id-derived prompt id after the agent is renamed', async () => {
+        fileService.write(agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Renamed'));
+
+        await service.createBuiltInPromptFragmentCustomization('foo_prompt', 'Renamed prompt');
+
+        expect(opened).to.deep.equal([agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME).toString()]);
+        expect(inMemory).to.be.empty;
+    });
+
+    it('opens the <name>_prompt.prompttemplate override of the current name after a rename', async () => {
+        fileService.write(agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Renamed'));
+        const override = agentFolder(agents, 'foo').resolve('Renamed_prompt.prompttemplate');
+        fileService.write(override, 'overridden');
+
+        await service.createBuiltInPromptFragmentCustomization('foo_prompt', 'Renamed prompt');
+
+        expect(opened).to.deep.equal([override.toString()]);
+    });
+
+    it('opens the agent.md of the agent in effect when a lower-precedence scope has the same id', async () => {
+        fileService.write(agentFolder(prompts, 'foo').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Foo'));
+
+        await service.createBuiltInPromptFragmentCustomization('foo_prompt', 'Foo prompt');
+
+        expect(opened).to.deep.equal([agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME).toString()]);
+    });
+
+    it('keeps opening an in-memory template for prompts that do not belong to a custom agent', async () => {
+        await service.createBuiltInPromptFragmentCustomization('coder-system', 'built-in prompt');
+
+        const expected = 'file:///global/prompt-templates/coder-system.prompttemplate';
+        expect(inMemory).to.deep.equal([expected]);
+        expect(opened).to.deep.equal([expected]);
+    });
+
+    it('opens the file of a prompt variant', async () => {
+        const variant = agentFolder(agents, 'foo').resolve('concise.prompttemplate');
+        fileService.write(variant, 'concise prompt');
+        await service.loadAgentFolderCustomizations(agents);
+        const [customization] = service.getAllCustomizations('concise');
+
+        await service.editPromptFragmentCustomization('concise', customization.customizationId);
+
+        expect(opened).to.deep.equal([variant.toString()]);
+    });
+
+    describe('openCustomAgentFile', () => {
+        it('opens and returns the agent.md of the agent in effect', async () => {
+            fileService.write(agentFolder(prompts, 'foo').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Foo'));
+            const expected = agentFolder(agents, 'foo').resolve(CUSTOM_AGENT_FILE_NAME).toString();
+
+            const uri = await service.openCustomAgentFile('foo');
+
+            expect(uri?.toString()).to.equal(expected);
+            expect(opened).to.deep.equal([expected]);
+        });
+
+        it('returns undefined and opens nothing for an unknown agent', async () => {
+            const uri = await service.openCustomAgentFile('unknown');
+
+            expect(uri).to.be.undefined;
+            expect(opened).to.be.empty;
+        });
+    });
+});
+
+describe('DefaultPromptFragmentCustomizationService - custom agent prompt overrides', () => {
+    before(() => disableJSDOM = enableJSDOM());
+    after(() => disableJSDOM());
+
+    /** Test subclass: skip @postConstruct, pin the scopes and load agent-folder customizations on demand. */
+    class OverrideTestService extends DefaultPromptFragmentCustomizationService {
+        protected override init(): void { }
+        protected override getTemplatesDirectoryURI(): Promise<URI> {
+            return Promise.resolve(new URI('file:///global/prompt-templates'));
+        }
+        setCustomAgentDirs(paths: string[]): void {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            (this as any).customAgentDirs = new Set(paths);
+        }
+        async loadAgentFolderCustomizations(scope: URI): Promise<void> {
+            await this.processCustomAgentFolders(this.activeCustomizations, this.trackedTemplateURIs, this.allCustomizations, scope, 2, CustomizationSource.FOLDER);
+        }
+        async fireFileChanges(scope: URI, changes: FileChange[]): Promise<void> {
+            await this.handleTemplateDirectoryChanges(new FileChangesEvent(changes), scope, 2, CustomizationSource.FOLDER, true);
+        }
+        addLooseTemplate(uri: URI, fragmentId: string): void {
+            this.addTemplate(this.activeCustomizations, fragmentId, 'loose', uri.toString(), this.allCustomizations, 1, CustomizationSource.CUSTOMIZED);
+        }
+    }
+
+    const agents = new URI('file:///ws/.agents');
+    const prompts = new URI('file:///ws/.prompts');
+    const agentFolder = (scope: URI, id: string): URI => scope.resolve(CUSTOM_AGENTS_DIRECTORY).resolve(id);
+    const header = (name: string): string => `---\nname: ${name}\ndescription: ${name} agent # kept verbatim\ndefaultLLM: default/universal\n---\n`;
+    const agentFile = (name: string): string => `${header(name)}${name} prompt\n`;
+    const fooFolder = agentFolder(agents, 'foo');
+    const fooMd = fooFolder.resolve(CUSTOM_AGENT_FILE_NAME);
+
+    let fileService: FakeFileService;
+    let service: OverrideTestService;
+    let warnings: string[];
+
+    beforeEach(() => {
+        fileService = new FakeFileService();
+        service = new OverrideTestService();
+        warnings = [];
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const internals = service as any;
+        internals.fileService = fileService;
+        internals.logger = { debug(): void { }, info(): void { }, warn(message: string): void { warnings.push(message); }, error(): void { } };
+        service.setCustomAgentDirs(['/ws/.agents', '/ws/.prompts']);
+        fileService.write(fooMd, agentFile('Foo'));
+    });
+
+    describe('detection', () => {
+        it('does not return either override as a prompt variant, but keeps other sibling templates', async () => {
+            fileService.write(fooFolder.resolve('prompt.prompttemplate'), 'override one');
+            fileService.write(fooFolder.resolve('Foo_prompt.prompttemplate'), 'override two');
+            fileService.write(fooFolder.resolve('concise.prompttemplate'), 'concise prompt');
+
+            const [agent] = await service.getCustomAgents();
+
+            expect(agent.promptVariants?.map(v => v.id)).to.deep.equal(['concise']);
+        });
+
+        for (const filename of ['prompt.prompttemplate', 'Foo_prompt.prompttemplate']) {
+            it(`keeps applying ${filename} over the agent prompt until merged`, async () => {
+                fileService.write(fooFolder.resolve(filename), '---\ndescription: override\n---\noverridden prompt');
+
+                await service.loadAgentFolderCustomizations(agents);
+
+                expect(service.getActivePromptFragmentCustomization('foo_prompt')?.template).to.equal('overridden prompt');
+            });
+
+            it(`reports pending overrides for ${filename}`, async () => {
+                fileService.write(fooFolder.resolve(filename), 'overridden');
+
+                expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.true;
+            });
+        }
+
+        it('applies <name>_prompt.prompttemplate of the current name to the id-derived prompt id', async () => {
+            fileService.write(fooMd, agentFile('Renamed'));
+            fileService.write(fooFolder.resolve('Renamed_prompt.prompttemplate'), 'overridden prompt');
+
+            await service.loadAgentFolderCustomizations(agents);
+
+            expect(service.getActivePromptFragmentCustomization('foo_prompt')?.template).to.equal('overridden prompt');
+            expect(service.getActivePromptFragmentCustomization('Renamed_prompt')).to.be.undefined;
+            expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.true;
+        });
+
+        it('keeps the prompt variants when the agent is renamed', async () => {
+            fileService.write(fooFolder.resolve('concise.prompttemplate'), 'concise prompt');
+            fileService.write(fooMd, agentFile('Renamed'));
+
+            const [agent] = await service.getCustomAgents();
+
+            expect(agent.id).to.equal('foo');
+            expect(agent.promptVariants?.map(v => v.id)).to.deep.equal(['concise']);
+        });
+
+        it('reports no pending overrides without override files', async () => {
+            fileService.write(fooFolder.resolve('concise.prompttemplate'), 'concise prompt');
+
+            expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.false;
+        });
+
+        it('does not treat a template named after another agent as an override', async () => {
+            fileService.write(fooFolder.resolve('Bar_prompt.prompttemplate'), 'variant');
+
+            expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.false;
+        });
+
+        it('reports overrides in a lower-precedence scope', async () => {
+            fileService.write(agentFolder(prompts, 'old').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Old'));
+            fileService.write(agentFolder(prompts, 'old').resolve('prompt.prompttemplate'), 'overridden');
+
+            expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.true;
+        });
+    });
+
+    describe('name-based templates outside the agent folder', () => {
+        const globalDir = new URI('file:///global/prompt-templates');
+        const nameBasedWarnings = (): string[] => warnings.filter(w => w.includes('no longer applies'));
+
+        it('warns once per loose <name>_prompt template that no longer applies after the prompt id change', async () => {
+            service.addLooseTemplate(globalDir.resolve('Foo_prompt.prompttemplate'), 'Foo_prompt');
+            service.addLooseTemplate(globalDir.resolve('Foo_prompt_terse.prompttemplate'), 'Foo_prompt_terse');
+
+            await service.getCustomAgents();
+            await service.getCustomAgents();
+
+            expect(nameBasedWarnings()).to.have.lengthOf(2);
+            expect(nameBasedWarnings()[0]).to.include(globalDir.resolve('Foo_prompt.prompttemplate').toString()).and.include('foo_prompt');
+        });
+
+        it('does not warn about templates inside the agent folder', async () => {
+            fileService.write(fooFolder.resolve('Foo_prompt_terse.prompttemplate'), 'terse');
+            await service.loadAgentFolderCustomizations(agents);
+
+            await service.getCustomAgents();
+
+            expect(nameBasedWarnings()).to.be.empty;
+        });
+
+        it('does not warn when the agent name equals its id, since the template still applies', async () => {
+            fileService.write(fooMd, agentFile('foo'));
+            service.addLooseTemplate(globalDir.resolve('foo_prompt.prompttemplate'), 'foo_prompt');
+
+            await service.getCustomAgents();
+
+            expect(nameBasedWarnings()).to.be.empty;
+        });
+
+        it('does not warn about templates of other agents', async () => {
+            service.addLooseTemplate(globalDir.resolve('Bar_prompt.prompttemplate'), 'Bar_prompt');
+
+            await service.getCustomAgents();
+
+            expect(nameBasedWarnings()).to.be.empty;
+        });
+    });
+
+    describe('live updates', () => {
+        let changedFragmentIds: string[];
+
+        beforeEach(() => {
+            changedFragmentIds = [];
+            service.onDidChangePromptFragmentCustomization(ids => changedFragmentIds.push(...ids));
+        });
+
+        it('turns the <old name>_prompt override into a variant when the agent is renamed', async () => {
+            fileService.write(fooFolder.resolve('Foo_prompt.prompttemplate'), 'overridden prompt');
+            await service.loadAgentFolderCustomizations(agents);
+
+            fileService.write(fooMd, agentFile('Renamed'));
+            await service.fireFileChanges(agents, [{ resource: fooMd, type: FileChangeType.UPDATED }]);
+
+            expect(service.getActivePromptFragmentCustomization('foo_prompt')).to.be.undefined;
+            expect(service.getActivePromptFragmentCustomization('Foo_prompt')?.template).to.equal('overridden prompt');
+            expect(changedFragmentIds).to.include.members(['foo_prompt', 'Foo_prompt']);
+        });
+
+        it('turns a variant into the override when the agent is renamed to match it', async () => {
+            fileService.write(fooFolder.resolve('Bar_prompt.prompttemplate'), 'bar prompt');
+            await service.loadAgentFolderCustomizations(agents);
+
+            fileService.write(fooMd, agentFile('Bar'));
+            await service.fireFileChanges(agents, [{ resource: fooMd, type: FileChangeType.UPDATED }]);
+
+            expect(service.getActivePromptFragmentCustomization('foo_prompt')?.template).to.equal('bar prompt');
+            expect(service.getActivePromptFragmentCustomization('Bar_prompt')).to.be.undefined;
+        });
+
+        it('applies prompt.prompttemplate once the agent file is added', async () => {
+            fileService.files.delete(fooMd.toString());
+            fileService.write(fooFolder.resolve('prompt.prompttemplate'), 'overridden prompt');
+            await service.loadAgentFolderCustomizations(agents);
+            expect(service.getActivePromptFragmentCustomization('foo_prompt')).to.be.undefined;
+
+            fileService.write(fooMd, agentFile('Foo'));
+            await service.fireFileChanges(agents, [{ resource: fooMd, type: FileChangeType.ADDED }]);
+
+            expect(service.getActivePromptFragmentCustomization('foo_prompt')?.template).to.equal('overridden prompt');
+        });
+
+        it('keeps the variants of an unchanged agent when its agent.md is saved', async () => {
+            fileService.write(fooFolder.resolve('concise.prompttemplate'), 'concise prompt');
+            await service.loadAgentFolderCustomizations(agents);
+
+            await service.fireFileChanges(agents, [{ resource: fooMd, type: FileChangeType.UPDATED }]);
+
+            expect(service.getActivePromptFragmentCustomization('concise')?.template).to.equal('concise prompt');
+            expect(changedFragmentIds).to.deep.equal([]);
+        });
+    });
+
+    describe('merge', () => {
+        for (const filename of ['prompt.prompttemplate', 'Foo_prompt.prompttemplate']) {
+            it(`replaces the body with ${filename}, keeps the header and backs the override up`, async () => {
+                const override = fooFolder.resolve(filename);
+                const overrideContent = '---\ndescription: override metadata\n---\nmerged prompt\nsecond line';
+                fileService.write(override, overrideContent);
+
+                const reports = await service.mergeCustomAgentPromptOverrides();
+
+                expect(fileService.files.get(fooMd.toString())).to.equal(`${header('Foo')}merged prompt\nsecond line\n`);
+                expect(fileService.files.has(override.toString())).to.be.false;
+                expect(fileService.files.get(override.toString() + '.bak')).to.equal(overrideContent);
+                expect(reports.map(r => ({ scope: r.scope.toString(), merged: r.merged, failed: r.failed })))
+                    .to.deep.equal([{ scope: agents.toString(), merged: 1, failed: 0 }]);
+            });
+        }
+
+        it('reports no pending overrides after merging, and ignores the .bak file', async () => {
+            fileService.write(fooFolder.resolve('prompt.prompttemplate'), 'merged prompt');
+
+            await service.mergeCustomAgentPromptOverrides();
+
+            expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.false;
+            const [agent] = await service.getCustomAgents();
+            expect(agent.prompt).to.equal('merged prompt');
+            expect(agent.promptVariants).to.be.undefined;
+            await service.loadAgentFolderCustomizations(agents);
+            expect(service.getActivePromptFragmentCustomization('foo_prompt')).to.be.undefined;
+        });
+
+        it('counts a failure and changes nothing when an agent has both overrides, since both apply', async () => {
+            fileService.write(fooFolder.resolve('prompt.prompttemplate'), 'one');
+            fileService.write(fooFolder.resolve('Foo_prompt.prompttemplate'), 'two');
+            const filesBefore = new Map(fileService.files);
+
+            const reports = await service.mergeCustomAgentPromptOverrides();
+
+            expect(reports.map(r => ({ merged: r.merged, failed: r.failed }))).to.deep.equal([{ merged: 0, failed: 1 }]);
+            expect(fileService.files).to.deep.equal(filesBefore);
+            expect(warnings.some(w => w.includes('prompt.prompttemplate') && w.includes('Foo_prompt.prompttemplate'))).to.be.true;
+        });
+
+        it('keeps the line endings of a CRLF agent.md', async () => {
+            fileService.write(fooMd, header('Foo').replace(/\n/g, '\r\n') + 'Foo prompt\r\n');
+            fileService.write(fooFolder.resolve('prompt.prompttemplate'), 'line one\nline two');
+
+            await service.mergeCustomAgentPromptOverrides();
+
+            expect(fileService.files.get(fooMd.toString())).to.equal(header('Foo').replace(/\n/g, '\r\n') + 'line one\r\nline two\r\n');
+        });
+
+        it('does not resolve an agent name containing a slash as a path', async () => {
+            fileService.write(fooMd, agentFile('sub/Foo'));
+            fileService.write(fooFolder.resolve('sub').resolve('Foo_prompt.prompttemplate'), 'not an override');
+
+            expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.false;
+        });
+
+        it('reports one entry per scope with overrides', async () => {
+            fileService.write(fooFolder.resolve('prompt.prompttemplate'), 'foo override');
+            fileService.write(agentFolder(prompts, 'old').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Old'));
+            fileService.write(agentFolder(prompts, 'old').resolve('Old_prompt.prompttemplate'), 'old override');
+            fileService.write(agentFolder(prompts, 'clean').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Clean'));
+
+            const reports = await service.mergeCustomAgentPromptOverrides();
+
+            expect(reports.map(r => ({ scope: r.scope.toString(), merged: r.merged, failed: r.failed }))).to.deep.equal([
+                { scope: agents.toString(), merged: 1, failed: 0 },
+                { scope: prompts.toString(), merged: 1, failed: 0 }
+            ]);
+        });
+
+        it('returns no reports when nothing is pending', async () => {
+            expect(await service.mergeCustomAgentPromptOverrides()).to.be.empty;
+        });
+
+        it('counts a failed write, leaves the override in place and goes on with other agents', async () => {
+            const override = fooFolder.resolve('prompt.prompttemplate');
+            fileService.write(override, 'foo override');
+            fileService.write(agentFolder(agents, 'bar').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Bar'));
+            fileService.write(agentFolder(agents, 'bar').resolve('prompt.prompttemplate'), 'bar override');
+            fileService.failing.add(fooMd.toString());
+
+            const reports = await service.mergeCustomAgentPromptOverrides();
+
+            expect(reports.map(r => ({ merged: r.merged, failed: r.failed }))).to.deep.equal([{ merged: 1, failed: 1 }]);
+            expect(fileService.files.get(fooMd.toString())).to.equal(agentFile('Foo'));
+            expect(fileService.files.get(override.toString())).to.equal('foo override');
+            expect(fileService.files.has(override.toString() + '.bak')).to.be.false;
+            expect(warnings.some(w => w.includes(override.toString()))).to.be.true;
+        });
+
+        it('restores agent.md and counts a failure when the override cannot be renamed', async () => {
+            const override = fooFolder.resolve('prompt.prompttemplate');
+            fileService.write(override, 'foo override');
+            fileService.failing.add(override.toString());
+
+            const reports = await service.mergeCustomAgentPromptOverrides();
+
+            expect(reports.map(r => ({ merged: r.merged, failed: r.failed }))).to.deep.equal([{ merged: 0, failed: 1 }]);
+            expect(fileService.files.get(fooMd.toString())).to.equal(agentFile('Foo'));
+            expect(fileService.files.get(override.toString())).to.equal('foo override');
+        });
+
+        it('counts a failure and writes nothing when a backup already exists', async () => {
+            const override = fooFolder.resolve('prompt.prompttemplate');
+            fileService.write(override, 'new override');
+            fileService.write(fooFolder.resolve('prompt.prompttemplate.bak'), 'older backup');
+
+            const reports = await service.mergeCustomAgentPromptOverrides();
+
+            expect(reports.map(r => ({ merged: r.merged, failed: r.failed }))).to.deep.equal([{ merged: 0, failed: 1 }]);
+            expect(fileService.files.get(fooMd.toString())).to.equal(agentFile('Foo'));
+            expect(fileService.files.get(override.toString())).to.equal('new override');
+            expect(fileService.files.get(fooFolder.resolve('prompt.prompttemplate.bak').toString())).to.equal('older backup');
+        });
     });
 });
