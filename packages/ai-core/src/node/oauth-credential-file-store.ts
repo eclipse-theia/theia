@@ -23,6 +23,22 @@ import { inject, injectable } from '@theia/core/shared/inversify';
 
 export const OAuthCredentialFileStore = Symbol('OAuthCredentialFileStore');
 
+const PROFILE_RELOCATION_GUIDANCE = 'Alternatively, set THEIA_CONFIG_DIR to a private profile directory outside the workspace and restart the backend.';
+
+const safeDiagnostics = new WeakMap<object, string>();
+
+class OAuthCredentialFileStoreError extends Error {
+    constructor(message: string) {
+        super(message);
+        safeDiagnostics.set(this, message);
+    }
+}
+
+/** Returns backend log guidance only for errors created by the built-in path safety checks. */
+export function getOAuthCredentialFileStoreDiagnostic(error: unknown): string | undefined {
+    return typeof error === 'object' && error ? safeDiagnostics.get(error) : undefined;
+}
+
 /** Backend-only storage of serialized JSON records, one private file per service. */
 export interface OAuthCredentialFileStore {
     read(service: string): Promise<string | undefined>;
@@ -41,8 +57,13 @@ export class OAuthCredentialFileStoreImpl implements OAuthCredentialFileStore {
             await this.checkDirectory(directory);
             const file = path.join(directory, this.fileName(service));
             const stat = await fs.lstat(file);
-            if (!stat.isFile() || (process.platform !== 'win32' && (stat.mode & 0o077) !== 0)) {
-                throw new Error('OAuth credentials must be stored in a private regular file.');
+            if (!stat.isFile()) {
+                throw new OAuthCredentialFileStoreError(`Unsafe OAuth credential file ${JSON.stringify(file)}: expected a regular file, not a symbolic link or other entry. `
+                    + `Move the entry aside without following links and sign in again. ${PROFILE_RELOCATION_GUIDANCE}`);
+            }
+            if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) {
+                throw new OAuthCredentialFileStoreError(`Unsafe OAuth credential file ${JSON.stringify(file)}: group or other users have access. `
+                    + `Set the file permissions to 0600. ${PROFILE_RELOCATION_GUIDANCE}`);
             }
             return await fs.readFile(file, 'utf8');
         } catch (error) {
@@ -55,7 +76,14 @@ export class OAuthCredentialFileStoreImpl implements OAuthCredentialFileStore {
 
     async write(service: string, json: string): Promise<void> {
         const directory = await this.directory();
-        await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+        try {
+            await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+        } catch (error) {
+            // An existing non-directory entry can prevent mkdir from reaching the safety check below.
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+                throw error;
+            }
+        }
         await this.checkDirectory(directory);
         const temporary = path.join(directory, `.tmp-${randomUUID()}`);
         const file = await fs.open(temporary, 'wx', 0o600);
@@ -91,8 +119,13 @@ export class OAuthCredentialFileStoreImpl implements OAuthCredentialFileStore {
 
     protected async checkDirectory(directory: string): Promise<void> {
         const stat = await fs.lstat(directory);
-        if (!stat.isDirectory() || (process.platform !== 'win32' && (stat.mode & 0o077) !== 0)) {
-            throw new Error('The OAuth credentials directory must be private and must not be a symbolic link.');
+        if (!stat.isDirectory()) {
+            throw new OAuthCredentialFileStoreError(`Unsafe OAuth credentials directory ${JSON.stringify(directory)}: expected a directory, not a symbolic link or other entry. `
+                + `Move the entry aside without following links and sign in again. ${PROFILE_RELOCATION_GUIDANCE}`);
+        }
+        if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) {
+            throw new OAuthCredentialFileStoreError(`Unsafe OAuth credentials directory ${JSON.stringify(directory)}: group or other users have access. `
+                + `Set the directory permissions to 0700. ${PROFILE_RELOCATION_GUIDANCE}`);
         }
     }
 

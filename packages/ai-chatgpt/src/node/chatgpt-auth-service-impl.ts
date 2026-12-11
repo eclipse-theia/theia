@@ -18,7 +18,7 @@
 import http from 'http';
 import { randomUUID } from 'crypto';
 import { Disposable, Emitter, Event, ILogger } from '@theia/core';
-import { OAuthCredentialFileStore } from '@theia/ai-core/lib/node/oauth-credential-file-store';
+import { getOAuthCredentialFileStoreDiagnostic, OAuthCredentialFileStore } from '@theia/ai-core/lib/node/oauth-credential-file-store';
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { createProxyFetch, getProxyUrl } from '@theia/ai-core/lib/node';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
@@ -617,7 +617,10 @@ export class ChatGptAuthServiceImpl implements ChatGptBackendAuthSession {
             if (stored && !loaded) {
                 this.logger.warn('Ignoring incompatible or malformed stored ChatGPT credentials.');
             }
-        } catch {
+        } catch (error) {
+            // Custom credential stores may include credential contents in their errors.
+            this.logger.error(getOAuthCredentialFileStoreDiagnostic(error)
+                ?? 'Could not read stored ChatGPT credentials. Check the credential store configuration and permissions.');
             throw new Error('Could not load the ChatGPT session.');
         }
         this.session = loaded ?? { version: 1 };
