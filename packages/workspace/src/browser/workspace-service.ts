@@ -253,6 +253,14 @@ export class WorkspaceService implements FrontendApplicationContribution, Worksp
         window.location.hash = encodeURI(workspacePath);
     }
 
+    /**
+     * The URL fragment that names the given workspace: what {@link setURLFragment} sets `window.location.hash` to
+     * for the workspace of this window. Empty without a workspace.
+     */
+    toURLFragment(workspace: FileStat | undefined): string {
+        return workspace ? encodeURI(this.getWorkspacePath(workspace.resource)) : '';
+    }
+
     protected getWorkspacePath(resource: URI): string {
         return resource.authority
             ? `//${resource.authority}${resource.path.toString()}`

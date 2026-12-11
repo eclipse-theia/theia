@@ -169,6 +169,19 @@ Use `BundledResourceProvider.resolveExternalPath(path)` for any other bundled fi
 
 If you worked around the ripgrep problem by overriding the `@vscode/ripgrep` replacement in your own esbuild configuration, that override is no longer needed.
 
+### v1.79.0
+
+#### Start-up skeleton in the generated page [#18206](https://github.com/eclipse-theia/theia/pull/18206)
+
+The generated `index.html` of an application without a `preloadTemplate` now paints before the frontend bundle and stylesheet have loaded: critical styles are inlined, `bundle.css` is preloaded rather than linked, so that it blocks neither the first paint nor the inline script, and the generated `index.js` waits for it before the application starts. The default loading indicator is an inline SVG instead of an icon-font glyph, and an inline script draws a skeleton of the workbench parts of the last session (title bar, activity bar, side bars, panel, status bar in the colours and sizes of that session) from a record that `StartupSkeletonContribution` of `@theia/core` keeps in `localStorage` under `theia.startupSkeleton`, per workspace where the URL names one (`theia.startupSkeleton:<hash>`).
+
+What changes for adopters:
+
+- Applications that configure a `preloadTemplate` are unchanged: their page links `bundle.css` as before and renders their template without the skeleton and without inline styles or scripts, and the icon-font spinner of `@theia/core`'s stylesheet still applies to it.
+- Applications that styled the default indicator through `.theia-preload::after` should style `.theia-preload-spinner` instead.
+- `FrontendGenerator.compileIndexHead` gets the stylesheet part of the head from the new `compileIndexStylesheet`. An override that calls `super.compileIndexHead` needs no change. An override that builds the whole head keeps the `bundle.css` link that it emits: its page paints once the stylesheet has loaded, as before, with the new indicator and the skeleton, which `@theia/core`'s stylesheet styles as well. To paint before that, emit `this.compileIndexStylesheet(frontendModules)` in place of the link.
+- The page of an application without a `preloadTemplate` now has inline code: a `<style>`, a `<script>`, and the `onload` and `onerror` attributes of the stylesheet link. Under a `Content-Security-Policy` that forbids inline styles or scripts the application still starts, because `index.js` applies the stylesheet where the attributes are blocked, but the page is unstyled and without a skeleton until then, and the browser reports the blocked code. Either allow the `<style>` and the `<script>` by their hashes, and the attributes with `'unsafe-hashes'` unless their reports are acceptable, or keep the page free of inline code: override `compileIndexStylesheet` to return `<link rel="stylesheet" href="./bundle.css">` and `compileIndexSkeletonScript` to return an empty string.
+
 ### v1.78.0
 
 #### LSP upgraded to `vscode-languageserver-protocol` 3.18.7
