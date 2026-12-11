@@ -16,9 +16,13 @@
 
 /* eslint-disable @stylistic/indent */
 
+import { DefaultTheme } from '@theia/application-package/lib/application-props';
 import { EOL } from 'os';
 import { AbstractGenerator, GeneratorOptions } from './abstract-generator';
 import { existsSync, readFileSync } from 'fs';
+
+/** The width and height of the default loading indicator of the page, in CSS pixels. */
+const PRELOAD_SPINNER_SIZE = 72;
 
 export class FrontendGenerator extends AbstractGenerator {
 
@@ -47,6 +51,13 @@ export class FrontendGenerator extends AbstractGenerator {
     }
 
     protected async compileIndexHtml(frontendModules: Map<string, string>): Promise<string> {
+        const template = this.compileIndexPreload(frontendModules);
+        // No element for an empty script: the page can then do without inline code, see `compileIndexStylesheet`.
+        const skeletonScript = template ? '' : this.compileIndexSkeletonScript();
+        const preload = template
+            ? `<div class="theia-preload">${template}</div>`
+            : `<div class="theia-preload theia-preload-default">${this.compileIndexSpinner()}</div>${skeletonScript && `
+    <script type="text/javascript">${skeletonScript}</script>`}`;
         return `<!DOCTYPE html>
 <html lang="en">
 
@@ -54,7 +65,7 @@ export class FrontendGenerator extends AbstractGenerator {
 </head>
 
 <body>
-    <div class="theia-preload">${this.compileIndexPreload(frontendModules)}</div>
+    ${preload}
     <script type="text/javascript" src="./bundle.js" charset="utf-8"></script>
 </body>
 
@@ -66,8 +77,132 @@ export class FrontendGenerator extends AbstractGenerator {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <link rel="stylesheet" href="./bundle.css">
+  ${this.compileIndexStylesheet(frontendModules)}
   <title>${this.pck.props.frontend.config.applicationName}</title>`;
+    }
+
+    /**
+     * How the page loads `bundle.css`. With a preload template, which may rely on the stylesheet, it is linked
+     * as before and blocks the first paint. Otherwise it is preloaded, after the styles that the page needs
+     * until then, see {@link compileIndexCriticalCss}.
+     * An application whose Content-Security-Policy forbids inline code can return the link alone, and an empty
+     * string from {@link compileIndexSkeletonScript}: the stylesheet of `@theia/core` styles the loading indicator too.
+     */
+    protected compileIndexStylesheet(frontendModules: Map<string, string>): string {
+        if (this.compileIndexPreload(frontendModules)) {
+            return '<link rel="stylesheet" href="./bundle.css">';
+        }
+        return `<style>${this.compileIndexCriticalCss()}</style>
+  <link rel="preload" as="style" href="./bundle.css" data-theia-stylesheet onload="this.onload=null;this.rel='stylesheet'"
+    onerror="if(this.rel==='stylesheet')this.setAttribute('data-theia-stylesheet-failed','')">`;
+    }
+
+    /**
+     * The styles the page needs before `bundle.css` has loaded: the page background and the loading
+     * indicator. The stylesheet, which carries the icon font, is preloaded rather than linked, so that
+     * neither the first paint nor the inline skeleton script waits for it; the generated `index.js`
+     * waits for it before the application starts.
+     * The stylesheet of `@theia/core` has the same `.theia-preload` rules, for a page that does not get these
+     * styles: one whose head links the stylesheet instead, or whose Content-Security-Policy blocks inline styles.
+     * A change to a rule here has to be made there as well.
+     */
+    protected compileIndexCriticalCss(): string {
+        return `
+    html, body { margin: 0; height: 100%; background: var(--theia-editor-background, ${DefaultTheme.defaultBackgroundColor(true)}); }
+    @media (prefers-color-scheme: light) { html, body { background: var(--theia-editor-background, ${DefaultTheme.defaultBackgroundColor(false)}); } }
+    .theia-preload { position: absolute; top: 0; left: 0; right: 0; bottom: 0; z-index: 50000; background: var(--theia-editor-background); }
+    .theia-preload { display: flex; justify-content: center; align-items: center; transition: opacity 0.15s; }
+    .theia-preload.theia-hidden { opacity: 0; pointer-events: none; }
+    .theia-preload-spinner { width: ${PRELOAD_SPINNER_SIZE}px; height: ${PRELOAD_SPINNER_SIZE}px; color: #777; animation: theia-preload-rotate 1s linear infinite; }
+    @keyframes theia-preload-rotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    .theia-preload-skeleton { position: absolute; top: 0; left: 0; right: 0; bottom: 0; }
+    .theia-preload-skeleton > div { position: absolute; }
+    .theia-preload-skeleton-editor { display: flex; justify-content: center; align-items: center; }
+  `;
+    }
+
+    /**
+     * The default loading indicator: an inline SVG that does not depend on the icon font. Its size attributes
+     * keep it in shape where its styles do not apply, as under a Content-Security-Policy that blocks inline
+     * styles until `bundle.css` has loaded.
+     */
+    protected compileIndexSpinner(): string {
+        return `<svg class="theia-preload-spinner" viewBox="0 0 16 16" width="${PRELOAD_SPINNER_SIZE}" height="${PRELOAD_SPINNER_SIZE}" aria-hidden="true">`
+            + '<path fill="currentColor" d="M13.917 7A6.002 6.002 0 0 0 2.083 7H1.071a7.002 7.002 0 0 1 13.858 0h-1.012z"/></svg>';
+    }
+
+    /**
+     * Draws the workbench skeleton of the last session, stored by `StartupSkeletonContribution` of `@theia/core`
+     * under the `theia.startupSkeleton` key, suffixed with the workspace hash of the URL where there is one,
+     * in place of the spinner, and applies the last background colour (`theme.background`, as the theme
+     * preload contribution does later) before the bundle runs.
+     * The storage keys and the record version are those of `StartupSkeleton` and `DEFAULT_BACKGROUND_COLOR_STORAGE_KEY`
+     * in `@theia/core`.
+     * The script sets styles as properties of the elements and not as `style` attributes, which a
+     * Content-Security-Policy without `'unsafe-inline'` styles blocks even where it allows the script by its hash.
+     */
+    protected compileIndexSkeletonScript(): string {
+        return `
+    (function () {
+        try {
+            var storage = window.localStorage;
+            var key = 'theia.startupSkeleton';
+            var record = JSON.parse((location.hash && storage.getItem(key + ':' + location.hash)) || storage.getItem(key) || 'null');
+            var colors = record && record.version === 1 && record.colors || {};
+            var layout = record && record.version === 1 && record.layout;
+            var background = storage.getItem('theme.background')
+                || (window.matchMedia('(prefers-color-scheme: dark)').matches
+                    ? '${DefaultTheme.defaultBackgroundColor(true)}' : '${DefaultTheme.defaultBackgroundColor(false)}');
+            document.documentElement.style.setProperty('--theia-editor-background', background);
+            var preload = document.querySelector('.theia-preload.theia-preload-default');
+            if (!preload || !layout) {
+                return;
+            }
+            var skeleton = document.createElement('div');
+            skeleton.className = 'theia-preload-skeleton';
+            function place(bounds) {
+                var div = document.createElement('div');
+                for (var side in bounds) {
+                    div.style[side] = bounds[side] + 'px';
+                }
+                skeleton.appendChild(div);
+                return div;
+            }
+            function part(color, bounds) {
+                if (typeof color === 'string') {
+                    place(bounds).style.background = color;
+                }
+            }
+            var width = window.innerWidth, height = window.innerHeight;
+            var top = layout.top || 0, status = layout.statusBar || 0;
+            var leftBar = layout.leftBar || 0, left = layout.left || 0, rightBar = layout.rightBar || 0, right = layout.right || 0;
+            // The panel stays below the title bar, also in a window that is smaller than the one of the last session.
+            var bottom = Math.max(0, Math.min(layout.bottom || 0, height - top - status));
+            if (top) { part(colors.titleBar, { top: 0, left: 0, right: 0, height: top }); }
+            if (status) { part(colors.statusBar, { bottom: 0, left: 0, right: 0, height: status }); }
+            if (leftBar) { part(colors.activityBar, { top: top, bottom: status, left: 0, width: leftBar }); }
+            if (left) { part(colors.sideBar, { top: top, bottom: status, left: leftBar, width: left }); }
+            if (rightBar) { part(colors.activityBar, { top: top, bottom: status, right: 0, width: rightBar }); }
+            if (right) { part(colors.sideBar, { top: top, bottom: status, right: rightBar, width: right }); }
+            if (bottom) { part(colors.panel, { bottom: status, left: leftBar + left, right: rightBar + right, height: bottom }); }
+            // Keep the spinner, centered in the editor area of the skeleton. Where the panel or the side bars
+            // leave the editor area no room for the spinner, it is centered over them as well.
+            var tall = height - top - status - bottom >= ${PRELOAD_SPINNER_SIZE};
+            var wide = width - leftBar - left - rightBar - right >= ${PRELOAD_SPINNER_SIZE};
+            var editorArea = place({
+                top: top, bottom: status + (tall ? bottom : 0), left: wide ? leftBar + left : 0, right: wide ? rightBar + right : 0
+            });
+            editorArea.className = 'theia-preload-skeleton-editor';
+            var spinner = preload.querySelector('.theia-preload-spinner');
+            if (spinner) {
+                editorArea.appendChild(spinner);
+            }
+            preload.replaceChildren(skeleton);
+        } catch (error) {
+            // No skeleton: the spinner stays.
+        }
+    })();
+  `;
     }
 
     /**
@@ -98,6 +233,40 @@ self.MonacoEnvironment = {
 function load(container, jsModule) {
     return Promise.resolve(jsModule)
         .then(containerModule => container.load(containerModule.default));
+}
+
+/**
+ * The page preloads its stylesheet instead of linking it, so that it paints its loading indicator or skeleton
+ * without waiting for it. The application must not start before the stylesheet applies, though.
+ */
+function stylesheetLoaded() {
+    const link = document.querySelector('link[data-theia-stylesheet]');
+    if (!link) {
+        return Promise.resolve();
+    }
+    if (link.rel !== 'stylesheet') {
+        // Not applied yet (or preloading is unsupported): apply it now, the preload is reused if there is one.
+        link.rel = 'stylesheet';
+    }
+    return new Promise(resolve => {
+        const failed = () => {
+            reportError('Failed to load the stylesheet.');
+            resolve();
+        };
+        const settle = () => {
+            if (link.sheet) {
+                resolve();
+            } else if (link.hasAttribute('data-theia-stylesheet-failed')) {
+                // It failed before this script ran, so no more events follow.
+                failed();
+            } else {
+                // The preload finished but the stylesheet is not applied yet; its own load event follows.
+                link.addEventListener('load', settle, { once: true });
+            }
+        };
+        link.addEventListener('error', failed, { once: true });
+        settle();
+    });
 }
 
 function reportError(message, reason) {
@@ -185,6 +354,8 @@ ${Array.from(frontendModules.values(), jsModulePath => `\
         MonacoInit.init(container);
         `)};
         ${this.emitStartupLog('modules loaded')}
+        await stylesheetLoaded();
+        ${this.emitStartupLog('stylesheet loaded')}
         await start();
     } catch (reason) {
         console.error('Failed to start the frontend application.');

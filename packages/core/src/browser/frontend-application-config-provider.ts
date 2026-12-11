@@ -16,6 +16,7 @@
 
 import { FrontendApplicationConfig, deepmerge } from '@theia/application-package/lib/application-props';
 
+/** The script of the generated page reads the same key, see `FrontendGenerator.compileIndexSkeletonScript`. */
 export const DEFAULT_BACKGROUND_COLOR_STORAGE_KEY = 'theme.background';
 
 export class FrontendApplicationConfigProvider {
