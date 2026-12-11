@@ -269,8 +269,19 @@ export class TerminalManagerWidget extends BaseWidget implements StatefulWidget,
     toggleTreeVisibility(): void {
         if (this.treeWidget.isHidden) {
             this.treeWidget.show();
-            this.setPanelSizes();
+            // Re-apply the last requested sizes instead of the defaults so the tree keeps its width;
+            // falls back to the defaults if no sizes were requested yet.
+            this.setPanelSizes(this.requestedPanelSizes);
         } else {
+            // Record the current sizes (which may have been changed by dragging the splitter)
+            // so they can be restored when the tree is shown again.
+            const currentSizes = this.pageAndTreeLayout?.relativeSizes();
+            if (currentSizes) {
+                const treeViewLocation = this.terminalManagerPreferences.get('terminal.grouping.treeViewLocation');
+                this.requestedPanelSizes = treeViewLocation === 'left'
+                    ? { tree: currentSizes[0], terminal: currentSizes[1] }
+                    : { terminal: currentSizes[0], tree: currentSizes[1] };
+            }
             this.treeWidget.hide();
         }
     }
@@ -307,7 +318,9 @@ export class TerminalManagerWidget extends BaseWidget implements StatefulWidget,
         widgetsInDesiredOrder.forEach((widget, index) => {
             this.pageAndTreeLayout?.insertWidget(index, widget);
         });
-        this.setPanelSizes(relativeSizes);
+        // Keep sizes already requested (e.g. from a restored state) instead of resetting to the
+        // defaults; fall back to the passed sizes, or the defaults if neither is available.
+        this.setPanelSizes(this.requestedPanelSizes ?? relativeSizes);
     }
 
     protected override onAfterAttach(msg: Message): void {
