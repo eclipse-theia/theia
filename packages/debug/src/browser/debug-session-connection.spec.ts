@@ -80,8 +80,16 @@ class ScriptedDebugChannel implements DebugChannel {
         this.messageHandler = cb;
     }
 
+    protected closeHandler: (code: number, reason: string) => void = () => { };
+    onClose(cb: (code: number, reason: string) => void): void {
+        this.closeHandler = cb;
+    }
+
+    fireClose(): void {
+        this.closeHandler(0, '');
+    }
+
     onError(): void { }
-    onClose(): void { }
     close(): void { }
 }
 
@@ -170,6 +178,28 @@ describe('DebugSessionConnection', () => {
             channel.receive(output('3'));
             await timeout(0);
             expect(log).to.deep.equal(['1', '2', '3']);
+        });
+
+        it('handles the messages that arrive with the close before it closes', async () => {
+            const channel = new ScriptedDebugChannel();
+            const connection = new DebugSessionConnection('test', async () => channel, undefined);
+            const log: string[] = [];
+            connection.on('output', event => log.push(`output ${event.body.output}`));
+            connection.on('terminated', () => log.push('terminated'));
+            connection.onDidClose(() => log.push('closed'));
+            channel.onSend = request => {
+                // The last messages of the adapter and the close arrive in one task.
+                channel.receive(output('last line'));
+                channel.receive({ type: 'event', seq: 0, event: 'terminated' } as DebugProtocol.TerminatedEvent);
+                const response: DebugProtocol.DisconnectResponse = { type: 'response', seq: 0, request_seq: request.seq, command: request.command, success: true };
+                channel.receive(response);
+                channel.fireClose();
+            };
+            const result = await connection.sendRequest('disconnect', {});
+            expect(result.success).to.be.true;
+            await timeout(0);
+            expect(log).to.deep.equal(['output last line', 'terminated', 'closed']);
+            expect(connection.closed).to.be.true;
         });
     });
 });

@@ -175,11 +175,20 @@ export class DebugSessionConnection implements Disposable {
         const connection = await connectionFactory(this.sessionId);
         connection.onClose(() => {
             this.isClosed = true;
-            this.cancelPendingRequests();
-            this.onDidCloseEmitter.fire();
+            if (this.processingMessageQueue) {
+                // handle the messages that arrived before the close first
+                this.closeAfterMessageQueue = true;
+            } else {
+                this.handleClose();
+            }
         });
         connection.onMessage(data => this.handleMessage(data));
         return connection;
+    }
+
+    protected handleClose(): void {
+        this.cancelPendingRequests();
+        this.onDidCloseEmitter.fire();
     }
 
     protected allThreadsContinued = true;
@@ -266,6 +275,8 @@ export class DebugSessionConnection implements Disposable {
     /** The messages of the debug adapter that are not dispatched yet, in the order they arrived. */
     protected readonly messageQueue: DebugProtocol.ProtocolMessage[] = [];
     protected processingMessageQueue = false;
+    /** Whether the channel closed while messages were queued, so that the close is handled after them. */
+    protected closeAfterMessageQueue = false;
 
     protected handleMessage(data: string): void {
         const message: DebugProtocol.ProtocolMessage = JSON.parse(data);
@@ -307,6 +318,10 @@ export class DebugSessionConnection implements Disposable {
             }
         } finally {
             this.processingMessageQueue = false;
+            if (this.closeAfterMessageQueue) {
+                this.closeAfterMessageQueue = false;
+                this.handleClose();
+            }
         }
     }
 
