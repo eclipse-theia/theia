@@ -2486,7 +2486,12 @@ export class CommonFrontendContribution implements FrontendApplicationContributi
             },
             {
                 id: 'button.separator',
-                defaults: Color.transparent('button.foreground', .4),
+                defaults: {
+                    dark: Color.transparent('button.foreground', .4),
+                    light: Color.transparent('button.foreground', .4),
+                    hcDark: 'contrastBorder',
+                    hcLight: 'contrastBorder'
+                },
                 description: 'Button separator color.'
             },
             {

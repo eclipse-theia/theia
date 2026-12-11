@@ -23,6 +23,7 @@ import * as paths from 'path';
 import * as theia from '@theia/plugin';
 import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
 import { Event, Emitter } from '@theia/core/lib/common/event';
+import { Deferred } from '@theia/core/lib/common/promise-util';
 import { CancellationToken } from '@theia/core/lib/common/cancellation';
 import {
     WorkspaceExt,
@@ -80,6 +81,10 @@ export class WorkspaceExtImpl implements WorkspaceExt {
     public readonly onDidGrantWorkspaceTrust: Event<void> = this.didGrantWorkspaceTrustEmitter.event;
     private didChangeWorkspaceTrustEmitter = new Emitter<boolean>();
     public readonly onDidChangeWorkspaceTrust: Event<boolean> = this.didChangeWorkspaceTrustEmitter.event;
+    private didChangeWorkspaceTrustedFoldersEmitter = new Emitter<void>();
+    public readonly onDidChangeWorkspaceTrustedFolders: Event<void> = this.didChangeWorkspaceTrustedFoldersEmitter.event;
+    /** Resolves to the trust state of the workspace once it is known. */
+    private readonly resolvedTrust = new Deferred<boolean>();
 
     private canonicalUriProviders = new Map<string, theia.CanonicalUriProvider>();
 
@@ -495,13 +500,34 @@ export class WorkspaceExtImpl implements WorkspaceExt {
         return this.proxy.$requestWorkspaceTrust(options);
     }
 
+    /**
+     * Theia trusts the workspace as a whole, not single folders: a resource is trusted if the workspace is trusted.
+     * Unlike {@link trusted}, this does not request workspace trust while the trust state is not known yet, but waits for it.
+     */
+    isResourceTrusted(_resource: theia.Uri): Promise<boolean> {
+        return this._trusted !== undefined ? Promise.resolve(this._trusted) : this.resolvedTrust.promise;
+    }
+
+    /**
+     * Theia trusts the workspace as a whole, not single folders: requests trust for the workspace.
+     */
+    requestResourceTrust(options: theia.ResourceTrustRequestOptions): Promise<boolean | undefined> {
+        return this.requestWorkspaceTrust({ message: options.message });
+    }
+
     $onWorkspaceTrustChanged(trust: boolean | undefined): void {
         const wasTrusted = this._trusted;
         this._trusted = trust;
 
+        if (trust !== undefined) {
+            this.resolvedTrust.resolve(trust);
+        }
+
         // Fire onDidChangeWorkspaceTrust if value actually changed
         if (wasTrusted !== trust && trust !== undefined) {
             this.didChangeWorkspaceTrustEmitter.fire(trust);
+            // The workspace is the only trusted folder, so its trust changing changes the trusted folders
+            this.didChangeWorkspaceTrustedFoldersEmitter.fire();
         }
 
         // Fire onDidGrantWorkspaceTrust when transitioning from untrusted to trusted

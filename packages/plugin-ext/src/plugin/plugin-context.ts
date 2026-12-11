@@ -709,6 +709,18 @@ export function createAPIFactory(
                 return terminalExt.registerTerminalObserver(observer);
             },
 
+            /** @stubbed LinkPresentation */
+            linkPresentationRules: [],
+            /** @stubbed LinkPresentation */
+            onDidChangeLinkPresentationRules: Event.None,
+            /** @stubbed LinkPresentation */
+            createLinkPresentationWatcher(id: string, resource: theia.Uri): theia.LinkPresentationWatcher {
+                throw new Error(`No link presentation provider '${id}' is available for ${resource.toString()}.`);
+            },
+            /** @stubbed LinkPresentation */
+            registerLinkPresentationProvider(id: string, provider: theia.LinkPresentationProvider): theia.Disposable {
+                return Disposable.NULL;
+            },
             /** @stubbed ShareProvider */
             registerShareProvider: () => Disposable.NULL,
             /** @stubbed Terminal Shell Ingration */
@@ -917,6 +929,15 @@ export function createAPIFactory(
             get onDidGrantWorkspaceTrust(): theia.Event<void> {
                 return workspaceExt.onDidGrantWorkspaceTrust;
             },
+            get onDidChangeWorkspaceTrustedFolders(): theia.Event<void> {
+                return workspaceExt.onDidChangeWorkspaceTrustedFolders;
+            },
+            isResourceTrusted(resource: theia.Uri): Promise<boolean> {
+                return workspaceExt.isResourceTrusted(resource);
+            },
+            requestResourceTrust(options: theia.ResourceTrustRequestOptions): Promise<boolean | undefined> {
+                return workspaceExt.requestResourceTrust(options);
+            },
             get onDidChangeWorkspaceTrust(): theia.Event<boolean> {
                 return workspaceExt.onDidChangeWorkspaceTrust;
             },
@@ -967,6 +988,10 @@ export function createAPIFactory(
                 return terminalExt.onDidChangeShell;
             },
             get uiKind(): theia.UIKind { return envExt.uiKind; },
+            /** @stubbed EnvIsConnectionMetered */
+            isMeteredConnection: false,
+            /** @stubbed EnvIsConnectionMetered */
+            onDidChangeMeteredConnection: Event.None,
             clipboard,
             getEnvVariable(envVarName: string): PromiseLike<string | undefined> {
                 return envExt.getEnvVariable(envVarName);
@@ -1384,6 +1409,10 @@ export function createAPIFactory(
                     dispose() { },
                     onDidReceiveFeedback: (listener, thisArgs?, disposables?) => Event.None(listener, thisArgs, disposables)
                 };
+            },
+            /** @stubbed ChatOutputRenderer */
+            registerChatOutputRenderer(viewType: string, renderer: theia.ChatOutputRenderer): Disposable {
+                return Disposable.NULL;
             }
         };
 
