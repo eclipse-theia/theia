@@ -81,6 +81,7 @@ export interface SecondaryWindowService {
     /**
      * Moves the given widget from the given secondary window back to the application shell.
      * The secondary window is closed once it does not contain any widgets anymore.
+     * The widget is updated once it has been added to the shell, so that it can react to the move.
      */
     restoreWidget(widget: Widget, secondaryWindow: Window, shell: ApplicationShell): Promise<void>;
 

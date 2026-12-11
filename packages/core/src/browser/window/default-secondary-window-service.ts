@@ -245,6 +245,8 @@ export class DefaultSecondaryWindowService implements SecondaryWindowService {
             widget.previousArea = undefined;
         }
         await shell.addWidget(widget, { area });
+        // rerender, like when the widget is moved to a secondary window, so that the widget can react to the move
+        widget.update();
         // Don't wait for the widget to accept focus: while the secondary window is being closed, the main window may not
         // have focus yet, so waiting would delay closing the window until the activation times out.
         shell.activateWidget(widget.id);
