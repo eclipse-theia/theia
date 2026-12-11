@@ -38,6 +38,13 @@ import { FileQuickPickItem, QuickFileSelectService } from './quick-file-select-s
 
 disableJSDOM();
 
+/** Exposes the protected comparator of the service. */
+class TestQuickFileSelectService extends QuickFileSelectService {
+    compare(left: FileQuickPickItem, right: FileQuickPickItem, fileFilter: string): number {
+        return this.compareItems(left, right, fileFilter);
+    }
+}
+
 before(() => {
     disableJSDOM = enableJSDOM();
 });
@@ -171,6 +178,57 @@ describe('QuickFileSelectService', () => {
 
             const nonMatching = await recentFileUris('nested');
             expect(nonMatching).to.not.contain(nestedFile);
+        });
+    });
+
+    describe('#compareItems', () => {
+
+        const comparator = new TestQuickFileSelectService();
+
+        const item = (relativePath: string): FileQuickPickItem => {
+            const uri = new URI('file:///project/' + relativePath);
+            return { label: uri.path.base, uri };
+        };
+
+        /** Checks the comparator pairwise, so that a failure names the candidate that ranks wrongly. */
+        const expectRanksFirst = (query: string, expected: string, others: string[]): void => {
+            const expectedItem = item(expected);
+            for (const other of others) {
+                const otherItem = item(other);
+                expect(comparator.compare(expectedItem, otherItem, query), `'${expected}' before '${other}'`).to.be.lessThan(0);
+                expect(comparator.compare(otherItem, expectedItem, query), `'${other}' after '${expected}'`).to.be.greaterThan(0);
+            }
+        };
+
+        it('ranks the exact match of a full path query first', () => {
+            const query = 'packages/plugin-ext/src/main/browser/webview/webview.ts';
+            expectRanksFirst(query, query, [
+                'packages/plugin-ext/src/main/browser/webview/webview-context-keys.ts',
+                'packages/plugin-ext/src/main/browser/webview/webview-environment.ts',
+                'packages/plugin-ext/src/main/browser/webview/webview-frontend-preference-contribution.ts',
+                'packages/plugin-ext/src/main/electron-browser/webview/electron-webview-widget-factory.ts'
+            ]);
+        });
+
+        it('ranks the exact match of a partial path query first', () => {
+            expectRanksFirst('webview/webview.ts', 'packages/plugin-ext/src/main/browser/webview/webview.ts', [
+                'packages/plugin-ext/src/main/browser/webview/webview-environment.ts',
+                'packages/plugin-ext/src/main/electron-browser/webview/electron-webview-widget-factory.ts'
+            ]);
+        });
+
+        it('ranks the exact match of a file name query first', () => {
+            expectRanksFirst('webview.ts', 'src/webview.ts', [
+                'src/webview-environment.ts',
+                'src/electron-webview.ts.map'
+            ]);
+        });
+
+        it('ranks a match at the start of the file name before a later match', () => {
+            expectRanksFirst('webview', 'src/webview.ts', [
+                'src/cell-output-webview.ts',
+                'src/electron-webview-widget-factory.ts'
+            ]);
         });
     });
 });

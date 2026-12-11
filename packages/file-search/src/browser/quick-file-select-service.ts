@@ -221,17 +221,34 @@ export class QuickFileSelectService {
         const querySplit = query.split(WHITESPACE_QUERY_SEPARATOR);
         const queryJoin = querySplit.join('');
 
+        /**
+         * Compare the position of the query in two strings: an earlier match ranks first, a string without a match ranks last.
+         */
+        function compareByMatchIndex(l: string, r: string): number {
+            const leftIndex = l.toLowerCase().indexOf(query);
+            const rightIndex = r.toLowerCase().indexOf(query);
+            if (leftIndex === rightIndex) {
+                return 0;
+            }
+            if (leftIndex === -1) {
+                return 1;
+            }
+            if (rightIndex === -1) {
+                return -1;
+            }
+            return leftIndex - rightIndex;
+        }
+
         const compareByLabelScore = (l: FileQuickPickItem, r: FileQuickPickItem) => score(r.label) - score(l.label);
-        const compareByLabelIndex = (l: FileQuickPickItem, r: FileQuickPickItem) =>
-            r.label.toLowerCase().indexOf(query) - l.label.toLowerCase().indexOf(query);
+        const compareByLabelIndex = (l: FileQuickPickItem, r: FileQuickPickItem) => compareByMatchIndex(l.label, r.label);
         const compareByLabel = (l: FileQuickPickItem, r: FileQuickPickItem) => l.label.localeCompare(r.label);
 
         const compareByPathScore = (l: FileQuickPickItem, r: FileQuickPickItem) => score(r.uri.path.toString()) - score(l.uri.path.toString());
-        const compareByPathIndex = (l: FileQuickPickItem, r: FileQuickPickItem) =>
-            r.uri.path.toString().toLowerCase().indexOf(query) - l.uri.path.toString().toLowerCase().indexOf(query);
+        const compareByPathIndex = (l: FileQuickPickItem, r: FileQuickPickItem) => compareByMatchIndex(l.uri.path.toString(), r.uri.path.toString());
         const compareByPathLabel = (l: FileQuickPickItem, r: FileQuickPickItem) => l.uri.path.toString().localeCompare(r.uri.path.toString());
 
-        return compareWithDiscriminators(left, right, compareByLabelScore, compareByLabelIndex, compareByLabel, compareByPathScore, compareByPathIndex, compareByPathLabel);
+        // The path score comes right after the label score, so that a query matching only the path, e.g. a full path, is not decided by the alphabetical label order.
+        return compareWithDiscriminators(left, right, compareByLabelScore, compareByPathScore, compareByLabelIndex, compareByLabel, compareByPathIndex, compareByPathLabel);
     }
 
     private toItem(lookFor: string, uriOrString: URI | string, onSelect?: ((item: FileQuickPickItem) => void) | undefined): FileQuickPickItem {
