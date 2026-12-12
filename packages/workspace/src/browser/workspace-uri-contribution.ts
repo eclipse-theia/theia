@@ -84,15 +84,29 @@ export class WorkspaceUriLabelProviderContribution extends DefaultUriLabelProvid
 
     /**
      * Names a workspace root by its unique name (see {@link WorkspaceService.getRootNames}), so that
-     * roots sharing a folder name can be told apart, e.g. `alice/app` and `bob/app`.
+     * roots sharing a folder name can be told apart, e.g. `alice/app` and `bob/app`,
+     * appending any `workspaceSuffix` from a matching resource label formatter.
      */
     override getName(element: URI | URIIconReference | FileStat): string | undefined {
         const uri = this.getUri(element);
         const rootName = uri && this.workspaceService.getRootName(uri);
         if (rootName) {
-            return rootName;
+            return this.appendWorkspaceSuffix(rootName, uri);
         }
-        return super.getName(this.asURIIconReference(element));
+        const name = super.getName(this.asURIIconReference(element));
+        if (name && uri && this.workspaceVariable.getWorkspaceRootUri(uri)?.isEqual(uri)) {
+            return this.appendWorkspaceSuffix(name, uri);
+        }
+        return name;
+    }
+
+    /**
+     * Appends the `workspaceSuffix` from the matching resource label formatting, if defined.
+     */
+    protected appendWorkspaceSuffix(label: string, uri: URI): string {
+        const formatting = this.findFormatting(uri);
+        const suffix = formatting && typeof formatting.workspaceSuffix === 'string' ? formatting.workspaceSuffix : undefined;
+        return suffix ? `${label} [${suffix}]` : label;
     }
 
     /**
