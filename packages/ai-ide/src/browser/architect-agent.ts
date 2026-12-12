@@ -42,7 +42,7 @@ export class ArchitectAgent extends AbstractModeAwareChatAgent {
     id = ArchitectAgentId;
     languageModelRequirements: LanguageModelRequirement[] = [{
         purpose: 'chat',
-        identifier: 'default/code',
+        identifier: 'default/plan',
     }];
     protected defaultLanguageModelPurpose: string = 'chat';
     override iconClass: string = 'codicon codicon-map';

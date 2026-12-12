@@ -36,6 +36,16 @@ export class DefaultLanguageModelAliasRegistry implements LanguageModelAliasRegi
             description: nls.localize('theia/ai/core/defaultModelAliases/code/description', 'Optimized for code understanding and generation tasks.')
         },
         {
+            id: 'default/plan',
+            defaultModelIds: [
+                'anthropic/claude-opus-5-5',
+                'openai/gpt-6.2-sol',
+                'google/gemini-4-neon'
+            ],
+            description: nls.localize('theia/ai/core/defaultModelAliases/plan/description',
+                'Optimized for planning and architecture tasks, such as analyzing a code base and designing an implementation plan.')
+        },
+        {
             id: 'default/universal',
             defaultModelIds: [
                 'anthropic/claude-opus-5-5',
