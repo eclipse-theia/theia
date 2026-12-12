@@ -90,6 +90,46 @@ describe('OllamaModel - tool result images', () => {
     });
 });
 
+describe('OllamaModel - tool result images and model capabilities', () => {
+    const toolMessage: Message = {
+        role: 'tool',
+        content: 'Tool call getImage returned: generated image\n[image attached]',
+        images: ['aGVsbG8=']
+    };
+
+    async function sentMessages(capabilities: string[]): Promise<Message[]> {
+        const chatRequests: { messages: Message[] }[] = [];
+        const ollama = {
+            show: async () => ({ capabilities }),
+            chat: async (chatRequest: { messages: Message[] }) => {
+                chatRequests.push(chatRequest);
+                return {
+                    async *[Symbol.asyncIterator](): AsyncGenerator<unknown> {
+                        yield { created_at: new Date(), done: true, done_reason: 'stop', message: { role: 'assistant', content: 'done' } };
+                    },
+                    abort: () => undefined
+                };
+            }
+        } as unknown as Ollama;
+
+        const response = await createModel().callHandleStreamingRequest(ollama, [{ role: 'user', content: 'get an image' }, toolMessage]);
+        for await (const _part of response.stream) { /* drain */ }
+        expect(chatRequests).to.have.length(1);
+        return chatRequests[0].messages;
+    }
+
+    it('should send the tool result images to models with the vision capability', async () => {
+        const messages = await sentMessages(['completion', 'tools', 'vision']);
+        expect(messages[1]).to.deep.equal(toolMessage);
+    });
+
+    it('should send only the placeholder text to models without the vision capability', async () => {
+        const messages = await sentMessages(['completion', 'tools']);
+        expect(messages[1].content).to.equal('Tool call getImage returned: generated image\n[image attached]');
+        expect(messages[1].images).to.equal(undefined);
+    });
+});
+
 describe('OllamaModel - mergeConsecutiveAssistantMessages', () => {
     const model = createModel();
 

@@ -445,6 +445,68 @@ describe('OpenAiResponseApiUtils', () => {
         )).to.equal(true);
     });
 
+    it('sends only the placeholder text as function output in the tool loop when the model does not accept images', async () => {
+        const streams = [
+            [
+                ...outputItemEvents({ id: 'item-1', call_id: 'call-1', type: 'function_call', name: 'getImage', arguments: '{}' }, 0),
+                { type: 'response.completed', response: {} }
+            ],
+            [
+                { type: 'response.output_text.delta', delta: 'done' },
+                { type: 'response.completed', response: {} }
+            ]
+        ];
+        const streamRequests: Record<string, unknown>[] = [];
+        const openai = {
+            responses: {
+                create: async (responseRequest: Record<string, unknown>) => {
+                    streamRequests.push(responseRequest);
+                    return toStream(streams.shift() ?? []);
+                }
+            }
+        };
+        const request: UserRequest = {
+            sessionId: 'session-1',
+            requestId: 'request-1',
+            messages: [{ actor: 'user', type: 'text', text: 'hello' }],
+            tools: [{
+                id: 'getImage',
+                name: 'getImage',
+                parameters: { type: 'object', properties: {} },
+                handler: async () => ({
+                    content: [
+                        { type: 'text', text: 'generated image' },
+                        { type: 'image', base64data: 'aGVsbG8=', mimeType: 'image/png' }
+                    ]
+                })
+            }]
+        };
+
+        const response = await utils.handleRequest(
+            openai as never,
+            request,
+            {},
+            'llama-3.3-70b-instruct',
+            new OpenAiModelUtils(),
+            'developer',
+            'custom/llama',
+            true,
+            undefined,
+            false
+        );
+        if ('stream' in response) {
+            for await (const _part of response.stream) { /* drain */ }
+        }
+
+        expect(streamRequests).to.have.length(2);
+        const secondInput = streamRequests[1].input as Array<Record<string, unknown>>;
+        expect(secondInput.find(item => item.type === 'function_call_output')).to.deep.equal({
+            type: 'function_call_output',
+            call_id: 'call-1',
+            output: 'generated image\n[image attached]'
+        });
+    });
+
     it('preserves reasoning and web search items for the next function-tool iteration', async () => {
         const reasoningItem = { id: 'rs-1', type: 'reasoning', summary: [], encrypted_content: 'encrypted-reasoning' };
         const searchCall = {

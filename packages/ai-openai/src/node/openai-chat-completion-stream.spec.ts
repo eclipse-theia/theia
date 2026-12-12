@@ -143,6 +143,7 @@ function makeIterator(
         settings: overrides.settings ?? {},
         tools: 'tools' in overrides ? overrides.tools : [{ type: 'function', function: { name: 'a' } } as any],
         maxRetries: overrides.maxRetries ?? 0,
+        imageInputSupport: overrides.imageInputSupport,
         cancellationToken: overrides.cancellationToken
     };
     const container = new Container();
@@ -391,6 +392,49 @@ describe('ChatCompletionStreamingAsyncIterator', () => {
         expect(toolMessage.role).to.equal('tool');
         expect(toolMessage.tool_call_id).to.equal('call-a');
         expect(toolMessage.content).to.equal('a-result');
+    });
+
+    describe('tool result images', () => {
+        const imageToolRequest = (): UserRequest => ({
+            sessionId: 'session',
+            requestId: 'request',
+            messages: [{ actor: 'user', type: 'text', text: 'hi' }],
+            tools: [toolRequest('a', async () => ({
+                content: [
+                    { type: 'text', text: 'generated image' },
+                    { type: 'image', base64data: 'aGVsbG8=', mimeType: 'image/png' }
+                ]
+            }))]
+        });
+
+        it('sends the images in a user message after the tool message', async () => {
+            const openai = fakeOpenAi([
+                new FakeStream([toolChunk(0, 'call-a', 'a', '{}')]),
+                new FakeStream([textChunk('done')])
+            ]);
+
+            await drain(makeIterator(openai, { request: imageToolRequest() }));
+
+            const secondTurnMessages = openai.calls[1].messages;
+            expect(secondTurnMessages.slice(-2)).to.deep.equal([
+                { role: 'tool', tool_call_id: 'call-a', content: 'generated image\n[image attached]' },
+                { role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,aGVsbG8=' } }] }
+            ]);
+        });
+
+        it('sends only the placeholder text when the model does not accept images', async () => {
+            const openai = fakeOpenAi([
+                new FakeStream([toolChunk(0, 'call-a', 'a', '{}')]),
+                new FakeStream([textChunk('done')])
+            ]);
+
+            await drain(makeIterator(openai, { request: imageToolRequest(), imageInputSupport: false }));
+
+            const secondTurnMessages = openai.calls[1].messages;
+            expect(secondTurnMessages[secondTurnMessages.length - 1]).to.deep.equal(
+                { role: 'tool', tool_call_id: 'call-a', content: 'generated image\n[image attached]' }
+            );
+        });
     });
 
     it('surfaces a tool error and still appends a tool message so the model can continue', async () => {

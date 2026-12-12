@@ -174,10 +174,14 @@ export class OllamaModel implements LanguageModel {
         cancellation?: CancellationToken,
         reasoning?: ReasoningSettings
     ): Promise<LanguageModelStreamResponse> {
-        const supportsThinking = await this.checkThinkingSupport(ollama, chatRequest.model);
+        const [supportsThinking, supportsVision] = await Promise.all([
+            this.checkThinkingSupport(ollama, chatRequest.model),
+            this.checkVisionSupport(ollama, chatRequest.model)
+        ]);
         const thinkParam = supportsThinking ? this.getThinkingParameter(reasoning, chatRequest.model) : false;
         const responseStream = await ollama.chat({
             ...chatRequest,
+            messages: supportsVision ? chatRequest.messages : this.removeToolResultImages(chatRequest.messages),
             stream: true,
             think: thinkParam
         });
@@ -282,6 +286,28 @@ export class OllamaModel implements LanguageModel {
         return result?.capabilities?.includes('thinking') || false;
     }
 
+    /**
+     * Check if the Ollama model accepts images.
+     *
+     * Use the Ollama 'show' request to get information about the model, so we can check the capabilities for the 'vision' capability.
+     *
+     * @param ollama The Ollama client instance.
+     * @param model The name of the Ollama model.
+     * @returns A boolean indicating whether the Ollama model accepts images.
+     */
+    protected async checkVisionSupport(ollama: Ollama, model: string): Promise<boolean> {
+        const result = await ollama.show({ model });
+        return result?.capabilities?.includes('vision') || false;
+    }
+
+    /**
+     * Removes the images from the tool messages, for models that do not accept images.
+     * The tool messages keep the `[image attached]` placeholder text.
+     */
+    protected removeToolResultImages(messages: Message[]): Message[] {
+        return messages.map(message => message.role === 'tool' && message.images ? { ...message, images: undefined } : message);
+    }
+
     protected getThinkingParameter(reasoning: ReasoningSettings | undefined, model: string): boolean | 'low' | 'medium' | 'high' {
         return ollamaThinkParamFor(reasoning?.level, this.requiresEffortLevel(model));
     }
@@ -329,9 +355,13 @@ export class OllamaModel implements LanguageModel {
             // even though we have a non-streaming request, we still use the streaming version for two reasons:
             // 1. we can abort the stream if the request is cancelled instead of having to wait for the entire response
             // 2. we can use think: true so the Ollama API separates thinking from content and we can filter out the thoughts in the response
-            const supportsThinking = await this.checkThinkingSupport(ollama, chatRequest.model);
+            const [supportsThinking, supportsVision] = await Promise.all([
+                this.checkThinkingSupport(ollama, chatRequest.model),
+                this.checkVisionSupport(ollama, chatRequest.model)
+            ]);
             const thinkParam = supportsThinking ? this.getThinkingParameter(reasoning, chatRequest.model) : false;
-            const responseStream = await ollama.chat({ ...chatRequest, stream: true, think: thinkParam });
+            const messages = supportsVision ? chatRequest.messages : this.removeToolResultImages(chatRequest.messages);
+            const responseStream = await ollama.chat({ ...chatRequest, messages, stream: true, think: thinkParam });
             cancellation?.onCancellationRequested(() => {
                 responseStream.abort();
             });
