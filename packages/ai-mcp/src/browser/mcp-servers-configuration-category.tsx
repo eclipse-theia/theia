@@ -358,7 +358,7 @@ export class McpServersConfigurationCategory extends CollectionCategoryRenderer 
             {remote && this.renderKeyValueField(nls.localizeByDefault('Headers'), server.headers ?? {},
                 lines => this.updateServer(server, { headers: lines }))}
             {oauth && this.renderOAuthFields(server, oauth)}
-            {this.renderToggleField(nls.localize('theia/ai/mcpConfiguration/autostart', 'Autostart'), server.autostart ?? false,
+            {this.renderToggleField(nls.localize('theia/ai/mcpConfiguration/autostart', 'Autostart'), server.autostart ?? true,
                 value => this.updateServer(server, { autostart: value }))}
             {this.renderToggleField(nls.localize('theia/ai/mcpConfiguration/deferLoading', 'Defer tool loading'), server.deferLoading ?? false,
                 value => this.updateServer(server, { deferLoading: value }))}

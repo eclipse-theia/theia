@@ -30,7 +30,7 @@ import 'reflect-metadata';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { Container } from '@theia/core/shared/inversify';
-import { MessageService, PreferenceService, ProgressMessage, ILogger } from '@theia/core';
+import { Emitter, MessageService, PreferenceService, ProgressMessage, ILogger } from '@theia/core';
 import { McpFrontendApplicationContribution } from './mcp-frontend-application-contribution.js';
 import {
     MCPFrontendNotificationService, MCPFrontendService, MCPOAuthFrontendDelegate, MCPServerDescription, MCPServerManager, MCPServersPreference, MCPServerStatus
@@ -48,6 +48,7 @@ type TestableContribution = McpFrontendApplicationContribution & {
     handleServerChanges(newServers: any): Promise<void>;
     prevServers: Map<string, MCPServerDescription>;
     blockedUntrustedServers: Set<string>;
+    startPreviouslyBlockedServers(): Promise<void>;
 };
 
 interface MockFrontendMCPService {
@@ -89,10 +90,14 @@ describe('McpFrontendApplicationContribution', () => {
     let mockFrontendMCPService: MockFrontendMCPService;
     let mockManager: MockMCPServerManager;
     let aiConfigurationReady: Deferred<void>;
+    let mcpServersUpdated: Emitter<void>;
+    let workspaceTrusted: boolean;
 
     beforeEach(() => {
         const container = new Container();
         aiConfigurationReady = new Deferred();
+        mcpServersUpdated = new Emitter<void>();
+        workspaceTrusted = true;
 
         mockFrontendMCPService = {
             startServer: sinon.stub().resolves(),
@@ -132,7 +137,7 @@ describe('McpFrontendApplicationContribution', () => {
         };
 
         const mockWorkspaceTrustService = {
-            getWorkspaceTrust: sinon.stub().resolves(true),
+            getWorkspaceTrust: sinon.stub().callsFake(async () => workspaceTrusted),
             onDidChangeWorkspaceTrust: sinon.stub().returns({ dispose: () => { } }),
             refreshRestrictedModeIndicator: sinon.stub(),
         };
@@ -161,8 +166,8 @@ describe('McpFrontendApplicationContribution', () => {
             getCallbackUrl: () => Promise.resolve('')
         } as unknown as MCPOAuthFrontendDelegate);
         container.bind(MCPFrontendNotificationService).toConstantValue({
-            onDidUpdateMCPServers: () => ({ dispose: () => { } }),
-            didUpdateMCPServers: () => { /* not used */ }
+            onDidUpdateMCPServers: mcpServersUpdated.event,
+            didUpdateMCPServers: () => mcpServersUpdated.fire()
         } as unknown as MCPFrontendNotificationService);
 
         contribution = container.get<McpFrontendApplicationContribution>(McpFrontendApplicationContribution) as TestableContribution;
@@ -183,6 +188,81 @@ describe('McpFrontendApplicationContribution', () => {
             await new Promise(resolve => setTimeout(resolve));
             expect(mockManager.addOrUpdateServer.calledOnce).to.be.true;
             expect(mockManager.addOrUpdateServer.firstCall.args[0].name).to.equal('test-server');
+        });
+    });
+
+    describe('autostart of servers registered in code', () => {
+
+        const flush = () => new Promise(resolve => setTimeout(resolve));
+
+        /** Makes the manager know the configured `test-server` and the given servers registered in code. */
+        function registerInCode(...descriptions: MCPServerDescription[]): void {
+            const configured: MCPServerDescription = { name: 'test-server', command: 'node', args: ['server.js'], autostart: false };
+            const all = [configured, ...descriptions];
+            mockFrontendMCPService.getServerNames.resolves(all.map(description => description.name));
+            mockFrontendMCPService.getServerDescription.callsFake(async (name: string) => all.find(description => description.name === name));
+        }
+
+        function startedServerNames(): string[] {
+            return mockFrontendMCPService.startServer.getCalls().map(call => call.args[0]);
+        }
+
+        it('starts servers registered in code unless they set autostart to false', async () => {
+            registerInCode(
+                { name: 'no-autostart-flag', command: 'node' },
+                { name: 'autostart-true', serverUrl: 'https://mcp.example.com/mcp', autostart: true },
+                { name: 'autostart-false', command: 'node', autostart: false }
+            );
+
+            contribution.onStart();
+            aiConfigurationReady.resolve();
+            await flush();
+
+            expect(startedServerNames()).to.have.members(['no-autostart-flag', 'autostart-true']);
+        });
+
+        it('starts a server that is registered in code after the start-up', async () => {
+            registerInCode();
+            contribution.onStart();
+            aiConfigurationReady.resolve();
+            await flush();
+            expect(startedServerNames()).to.deep.equal([]);
+
+            registerInCode({ name: 'late-server', command: 'node' });
+            mcpServersUpdated.fire();
+            await flush();
+
+            expect(startedServerNames()).to.deep.equal(['late-server']);
+        });
+
+        it('starts a server registered in code only once, so a server that the user stops stays stopped', async () => {
+            registerInCode({ name: 'code-server', command: 'node' });
+            contribution.onStart();
+            aiConfigurationReady.resolve();
+            await flush();
+
+            // The server reports status changes, and the user stops it. It is not in the started list.
+            mcpServersUpdated.fire();
+            mcpServersUpdated.fire();
+            await flush();
+
+            expect(startedServerNames()).to.deep.equal(['code-server']);
+        });
+
+        it('blocks the autostart of a server registered in code in an untrusted workspace until trust is given', async () => {
+            workspaceTrusted = false;
+            registerInCode({ name: 'code-server', command: 'node' });
+            contribution.onStart();
+            aiConfigurationReady.resolve();
+            await flush();
+
+            expect(startedServerNames()).to.deep.equal([]);
+            expect(Array.from(contribution.blockedUntrustedServers)).to.deep.equal(['code-server']);
+
+            workspaceTrusted = true;
+            await contribution.startPreviouslyBlockedServers();
+
+            expect(startedServerNames()).to.deep.equal(['code-server']);
         });
     });
 
@@ -301,6 +381,8 @@ describe('McpFrontendApplicationContribution workspace-trust handlers', () => {
         // 'no description' and skips the OAuth-required notification.
         postStartStatus?: Record<string, MCPServerStatus | undefined>;
         prevServers?: MCPServerDescription[];
+        // Servers registered in code: known to the manager, but not in the preferences.
+        codeServers?: MCPServerDescription[];
         blockedServers?: string[];
         onStop?: (name: string) => void;
         onStart?: (name: string) => void;
@@ -348,7 +430,7 @@ describe('McpFrontendApplicationContribution workspace-trust handlers', () => {
             // Returns the prev description merged with the test-configured post-start status so the
             // contribution's AuthenticationRequired check can fire when configured.
             getServerDescription: async name => {
-                const baseDescription = prev.get(name);
+                const baseDescription = prev.get(name) ?? options.codeServers?.find(description => description.name === name);
                 if (!baseDescription) {
                     return undefined;
                 }
@@ -398,6 +480,20 @@ describe('McpFrontendApplicationContribution workspace-trust handlers', () => {
             // Only the running autostart server is queued for restart on re-trust.
             expect(contribution.getBlockedServers()).to.deep.equal(['running-autostart']);
             expect(contribution.refreshCalls).to.equal(1);
+        });
+
+        it('tracks a running server registered in code as blocked when it does not disable autostart', async () => {
+            const contribution = createContribution({
+                runningServers: ['code-autostart', 'code-manual'],
+                codeServers: [
+                    { name: 'code-autostart', command: 'node' },
+                    { name: 'code-manual', command: 'node', autostart: false }
+                ]
+            });
+
+            await contribution.testStopAllServers();
+
+            expect(contribution.getBlockedServers()).to.deep.equal(['code-autostart']);
         });
 
         it('does nothing when no servers are running', async () => {
