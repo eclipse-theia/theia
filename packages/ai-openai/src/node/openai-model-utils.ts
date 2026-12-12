@@ -100,12 +100,14 @@ export class OpenAiModelUtils {
      * @param messages the list of messages to process.
      * @param developerMessageSettings how system and developer messages are handled during processing.
      * @param model the OpenAI model identifier. Currently not used, but allows subclasses to implement model-specific behavior.
+     * @param imageInputSupport whether the model accepts images. When `false`, images returned by tools are not sent.
      * @returns an array of messages formatted for the OpenAI API.
      */
     processMessages(
         messages: LanguageModelMessage[],
         developerMessageSettings: DeveloperMessageSettings,
-        model?: string
+        model?: string,
+        imageInputSupport: boolean = true
     ): ChatCompletionMessageParam[] {
         const processed = this.processSystemMessages(messages, developerMessageSettings);
         // 'server_tool_use' and 'compaction' replay markers can appear when switching providers within a session;
@@ -126,7 +128,7 @@ export class OpenAiModelUtils {
                 flushImages();
             }
             converted.push(this.toOpenAIMessage(message, developerMessageSettings));
-            if (LanguageModelMessage.isToolResultMessage(message)) {
+            if (imageInputSupport && LanguageModelMessage.isToolResultMessage(message)) {
                 pendingImages.push(...getToolCallImageResults(message.content));
             }
         }

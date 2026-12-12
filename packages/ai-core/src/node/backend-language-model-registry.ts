@@ -66,6 +66,7 @@ export class BackendLanguageModelRegistryImpl extends DefaultLanguageModelRegist
             reasoningSupport: model.reasoningSupport,
             serverTools: model.serverTools,
             serverSideCompactionSupport: model.serverSideCompactionSupport,
+            imageInputSupport: model.imageInputSupport,
         };
     }
 }

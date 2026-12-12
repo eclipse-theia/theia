@@ -289,6 +289,25 @@ describe('OpenAiModelUtils - processMessages', () => {
                 }
             ]);
         });
+
+        it('should send only the placeholder text when the model does not accept images', () => {
+            const messages: LanguageModelMessage[] = [{
+                actor: 'user',
+                type: 'tool_result',
+                name: 'getImage',
+                tool_use_id: 'call_image',
+                content: {
+                    content: [
+                        { type: 'text', text: 'generated image' },
+                        { type: 'image', base64data: 'aGVsbG8=', mimeType: 'image/png' }
+                    ]
+                }
+            }];
+
+            expect(utils.processMessages(messages, 'developer', 'llama-3.3-70b-instruct', false)).to.deep.equal([
+                { role: 'tool', tool_call_id: 'call_image', content: 'generated image\n[image attached]' }
+            ]);
+        });
     });
 
     describe('compaction messages', () => {
@@ -501,6 +520,28 @@ describe('OpenAiModelUtils - processMessagesForResponseApi', () => {
                     { type: 'input_text', text: 'generated image\n[image attached]' },
                     { type: 'input_image', image_url: 'data:image/png;base64,aGVsbG8=' }
                 ]
+            }]);
+        });
+
+        it('should send only the placeholder text as function output when the model does not accept images', () => {
+            const messages: LanguageModelMessage[] = [{
+                actor: 'user',
+                type: 'tool_result',
+                name: 'getImage',
+                tool_use_id: 'call_image',
+                content: {
+                    content: [
+                        { type: 'text', text: 'generated image' },
+                        { type: 'image', base64data: 'aGVsbG8=', mimeType: 'image/png' }
+                    ]
+                }
+            }];
+
+            const result = responseUtils.processMessages(messages, 'developer', 'llama-3.3-70b-instruct', false);
+            expect(result.input).to.deep.equal([{
+                type: 'function_call_output',
+                call_id: 'call_image',
+                output: 'generated image\n[image attached]'
             }]);
         });
     });

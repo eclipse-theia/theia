@@ -116,6 +116,8 @@ on the machine running Theia. Use the environment variable `OPENAI_API_KEY` to s
             \n\
             - specify `supportsStructuredOutput: false` to indicate that structured output shall not be used.\
             \n\
+            - specify `supportsImageInput: false` for models that do not accept images. Images returned by tools are then not sent to the model.\
+            \n\
             - specify `enableStreaming: false` to indicate that streaming shall not be used.\
             \n\
             - specify `useResponseApi: true` to use the newer OpenAI Response API instead of the Chat Completion API (requires compatible endpoint).\
@@ -172,6 +174,11 @@ on the machine running Theia. Use the environment variable `OPENAI_API_KEY` to s
                         type: 'boolean',
                         title: nls.localize('theia/ai/openai/customEndpoints/supportsStructuredOutput/title',
                             'Indicates whether the model supports structured output. `true` by default.'),
+                    },
+                    supportsImageInput: {
+                        type: 'boolean',
+                        title: nls.localize('theia/ai/openai/customEndpoints/supportsImageInput/title',
+                            'Indicates whether the model accepts image input. When `false`, images returned by tools are not sent to the model. `true` by default.'),
                     },
                     enableStreaming: {
                         type: 'boolean',

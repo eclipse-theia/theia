@@ -120,6 +120,7 @@ export class OpenAiFrontendApplicationContribution extends DiscoveringProviderCo
                 model.apiVersion === newModel.apiVersion &&
                 model.developerMessageSettings === newModel.developerMessageSettings &&
                 model.supportsStructuredOutput === newModel.supportsStructuredOutput &&
+                model.supportsImageInput === newModel.supportsImageInput &&
                 model.enableStreaming === newModel.enableStreaming &&
                 model.useResponseApi === newModel.useResponseApi &&
                 model.serverSideCompactionEnabledByDefault === newModel.serverSideCompactionEnabledByDefault &&
@@ -193,6 +194,7 @@ export class OpenAiFrontendApplicationContribution extends DiscoveringProviderCo
                     apiVersion: typeof pref.apiVersion === 'string' || pref.apiVersion === true ? pref.apiVersion : undefined,
                     developerMessageSettings: pref.developerMessageSettings,
                     supportsStructuredOutput: pref.supportsStructuredOutput,
+                    supportsImageInput: pref.supportsImageInput,
                     enableStreaming: pref.enableStreaming,
                     maxRetries: pref.maxRetries ?? maxRetries,
                     useResponseApi: pref.useResponseApi ?? false,
