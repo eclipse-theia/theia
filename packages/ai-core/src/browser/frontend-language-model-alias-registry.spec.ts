@@ -77,6 +77,22 @@ describe('DefaultLanguageModelAliasRegistry', () => {
         expect(changes).to.equal(1);
     });
 
+    it('provides the default/plan alias with default models', () => {
+        const plan = registry.getAliases().find(alias => alias.id === 'default/plan');
+
+        expect(plan).to.not.be.undefined;
+        expect(plan!.description).to.not.be.empty;
+        expect(registry.resolveAlias('default/plan')).to.not.be.empty;
+    });
+
+    it('resolves default/plan to its selected model, independent of default/code', () => {
+        configuration.stored = { 'default/plan': { selectedModel: 'test/plan-model' } };
+        configuration.fireChange();
+
+        expect(registry.resolveAlias('default/plan')).to.deep.equal(['test/plan-model']);
+        expect(registry.resolveAlias('default/code')).to.not.deep.equal(['test/plan-model']);
+    });
+
     it('fires once for its own write', () => {
         registry.selectModelForAlias('default/code', 'test/model');
 
