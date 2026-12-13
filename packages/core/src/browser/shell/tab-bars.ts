@@ -39,7 +39,7 @@ import { SelectComponent } from '../widgets/select-component.js';
 import { createElement } from 'react';
 import { PreviewableWidget } from '../widgets/previewable-widget.js';
 import { EnhancedPreviewWidget } from '../widgets/enhanced-preview-widget.js';
-import { isContextMenuEvent } from '../browser.js';
+import { isContextMenuEvent, isHTMLElement } from '../browser.js';
 import { NativeTabDragService } from './native-tab-drag-service.js';
 import { TabDropHelper } from './tab-drop-helper.js';
 import { ContextKeyService } from '../context-key-service.js';
@@ -677,13 +677,14 @@ export class TabBarRenderer extends TabBar.Renderer {
     };
 
     protected handleContextMenuEvent = (event: MouseEvent) => {
-        if (this.contextMenuRenderer && this.contextMenuPath && event.currentTarget instanceof HTMLElement) {
+        const tabNode = event.currentTarget ?? undefined;
+        if (this.contextMenuRenderer && this.contextMenuPath && isHTMLElement(tabNode)) {
             event.stopPropagation();
             event.preventDefault();
             let widget: Widget | undefined = undefined;
             if (this.tabBar) {
                 const titleIndex = Array.from(this.tabBar.contentNode.getElementsByClassName('lm-TabBar-tab'))
-                    .findIndex(node => node.contains(event.currentTarget as HTMLElement));
+                    .findIndex(node => node.contains(tabNode));
                 if (titleIndex !== -1) {
                     widget = this.tabBar.titles[titleIndex].owner;
                 }
@@ -699,7 +700,7 @@ export class TabBarRenderer extends TabBar.Renderer {
                 menuPath: this.contextMenuPath!,
                 anchor: event,
                 args: [event],
-                context: event.currentTarget,
+                context: tabNode,
                 contextKeyService: contextKeyServiceOverlay,
                 // We'd like to wait until the command triggered by the context menu has been run, but this should let it get through the preamble, at least.
                 onHide: () => setTimeout(() => { if (this.selectionService) { this.selectionService.selection = oldSelection; } })

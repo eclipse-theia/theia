@@ -23,7 +23,7 @@ import {
 import { Message } from '@lumino/messaging';
 import { Drag } from '@lumino/dragdrop';
 import { RecursivePartial, Event as CommonEvent, DisposableCollection, Disposable, environment, isObject, UntitledResourceResolver, UNTITLED_SCHEME } from '../../common/index.js';
-import { animationFrame } from '../browser.js';
+import { animationFrame, isHTMLElement } from '../browser.js';
 import { Saveable, SaveableWidget, SaveOptions } from '../saveable.js';
 import { StatusBarImpl, StatusBarEntry, StatusBarAlignment } from '../status-bar/status-bar.js';
 import { TheiaDockPanel, BOTTOM_AREA_ID, MAIN_AREA_ID } from './theia-dock-panel.js';
@@ -1168,8 +1168,8 @@ export class ApplicationShell extends Widget {
      * @returns the selected title widget, else returns the currentTitle or undefined.
      */
     findTitle(tabBar: TabBar<Widget>, event?: Event): Title<Widget> | undefined {
-        if (event?.target instanceof HTMLElement) {
-            const tabNode = event.target;
+        const tabNode = event?.target ?? undefined;
+        if (isHTMLElement(tabNode)) {
 
             const titleIndex = Array.from(tabBar.contentNode.getElementsByClassName('lm-TabBar-tab'))
                 .findIndex(node => node.contains(tabNode));
@@ -1187,8 +1187,9 @@ export class ApplicationShell extends Widget {
      * @returns the selected tab-bar, else returns the currentTabBar.
      */
     findTabBar(event?: Event): TabBar<Widget> | undefined {
-        if (event?.target instanceof HTMLElement) {
-            const tabBar = this.findWidgetForElement(event.target);
+        const tabNode = event?.target ?? undefined;
+        if (isHTMLElement(tabNode)) {
+            const tabBar = this.findWidgetForElement(tabNode);
             if (tabBar instanceof TabBar) {
                 return tabBar;
             }

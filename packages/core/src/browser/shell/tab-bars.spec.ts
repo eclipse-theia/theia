@@ -17,6 +17,7 @@
 import { enableJSDOM } from '../test/jsdom.js';
 let disableJSDOM = enableJSDOM();
 import { expect } from 'chai';
+import { ContextMenuRenderer } from '../context-menu-renderer.js';
 import * as sinon from 'sinon';
 
 import { MessageLoop } from '@lumino/messaging';
@@ -79,6 +80,29 @@ describe('tab bar', () => {
         expect(pathMap.get(tabPaths[4])).to.be.equal('root1/aaa/bbb');
         expect(pathMap.get(tabPaths[5])).to.be.equal('.../ccc');
         expect(pathMap.get(tabPaths[6])).to.be.equal(undefined);
+    });
+
+    it('opens the context menu from a tab created in a secondary document', () => {
+        const iframe = document.createElement('iframe');
+        document.body.appendChild(iframe);
+        const tab = iframe.contentDocument!.createElement('li');
+        const render = sinon.stub();
+        class TestTabBarRenderer extends TabBarRenderer {
+            readonly onContextMenu = this.handleContextMenuEvent;
+        }
+        const renderer = new TestTabBarRenderer({ render } as unknown as ContextMenuRenderer);
+        renderer.contextMenuPath = ['test'];
+        tab.addEventListener('contextmenu', renderer.onContextMenu);
+        try {
+            const event = new MouseEvent('contextmenu', { cancelable: true });
+
+            expect(tab.dispatchEvent(event)).to.equal(false);
+            expect(render.calledOnce).to.equal(true);
+            expect(render.firstCall.args[0].context).to.equal(tab);
+        } finally {
+            renderer.dispose();
+            iframe.remove();
+        }
     });
 
     it('should only render a close icon for closable or pinned tabs', () => {
