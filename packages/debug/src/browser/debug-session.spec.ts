@@ -22,7 +22,7 @@ FrontendApplicationConfigProvider.set({});
 import { expect } from 'chai';
 import { DebugProtocol } from '@vscode/debugprotocol';
 import { Container, interfaces } from '@theia/core/shared/inversify';
-import { CommandService, ContributionProvider, ILogger, MessageClient } from '@theia/core';
+import { CommandService, ContributionProvider, ILogger, MessageClient, nls } from '@theia/core';
 import { LabelProvider } from '@theia/core/lib/browser';
 import { Event } from '@theia/core/lib/common/event';
 import { EditorManager } from '@theia/editor/lib/browser';
@@ -44,6 +44,7 @@ disableJSDOM();
 /** A debug adapter that answers every request successfully, and the `initialize` request with the given capabilities. */
 class TestDebugChannel implements DebugChannel {
     readonly sentCommands: string[] = [];
+    initializeArguments?: DebugProtocol.InitializeRequestArguments;
     protected messageHandler: (message: string) => void = () => { };
 
     constructor(protected readonly capabilities: DebugProtocol.Capabilities) { }
@@ -51,6 +52,9 @@ class TestDebugChannel implements DebugChannel {
     send(content: string): void {
         const request: DebugProtocol.Request = JSON.parse(content);
         this.sentCommands.push(request.command);
+        if (request.command === 'initialize') {
+            this.initializeArguments = request.arguments;
+        }
         const body = request.command === 'initialize' ? this.capabilities : {};
         const response: DebugProtocol.Response = { type: 'response', seq: 0, request_seq: request.seq, command: request.command, success: true, body };
         this.receive(response);
@@ -102,6 +106,27 @@ describe('DebugSession', () => {
         const session = DebugSession.createContainer(container, data, connection).get(DebugSession);
         return { session, connection, loggerErrors };
     }
+
+    describe('initialize locale', () => {
+
+        const originalLocale = nls.locale;
+
+        afterEach(() => {
+            Object.assign(nls, { locale: originalLocale });
+        });
+
+        for (const locale of ['de', 'pt-br', 'en', undefined]) {
+            it(`sends ${locale ?? 'the default locale'} to the adapter`, async () => {
+                Object.assign(nls, { locale });
+                const channel = new TestDebugChannel({});
+                const { session } = createSession(channel);
+
+                await session.start();
+
+                expect(channel.initializeArguments?.locale).to.equal(locale ?? nls.defaultLocale);
+            });
+        }
+    });
 
     describe('onDidChangeCapabilities', () => {
 
