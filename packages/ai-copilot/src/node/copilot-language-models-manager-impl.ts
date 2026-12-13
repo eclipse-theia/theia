@@ -124,7 +124,8 @@ export class CopilotLanguageModelsManagerImpl implements CopilotLanguageModelsMa
                         status,
                         modelDescription.maxRetries,
                         () => this.sdkClientProvider.getClient(),
-                        this.logger
+                        this.logger,
+                        () => this.sdkClientProvider.getCustomInstructions()
                     )
                 ]);
             }

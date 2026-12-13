@@ -334,6 +334,11 @@ export interface SessionConfig {
      */
     availableTools?: string[];
     onPermissionRequest?: PermissionHandler;
+    /**
+     * Instructions the runtime adds to the custom instructions section of the system prompt, without
+     * discovering instruction files on the host.
+     */
+    organizationCustomInstructions?: string;
 }
 
 /** The runtime as seen by this integration, upstream a class with the full session and status API. */
