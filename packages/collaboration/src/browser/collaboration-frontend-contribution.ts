@@ -17,12 +17,12 @@
 import '../../src/browser/style/index.css';
 
 import {
-    CancellationToken, CancellationTokenSource, Command, CommandContribution, CommandRegistry, MessageService, nls, PreferenceService, Progress, QuickInputService, QuickPickItem
+    CancellationToken, CancellationTokenSource, Command, CommandContribution, CommandRegistry, MessageService, nls,
+    PreferenceService, Progress, QuickInputService, QuickPickItem, URI
 } from '@theia/core';
 import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
 import { AuthMetadata, AuthProvider, ConnectionProvider, FormAuthProvider, initializeProtocol, WebAuthProvider } from 'open-collaboration-protocol';
 import { CollaborationSocketIoTransportProvider } from './collaboration-socket-io-transport.js';
-import { resolveAuthEndpoint } from './collaboration-auth-endpoint.js';
 import { WindowService } from '@theia/core/lib/browser/window/window-service';
 import { CollaborationInstance, CollaborationInstanceFactory } from './collaboration-instance.js';
 import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
@@ -143,6 +143,11 @@ export class CollaborationFrontendContribution implements CommandContribution {
         return false;
     }
 
+    protected resolveAuthEndpoint(serverUrl: string, endpoint: string): URI {
+        // Provider paths are relative to the configured server base, even when they start with a slash.
+        return new URI(serverUrl).resolve(endpoint.replace(/^\/+/, ''));
+    }
+
     protected async handleFormAuth(serverUrl: string, token: string, provider: FormAuthProvider): Promise<boolean> {
         const fields = provider.fields;
         const values: Record<string, string> = {
@@ -169,7 +174,7 @@ export class CollaborationFrontendContribution implements CommandContribution {
                 return false;
             }
         }
-        const endpointUrl = resolveAuthEndpoint(serverUrl, provider.endpoint);
+        const endpointUrl = this.resolveAuthEndpoint(serverUrl, provider.endpoint);
         const response = await fetch(endpointUrl.toString(true), {
             method: 'POST',
             body: JSON.stringify(values),
@@ -186,7 +191,7 @@ export class CollaborationFrontendContribution implements CommandContribution {
     }
 
     protected async handleWebAuth(serverUrl: string, token: string, provider: WebAuthProvider): Promise<boolean> {
-        const uri = resolveAuthEndpoint(serverUrl, provider.endpoint).withQuery('token=' + token);
+        const uri = this.resolveAuthEndpoint(serverUrl, provider.endpoint).withQuery('token=' + token);
         this.windowService.openNewWindow(uri.toString(true), { external: true });
         return true;
     }

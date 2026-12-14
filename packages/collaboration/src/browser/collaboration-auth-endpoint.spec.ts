@@ -14,13 +14,26 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
+const disableJSDOM = enableJSDOM();
 import { expect } from 'chai';
-import { resolveAuthEndpoint } from './collaboration-auth-endpoint.js';
+import { URI } from '@theia/core';
+import { CollaborationFrontendContribution } from './collaboration-frontend-contribution.js';
 
-describe('resolveAuthEndpoint', () => {
+disableJSDOM();
+
+class TestCollaborationFrontendContribution extends CollaborationFrontendContribution {
+    override resolveAuthEndpoint(serverUrl: string, endpoint: string): URI {
+        return super.resolveAuthEndpoint(serverUrl, endpoint);
+    }
+}
+
+describe('CollaborationFrontendContribution.resolveAuthEndpoint', () => {
+    const contribution = new TestCollaborationFrontendContribution();
+
     for (const serverUrl of ['https://example.test', 'https://example.test/']) {
         it(`joins the provider's path to ${serverUrl} without a duplicate slash`, () => {
-            const uri = resolveAuthEndpoint(serverUrl, '/api/login/simple');
+            const uri = contribution.resolveAuthEndpoint(serverUrl, '/api/login/simple');
 
             expect(uri.toString(true)).to.equal('https://example.test/api/login/simple');
         });
@@ -28,14 +41,14 @@ describe('resolveAuthEndpoint', () => {
 
     for (const serverUrl of ['https://example.test/collab', 'https://example.test/collab/']) {
         it(`preserves the configured prefix of ${serverUrl}`, () => {
-            const uri = resolveAuthEndpoint(serverUrl, '/api/login/github').withQuery('token=example');
+            const uri = contribution.resolveAuthEndpoint(serverUrl, '/api/login/github').withQuery('token=example');
 
             expect(uri.toString(true)).to.equal('https://example.test/collab/api/login/github?token=example');
         });
     }
 
     it('continues to accept provider paths with no leading slash', () => {
-        const uri = resolveAuthEndpoint('https://example.test/collab', 'api/login/simple');
+        const uri = contribution.resolveAuthEndpoint('https://example.test/collab', 'api/login/simple');
 
         expect(uri.toString(true)).to.equal('https://example.test/collab/api/login/simple');
     });
