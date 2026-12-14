@@ -497,13 +497,22 @@ export const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmat
     const stepRef = React.useRef<HTMLDivElement>(null);
     // eslint-disable-next-line no-null/no-null
     const cancelAllowAllButtonRef = React.useRef<HTMLButtonElement>(null);
+    // eslint-disable-next-line no-null/no-null
+    const allowButtonRef = React.useRef<HTMLButtonElement>(null);
+    const wasInStepRef = React.useRef(false);
 
     // The warning and the deny reason input replace the buttons in place and are taller than them, so their own
     // buttons may open below the visible part of the chat: bring them into view when they open, not while typing.
     React.useLayoutEffect(() => {
         if (uiState.kind === 'buttons') {
+            // The buttons are back after a canceled step, and the control that had the focus is gone.
+            if (wasInStepRef.current) {
+                wasInStepRef.current = false;
+                allowButtonRef.current?.focus({ preventScroll: true });
+            }
             return;
         }
+        wasInStepRef.current = true;
         if (stepRef.current) {
             revealInScrollContainer(stepRef.current);
         }
@@ -532,6 +541,8 @@ export const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmat
             handleSubmitDenyReason();
         } else if (e.key === 'Escape') {
             e.preventDefault();
+            // The chat tree handles Escape too, by taking the focus, and listens on the node that React listens on.
+            e.nativeEvent.stopImmediatePropagation();
             handleCancelSecondaryState();
         }
     }, [handleSubmitDenyReason, handleCancelSecondaryState]);
@@ -746,6 +757,7 @@ export const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmat
                     className="theia-tool-confirmation-split-button allow"
                 >
                     <button
+                        ref={allowButtonRef}
                         className="theia-button main theia-tool-confirmation-main-btn"
                         onClick={() => onAllow()}
                     >

@@ -25,6 +25,7 @@ import { ElementExt } from '@theia/core/shared/@lumino/domutils';
 import { ToolConfirmationMode as ToolConfirmationPreferenceMode } from '@theia/ai-chat/lib/common/chat-tool-preferences';
 import { ToolConfirmationManager } from '@theia/ai-chat/lib/browser/chat-tool-preference-bindings';
 import { PendingToolConfirmationTracker } from '@theia/ai-chat/lib/browser/pending-tool-confirmation-tracker';
+import { findScrollContainer } from '../scroll-container-util.js';
 import { MarkdownRender } from './markdown-part-renderer.js';
 import { condenseArguments, formatArgsForTooltip } from './toolcall-utils.js';
 
@@ -200,14 +201,9 @@ export class InlineActionMenuNode implements CommandMenu {
  * those with `overflow: hidden`, which shifts the whole application shell.
  */
 export function revealInScrollContainer(element: Element): void {
-    let container = element.parentElement;
-    while (container) {
-        const overflowY = container.ownerDocument.defaultView?.getComputedStyle(container).overflowY;
-        if ((overflowY === 'auto' || overflowY === 'scroll') && container.scrollHeight > container.clientHeight) {
-            ElementExt.scrollIntoViewIfNeeded(container, element);
-            return;
-        }
-        container = container.parentElement;
+    const container = element.parentElement && findScrollContainer(element.parentElement);
+    if (container) {
+        ElementExt.scrollIntoViewIfNeeded(container, element);
     }
 }
 
@@ -309,6 +305,8 @@ export const ToolConfirmationActions: React.FC<ToolConfirmationActionsProps> = (
             handleSubmitDenyReason();
         } else if (e.key === 'Escape') {
             e.preventDefault();
+            // The chat tree handles Escape too, by taking the focus, and listens on the node that React listens on.
+            e.nativeEvent.stopImmediatePropagation();
             handleCancelSecondaryState();
         }
     }, [handleSubmitDenyReason, handleCancelSecondaryState]);

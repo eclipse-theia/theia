@@ -429,6 +429,19 @@ describe('Tool Confirmation Types', () => {
             expect(document.activeElement).to.equal(container.querySelector('.allow .theia-tool-confirmation-main-btn'));
         });
 
+        it('keeps Escape in the deny reason input from the chat tree, which would take the focus', () => {
+            renderActions(undefined, 'myTool', true);
+            // The chat tree listens on the node that React listens on, and focuses itself on Escape.
+            let treeHandledEscape = false;
+            container.addEventListener('keydown', () => { treeHandledEscape = true; });
+            openDropdown('deny');
+            pick('Deny with reason...');
+            const input = container.querySelector<HTMLInputElement>('.theia-tool-confirmation-deny-reason-input')!;
+            React.act(() => { input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+            expect(treeHandledEscape).to.be.false;
+            expect(document.activeElement).to.equal(container.querySelector('.allow .theia-tool-confirmation-main-btn'));
+        });
+
         it('denies with the scope of a dropdown entry at once, without a warning', () => {
             renderActions({ confirmAlwaysAllow: true });
             expect(openDropdown('deny')).to.deep.equal(['Deny for this Chat', 'Always Deny', 'Deny with reason...']);

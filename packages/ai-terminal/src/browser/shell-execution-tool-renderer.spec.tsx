@@ -172,6 +172,23 @@ describe('ShellExecutionConfirmationActions', () => {
         expect(calls).to.deep.equal(['allow-all-session']);
     });
 
+    it('focuses the Allow button again when the warning is canceled', () => {
+        pick('allow', 'Always allow all shell commands...');
+        clickButton('Cancel');
+        expect(document.activeElement).to.equal(container.querySelector('.allow .theia-tool-confirmation-main-btn'));
+    });
+
+    it('focuses the Allow button again on Escape in the deny reason input, and keeps Escape from the chat tree', () => {
+        // The chat tree listens on the node that React listens on, and focuses itself on Escape.
+        let treeHandledEscape = false;
+        container.addEventListener('keydown', () => { treeHandledEscape = true; });
+        pick('deny', 'Deny with reason...');
+        const input = container.querySelector<HTMLInputElement>('.theia-tool-confirmation-deny-reason-input')!;
+        React.act(() => { input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+        expect(treeHandledEscape).to.be.false;
+        expect(document.activeElement).to.equal(container.querySelector('.allow .theia-tool-confirmation-main-btn'));
+    });
+
     it('does not scroll while the buttons are shown', () => {
         click('.allow .theia-tool-confirmation-main-btn');
         expect(calls).to.deep.equal(['allow']);
