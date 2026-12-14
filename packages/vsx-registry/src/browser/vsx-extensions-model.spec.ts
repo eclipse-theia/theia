@@ -144,6 +144,14 @@ describe('VSXExtensionsModel: installed extensions', () => {
         expect(model.getExtension('vscode.git')?.displayName).to.equal('Registry git');
     });
 
+    it('should keep the registry data of plugins that an override of isLoadedByFrontend rejects', async () => {
+        const model = createModel(['vscode.git@1.0.0'], ['vscode.git@1.0.0'], [deployedPlugin('vscode.git@1.0.0')]);
+        Object.assign(model, { isLoadedByFrontend: () => false });
+        await model.updateInstalled();
+        expect(queried).to.deep.equal(['vscode.git@1.0.0']);
+        expect(model.getExtension('vscode.git')?.displayName).to.equal('Registry git');
+    });
+
     it('should keep the installed extensions and their registry data when the plugin metadata cannot be read', async () => {
         const model = createModel(['vscode.git@1.0.0'], ['vscode.git@1.0.0'], new Error('connection lost'));
         await model.updateInstalled();

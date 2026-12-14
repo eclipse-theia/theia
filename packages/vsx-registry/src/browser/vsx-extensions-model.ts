@@ -405,9 +405,8 @@ export class VSXExtensionsModel {
                 if (idAndVersion) {
                     this._versionedInstalled.delete(versionedId);
                     this.setExtension(idAndVersion.id, idAndVersion.version);
-                    // The frontend does not load headless or disabled plugins, so they keep their registry data.
                     const plugin = missing.get(versionedId);
-                    if (!plugin || !isConnectionScopedBackendPlugin(plugin) || this.disabled.has(idAndVersion.id)) {
+                    if (!plugin || !this.isLoadedByFrontend(plugin)) {
                         refreshing.push(this.refresh(idAndVersion.id, idAndVersion.version));
                     }
                 }
@@ -435,6 +434,15 @@ export class VSXExtensionsModel {
                 }
             }
         });
+    }
+
+    /**
+     * Whether the frontend will load the given deployed plugin and so render it from its local metadata.
+     * `updateInstalled` does not query the registries for such plugins. Keep this in line with `HostedPluginSupport.acceptPlugin`.
+     */
+    protected isLoadedByFrontend(plugin: DeployedPlugin): boolean {
+        // The frontend does not load headless or disabled plugins, so they keep their registry data.
+        return isConnectionScopedBackendPlugin(plugin) && !this.disabled.has(PluginIdentifiers.componentsToUnversionedId(plugin.metadata.model));
     }
 
     protected updateRecommended(): Promise<Array<VSXExtension | undefined>> {
