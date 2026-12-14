@@ -471,7 +471,7 @@ type ConfirmationActionsState =
     | { kind: 'allow-all-session' }
     | { kind: 'allow-all-forever' };
 
-interface ShellExecutionConfirmationActionsProps {
+export interface ShellExecutionConfirmationActionsProps {
     command: string;
     shellCommandPermissionService: ShellCommandPermissionService;
     onAllow: (patterns?: string[]) => void;
@@ -482,7 +482,7 @@ interface ShellExecutionConfirmationActionsProps {
     openPermissionsConfiguration?: () => void;
 }
 
-const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmationActionsProps> = ({
+export const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmationActionsProps> = ({
     command,
     shellCommandPermissionService,
     onAllow,
@@ -493,6 +493,16 @@ const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmationActi
     openPermissionsConfiguration
 }) => {
     const [uiState, setUiState] = React.useState<ConfirmationActionsState>({ kind: 'buttons' });
+    // eslint-disable-next-line no-null/no-null
+    const stepRef = React.useRef<HTMLDivElement>(null);
+
+    // The warning and the deny reason input replace the buttons in place and are taller than them, so their own
+    // buttons may open below the visible part of the chat: bring them into view when they open, not while typing.
+    React.useLayoutEffect(() => {
+        if (uiState.kind !== 'buttons') {
+            stepRef.current?.scrollIntoView({ block: 'nearest' });
+        }
+    }, [uiState.kind]);
 
     const handleSubmitDenyReason = React.useCallback(() => {
         if (uiState.kind !== 'deny-reason') {
@@ -610,7 +620,7 @@ const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmationActi
         const isSession = uiState.kind === 'allow-all-session';
         return (
             <div>
-                <div className="theia-tool-confirmation-always-allow-modal">
+                <div className="theia-tool-confirmation-always-allow-modal" ref={stepRef}>
                     <div className="theia-tool-confirmation-header">
                         <span className={codicon('warning')}></span>
                         {isSession
@@ -667,7 +677,7 @@ const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmationActi
     if (uiState.kind === 'deny-reason') {
         return (
             <div>
-                <div className="theia-tool-confirmation-deny-reason">
+                <div className="theia-tool-confirmation-deny-reason" ref={stepRef}>
                     <input
                         autoFocus
                         type="text"

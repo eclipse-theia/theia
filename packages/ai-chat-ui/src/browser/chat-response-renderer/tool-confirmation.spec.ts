@@ -14,7 +14,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
+import { enableJSDOM, enableReactActEnvironment } from '@theia/core/lib/browser/test/jsdom';
 
 let disableJSDOM = enableJSDOM();
 import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/frontend-application-config-provider';
@@ -22,7 +22,8 @@ FrontendApplicationConfigProvider.set({});
 
 import { expect } from 'chai';
 import * as sinon from 'sinon';
-import { ContextMenuRenderer, OpenerService } from '@theia/core/lib/browser';
+import { ContextMenuRenderer, OpenerService, RenderContextMenuOptions } from '@theia/core/lib/browser';
+import { ToolRequest } from '@theia/ai-core';
 import { ToolCallChatResponseContent } from '@theia/ai-chat/lib/common';
 import { ToolConfirmationMode as ToolConfirmationPreferenceMode } from '@theia/ai-chat/lib/common/chat-tool-preferences';
 import { ToolConfirmationManager } from '@theia/ai-chat/lib/browser/chat-tool-preference-bindings';
@@ -33,6 +34,7 @@ import {
     ConfirmationScope,
     CountdownTimer,
     CountdownTimerProps,
+    ToolConfirmationActions,
     ToolConfirmationCallbacks,
     ToolConfirmationActionsProps,
     ToolConfirmationProps,
@@ -229,6 +231,188 @@ describe('Tool Confirmation Types', () => {
 
             expect(container.textContent).to.equal('passed');
             root.unmount();
+        });
+    });
+
+    describe('ToolConfirmationActions', () => {
+        interface MenuEntry { label: string; run(): Promise<void> }
+
+        let container: HTMLDivElement;
+        let root: ReturnType<typeof createRoot>;
+        let allowed: ConfirmationScope[];
+        let denied: Array<[ConfirmationScope, string | undefined]>;
+        let menuEntries: MenuEntry[];
+        let scrolledIntoView: Element[];
+        let originalScrollIntoView: Element['scrollIntoView'];
+        let disableReactActEnvironment: () => void;
+
+        /** Records the entries of the last dropdown menu the actions opened. */
+        const contextMenuRenderer = {
+            render: (options: RenderContextMenuOptions) => {
+                menuEntries = [];
+                const collect = (node: unknown): void => {
+                    const candidate = node as { children?: unknown[]; label?: string; run?: () => Promise<void> };
+                    if (candidate.children) {
+                        candidate.children.forEach(collect);
+                    } else if (candidate.label && candidate.run) {
+                        menuEntries.push(candidate as MenuEntry);
+                    }
+                };
+                collect(options.menu);
+                return { dispose: () => { } };
+            }
+        } as unknown as ContextMenuRenderer;
+
+        beforeEach(() => {
+            disableJSDOM = enableJSDOM();
+            disableReactActEnvironment = enableReactActEnvironment();
+            allowed = [];
+            denied = [];
+            menuEntries = [];
+            scrolledIntoView = [];
+            originalScrollIntoView = Element.prototype.scrollIntoView;
+            Element.prototype.scrollIntoView = function (this: Element): void { scrolledIntoView.push(this); };
+            container = document.createElement('div');
+            document.body.appendChild(container);
+            root = createRoot(container);
+        });
+
+        afterEach(async () => {
+            await React.act(async () => root.unmount());
+            container.remove();
+            Element.prototype.scrollIntoView = originalScrollIntoView;
+            disableReactActEnvironment();
+            disableJSDOM();
+        });
+
+        function renderActions(toolRequest?: Partial<ToolRequest>, toolName = 'myTool'): void {
+            React.act(() => root.render(React.createElement(ToolConfirmationActions, {
+                toolName,
+                toolRequest: toolRequest as ToolRequest | undefined,
+                onAllow: scope => allowed.push(scope),
+                onDeny: (scope, reason) => denied.push([scope, reason]),
+                contextMenuRenderer,
+                keybindingHints: { allow: 'Ctrl+Enter', deny: 'Ctrl+Backspace' }
+            })));
+        }
+
+        function click(selector: string): void {
+            const element = container.querySelector<HTMLElement>(selector);
+            expect(element, selector).to.not.be.null;
+            React.act(() => element!.click());
+        }
+
+        function clickButton(text: string): void {
+            const button = Array.from(container.querySelectorAll('button')).find(candidate => candidate.textContent === text);
+            expect(button, text).to.not.be.undefined;
+            React.act(() => button!.click());
+        }
+
+        function openDropdown(type: 'allow' | 'deny'): string[] {
+            click(`.${type} .theia-tool-confirmation-chevron-btn`);
+            return menuEntries.map(entry => entry.label);
+        }
+
+        function pick(label: string): void {
+            const entry = menuEntries.find(candidate => candidate.label === label);
+            expect(entry, label).to.not.be.undefined;
+            React.act(() => { entry!.run(); });
+        }
+
+        it('allows and denies once from the main buttons', () => {
+            renderActions();
+            click('.allow .theia-tool-confirmation-main-btn');
+            click('.deny .theia-tool-confirmation-main-btn');
+            expect(allowed).to.deep.equal(['once']);
+            expect(denied).to.deep.equal([['once', undefined]]);
+        });
+
+        it('shows the keybinding hints on the main buttons', () => {
+            renderActions();
+            expect(container.querySelector('.allow .theia-tool-confirmation-main-btn')?.getAttribute('title')).to.equal('Allow (Ctrl+Enter)');
+            expect(container.querySelector('.deny .theia-tool-confirmation-main-btn')?.getAttribute('title')).to.equal('Deny (Ctrl+Backspace)');
+        });
+
+        it('allows with the scope of a dropdown entry at once', () => {
+            renderActions();
+            expect(openDropdown('allow')).to.deep.equal(['Allow for this Chat', 'Always Allow']);
+            pick('Allow for this Chat');
+            pick('Always Allow');
+            expect(allowed).to.deep.equal(['session', 'forever']);
+        });
+
+        it('keeps the main buttons at once after a dropdown entry was used', () => {
+            renderActions();
+            openDropdown('deny');
+            pick('Deny for this Chat');
+            click('.deny .theia-tool-confirmation-main-btn');
+            expect(denied).to.deep.equal([['session', undefined], ['once', undefined]]);
+            expect(container.querySelector('.deny .theia-tool-confirmation-main-btn')?.textContent).to.equal('Deny');
+        });
+
+        it('shows the auto-approval warning right after the dropdown entry of a tool that requires it', () => {
+            renderActions({ confirmAlwaysAllow: 'This tool can modify system files.' });
+            expect(openDropdown('allow')).to.deep.equal(['Allow for this Chat...', 'Always Allow...']);
+            pick('Always Allow...');
+            expect(allowed).to.deep.equal([]);
+            const warning = container.querySelector('.theia-tool-confirmation-always-allow-modal');
+            expect(warning?.textContent).to.contain('This tool can modify system files.');
+            expect(scrolledIntoView).to.deep.equal([warning]);
+            clickButton('I understand, enable auto-approval');
+            expect(allowed).to.deep.equal(['forever']);
+        });
+
+        it('allows for the chat after the warning with the scope of the picked entry', () => {
+            renderActions({ confirmAlwaysAllow: true });
+            openDropdown('allow');
+            pick('Allow for this Chat...');
+            clickButton('I understand, enable auto-approval');
+            expect(allowed).to.deep.equal(['session']);
+        });
+
+        it('goes back to the buttons when the warning is canceled', () => {
+            renderActions({ confirmAlwaysAllow: true });
+            openDropdown('allow');
+            pick('Always Allow...');
+            clickButton('Cancel');
+            expect(allowed).to.deep.equal([]);
+            expect(container.querySelector('.theia-tool-confirmation-always-allow-modal')).to.be.null;
+            click('.allow .theia-tool-confirmation-main-btn');
+            expect(allowed).to.deep.equal(['once']);
+        });
+
+        it('denies with the scope of a dropdown entry at once, without a warning', () => {
+            renderActions({ confirmAlwaysAllow: true });
+            expect(openDropdown('deny')).to.deep.equal(['Deny for this Chat', 'Always Deny', 'Deny with reason...']);
+            pick('Always Deny');
+            expect(denied).to.deep.equal([['forever', undefined]]);
+        });
+
+        it('brings the deny reason input into view once when it opens and denies with the reason', () => {
+            renderActions();
+            openDropdown('deny');
+            pick('Deny with reason...');
+            const step = container.querySelector('.theia-tool-confirmation-deny-reason');
+            const input = container.querySelector<HTMLInputElement>('.theia-tool-confirmation-deny-reason-input')!;
+            expect(scrolledIntoView).to.deep.equal([step]);
+            expect(document.activeElement).to.equal(input);
+
+            // React tracks the input value itself: set it through the native setter so that onChange fires.
+            const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+            React.act(() => {
+                setValue.call(input, ' not now ');
+                input.dispatchEvent(new window.Event('input', { bubbles: true }));
+            });
+            expect(scrolledIntoView).to.have.length(1);
+            clickButton('Deny');
+            expect(denied).to.deep.equal([['once', 'not now']]);
+        });
+
+        it('labels the loop guard actions as Continue and Stop', () => {
+            renderActions(undefined, '__loopGuardContinue__');
+            expect(container.querySelector('.allow .theia-tool-confirmation-main-btn')?.textContent).to.equal('Continue');
+            expect(openDropdown('allow')).to.deep.equal(['Continue, don\'t ask again this chat', 'Continue, never ask again']);
+            expect(openDropdown('deny')).to.deep.equal(['Stop, don\'t ask again this chat', 'Stop, never ask again', 'Deny with reason...']);
         });
     });
 

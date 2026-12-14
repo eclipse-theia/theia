@@ -192,6 +192,21 @@ export class InlineActionMenuNode implements CommandMenu {
     }
 }
 
+/**
+ * State of the {@link ToolConfirmationActions}:
+ * - 'buttons': the Allow / Deny split buttons
+ * - 'always-allow': the warning shown before a tool with `confirmAlwaysAllow` is allowed for the chat or always
+ * - 'deny-reason': the user enters a reason for the denial
+ */
+type ToolConfirmationActionsState =
+    | { kind: 'buttons' }
+    | { kind: 'always-allow'; scope: Exclude<ConfirmationScope, 'once'> }
+    | { kind: 'deny-reason'; denyReason: string };
+
+/**
+ * Allow / Deny split buttons of a tool confirmation. The main buttons allow or deny once; an entry of their
+ * dropdown acts at once with its scope, after the auto-approval warning if the tool requires one.
+ */
 export const ToolConfirmationActions: React.FC<ToolConfirmationActionsProps> = ({
     toolName,
     toolRequest,
@@ -201,15 +216,13 @@ export const ToolConfirmationActions: React.FC<ToolConfirmationActionsProps> = (
     autoFocus,
     keybindingHints
 }) => {
-    const [allowScope, setAllowScope] = React.useState<ConfirmationScope>('once');
-    const [denyScope, setDenyScope] = React.useState<ConfirmationScope>('once');
-    const [showAlwaysAllowConfirmation, setShowAlwaysAllowConfirmation] = React.useState(false);
-    const [showDenyReasonInput, setShowDenyReasonInput] = React.useState(false);
-    const [denyReason, setDenyReason] = React.useState('');
+    const [uiState, setUiState] = React.useState<ToolConfirmationActionsState>({ kind: 'buttons' });
     // eslint-disable-next-line no-null/no-null
     const denyReasonInputRef = React.useRef<HTMLInputElement>(null);
     // eslint-disable-next-line no-null/no-null
     const allowButtonRef = React.useRef<HTMLButtonElement>(null);
+    // eslint-disable-next-line no-null/no-null
+    const stepRef = React.useRef<HTMLDivElement>(null);
 
     React.useEffect(() => {
         if (autoFocus && allowButtonRef.current) {
@@ -217,41 +230,51 @@ export const ToolConfirmationActions: React.FC<ToolConfirmationActionsProps> = (
         }
     }, [autoFocus]);
 
-    const handleAllow = React.useCallback(() => {
-        if ((allowScope === 'forever' || allowScope === 'session') && toolRequest?.confirmAlwaysAllow) {
-            setShowAlwaysAllowConfirmation(true);
+    // The warning and the deny reason input replace the buttons in place and are taller than them, so their own
+    // buttons may open below the visible part of the chat: bring them into view when they open, not while typing.
+    React.useLayoutEffect(() => {
+        if (uiState.kind === 'buttons') {
             return;
         }
-        onAllow(allowScope);
-    }, [onAllow, allowScope, toolRequest]);
+        stepRef.current?.scrollIntoView({ block: 'nearest' });
+        if (uiState.kind === 'deny-reason') {
+            denyReasonInputRef.current?.focus({ preventScroll: true });
+        }
+    }, [uiState.kind]);
+
+    const needsAlwaysAllowConfirmation = !!toolRequest?.confirmAlwaysAllow;
+
+    const handleAllowWithScope = React.useCallback((scope: Exclude<ConfirmationScope, 'once'>) => {
+        if (needsAlwaysAllowConfirmation) {
+            setUiState({ kind: 'always-allow', scope });
+            return;
+        }
+        onAllow(scope);
+    }, [onAllow, needsAlwaysAllowConfirmation]);
 
     const handleConfirmAlwaysAllow = React.useCallback(() => {
-        setShowAlwaysAllowConfirmation(false);
-        onAllow(allowScope);
-    }, [onAllow, allowScope]);
+        if (uiState.kind !== 'always-allow') {
+            return;
+        }
+        setUiState({ kind: 'buttons' });
+        onAllow(uiState.scope);
+    }, [onAllow, uiState]);
 
-    const handleCancelAlwaysAllow = React.useCallback(() => {
-        setShowAlwaysAllowConfirmation(false);
+    const handleCancelSecondaryState = React.useCallback(() => {
+        setUiState({ kind: 'buttons' });
     }, []);
 
-    const handleDeny = React.useCallback(() => {
-        onDeny(denyScope);
-    }, [onDeny, denyScope]);
-
     const handleDenyWithReason = React.useCallback(() => {
-        setShowDenyReasonInput(true);
+        setUiState({ kind: 'deny-reason', denyReason: '' });
     }, []);
 
     const handleSubmitDenyReason = React.useCallback(() => {
-        onDeny('once', denyReason.trim() || undefined);
-        setShowDenyReasonInput(false);
-        setDenyReason('');
-    }, [onDeny, denyReason]);
-
-    const handleCancelDenyReason = React.useCallback(() => {
-        setShowDenyReasonInput(false);
-        setDenyReason('');
-    }, []);
+        if (uiState.kind !== 'deny-reason') {
+            return;
+        }
+        onDeny('once', uiState.denyReason.trim() || undefined);
+        setUiState({ kind: 'buttons' });
+    }, [onDeny, uiState]);
 
     const handleDenyReasonKeyDown = React.useCallback((e: React.KeyboardEvent) => {
         if (e.key === 'Enter') {
@@ -259,17 +282,11 @@ export const ToolConfirmationActions: React.FC<ToolConfirmationActionsProps> = (
             handleSubmitDenyReason();
         } else if (e.key === 'Escape') {
             e.preventDefault();
-            handleCancelDenyReason();
+            handleCancelSecondaryState();
         }
-    }, [handleSubmitDenyReason, handleCancelDenyReason]);
+    }, [handleSubmitDenyReason, handleCancelSecondaryState]);
 
-    React.useEffect(() => {
-        if (showDenyReasonInput && denyReasonInputRef.current) {
-            denyReasonInputRef.current.focus();
-        }
-    }, [showDenyReasonInput]);
-
-    const SCOPES: ConfirmationScope[] = ['once', 'session', 'forever'];
+    const DROPDOWN_SCOPES: Exclude<ConfirmationScope, 'once'>[] = ['session', 'forever'];
 
     // The loop-guard "continue?" prompt reuses this Allow/Deny UI but reads better as Continue/Stop.
     const isLoopGuard = toolName === LOOP_GUARD_CONTINUE_TOOL_ID;
@@ -281,6 +298,13 @@ export const ToolConfirmationActions: React.FC<ToolConfirmationActionsProps> = (
                     case 'once': return nls.localizeByDefault('Continue');
                     case 'session': return nls.localize('theia/ai/chat-ui/toolconfirmation/loopguard/continue-session', 'Continue, don\'t ask again this chat');
                     case 'forever': return nls.localize('theia/ai/chat-ui/toolconfirmation/loopguard/continue-forever', 'Continue, never ask again');
+                }
+            }
+            // The ellipsis says that the auto-approval warning follows, like the shell card's "Allow all ..." entries.
+            if (needsAlwaysAllowConfirmation) {
+                switch (scope) {
+                    case 'session': return nls.localize('theia/ai/chat-ui/toolconfirmation/allow-session-with-warning', 'Allow for this Chat...');
+                    case 'forever': return nls.localize('theia/ai/chat-ui/toolconfirmation/allow-forever-with-warning', 'Always Allow...');
                 }
             }
             switch (scope) {
@@ -318,19 +342,16 @@ export const ToolConfirmationActions: React.FC<ToolConfirmationActionsProps> = (
 
     const showDropdownMenu = React.useCallback((
         event: React.MouseEvent<HTMLButtonElement>,
-        type: 'allow' | 'deny',
-        selectedScope: ConfirmationScope,
-        setScope: (scope: ConfirmationScope) => void
+        type: 'allow' | 'deny'
     ) => {
-        const otherScopes = SCOPES.filter(s => s !== selectedScope);
         const menu = new GroupImpl('tool-confirmation-dropdown');
 
         const scopesGroup = new GroupImpl('scopes', '1');
-        otherScopes.forEach((scope, index) => {
+        DROPDOWN_SCOPES.forEach((scope, index) => {
             scopesGroup.addNode(new InlineActionMenuNode(
                 `tool-confirmation-${type}-${scope}`,
                 scopeLabel(type, scope),
-                () => setScope(scope),
+                type === 'allow' ? () => handleAllowWithScope(scope) : () => onDeny(scope),
                 String(index)
             ));
         });
@@ -356,15 +377,13 @@ export const ToolConfirmationActions: React.FC<ToolConfirmationActionsProps> = (
             context: event.currentTarget,
             skipSingleRootNode: true
         });
-    }, [contextMenuRenderer, handleDenyWithReason, scopeLabel]);
+    }, [contextMenuRenderer, handleDenyWithReason, handleAllowWithScope, onDeny, scopeLabel]);
 
     const renderSplitButton = (type: 'allow' | 'deny'): React.ReactNode => {
-        const selectedScope = type === 'allow' ? allowScope : denyScope;
-        const setScope = type === 'allow' ? setAllowScope : setDenyScope;
-        const handleMain = type === 'allow' ? handleAllow : handleDeny;
+        const handleMain = type === 'allow' ? () => onAllow('once') : () => onDeny('once');
         const keybindingHint = type === 'allow' ? keybindingHints?.allow : keybindingHints?.deny;
-        const mainLabel = scopeLabel(type, selectedScope);
-        const mainTitle = keybindingHint && selectedScope === 'once' ? `${mainLabel} (${keybindingHint})` : undefined;
+        const mainLabel = scopeLabel(type, 'once');
+        const mainTitle = keybindingHint ? `${mainLabel} (${keybindingHint})` : undefined;
 
         return (
             <div
@@ -381,7 +400,7 @@ export const ToolConfirmationActions: React.FC<ToolConfirmationActionsProps> = (
                 </button>
                 <button
                     className={`theia-button ${type === 'allow' ? 'main' : 'secondary'} theia-tool-confirmation-chevron-btn`}
-                    onClick={e => showDropdownMenu(e, type, selectedScope, setScope)}
+                    onClick={e => showDropdownMenu(e, type)}
                     aria-haspopup="true"
                     tabIndex={0}
                     title={type === 'allow'
@@ -394,9 +413,9 @@ export const ToolConfirmationActions: React.FC<ToolConfirmationActionsProps> = (
         );
     };
 
-    if (showAlwaysAllowConfirmation) {
+    if (uiState.kind === 'always-allow') {
         return (
-            <div className="theia-tool-confirmation-always-allow-modal">
+            <div className="theia-tool-confirmation-always-allow-modal" ref={stepRef}>
                 <div className="theia-tool-confirmation-header">
                     <span className={codicon('warning')}></span>
                     {nls.localize('theia/ai/chat-ui/toolconfirmation/alwaysAllowTitle', 'Enable Auto-Approval for "{0}"?', toolName)}
@@ -407,7 +426,7 @@ export const ToolConfirmationActions: React.FC<ToolConfirmationActionsProps> = (
                 <div className="theia-tool-confirmation-actions">
                     <button
                         className="theia-button secondary"
-                        onClick={handleCancelAlwaysAllow}
+                        onClick={handleCancelSecondaryState}
                     >
                         {nls.localizeByDefault('Cancel')}
                     </button>
@@ -422,22 +441,22 @@ export const ToolConfirmationActions: React.FC<ToolConfirmationActionsProps> = (
         );
     }
 
-    if (showDenyReasonInput) {
+    if (uiState.kind === 'deny-reason') {
         return (
-            <div className="theia-tool-confirmation-deny-reason">
+            <div className="theia-tool-confirmation-deny-reason" ref={stepRef}>
                 <input
                     ref={denyReasonInputRef}
                     type="text"
                     className="theia-input theia-tool-confirmation-deny-reason-input"
                     placeholder={nls.localize('theia/ai/chat-ui/toolconfirmation/deny-reason-placeholder', 'Enter reason for denial...')}
-                    value={denyReason}
-                    onChange={e => setDenyReason(e.target.value)}
+                    value={uiState.denyReason}
+                    onChange={e => setUiState({ kind: 'deny-reason', denyReason: e.target.value })}
                     onKeyDown={handleDenyReasonKeyDown}
                 />
                 <div className="theia-tool-confirmation-deny-reason-actions">
                     <button
                         className="theia-button secondary"
-                        onClick={handleCancelDenyReason}
+                        onClick={handleCancelSecondaryState}
                     >
                         {nls.localizeByDefault('Cancel')}
                     </button>
