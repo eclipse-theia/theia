@@ -306,9 +306,10 @@ describe('Tool Confirmation Types', () => {
             disableJSDOM();
         });
 
-        function renderActions(toolRequest?: Partial<ToolRequest>, toolName = 'myTool'): void {
+        function renderActions(toolRequest?: Partial<ToolRequest>, toolName = 'myTool', autoFocus = false): void {
             React.act(() => root.render(React.createElement(ToolConfirmationActions, {
                 toolName,
+                autoFocus,
                 toolRequest: toolRequest as ToolRequest | undefined,
                 onAllow: scope => allowed.push(scope),
                 onDeny: (scope, reason) => denied.push([scope, reason]),
@@ -407,6 +408,25 @@ describe('Tool Confirmation Types', () => {
             expect(container.querySelector('.theia-tool-confirmation-always-allow-modal')).to.be.null;
             click('.allow .theia-tool-confirmation-main-btn');
             expect(allowed).to.deep.equal(['once']);
+        });
+
+        it('focuses Cancel when the warning opens and the Allow button again when it is canceled', () => {
+            renderActions({ confirmAlwaysAllow: true }, 'myTool', true);
+            const allowButton = (): Element | null => container.querySelector('.allow .theia-tool-confirmation-main-btn');
+            expect(document.activeElement).to.equal(allowButton());
+            openDropdown('allow');
+            pick('Always Allow...');
+            expect(document.activeElement?.textContent).to.equal('Cancel');
+            clickButton('Cancel');
+            expect(document.activeElement).to.equal(allowButton());
+        });
+
+        it('focuses the Allow button again when the deny reason is canceled', () => {
+            renderActions(undefined, 'myTool', true);
+            openDropdown('deny');
+            pick('Deny with reason...');
+            clickButton('Cancel');
+            expect(document.activeElement).to.equal(container.querySelector('.allow .theia-tool-confirmation-main-btn'));
         });
 
         it('denies with the scope of a dropdown entry at once, without a warning', () => {

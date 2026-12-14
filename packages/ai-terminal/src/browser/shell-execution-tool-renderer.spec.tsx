@@ -142,6 +142,7 @@ describe('ShellExecutionConfirmationActions', () => {
         const warning = container.querySelector('.theia-tool-confirmation-always-allow-modal');
         expect(warning).to.not.be.null;
         expectRevealedInScroller();
+        expect(document.activeElement?.textContent).to.equal('Cancel');
         clickButton('I understand, allow all');
         expect(calls).to.deep.equal(['allow-all-forever']);
     });
@@ -150,6 +151,7 @@ describe('ShellExecutionConfirmationActions', () => {
         pick('deny', 'Deny with reason...');
         const input = container.querySelector<HTMLInputElement>('.theia-tool-confirmation-deny-reason-input')!;
         expectRevealedInScroller();
+        expect(document.activeElement).to.equal(input);
         scroller.scrollTop = 0;
 
         // React tracks the input value itself: set it through the native setter so that onChange fires.
@@ -161,6 +163,13 @@ describe('ShellExecutionConfirmationActions', () => {
         expect(scroller.scrollTop).to.equal(0);
         clickButton('Deny');
         expect(calls).to.deep.equal(['deny:not now']);
+    });
+
+    it('focuses Cancel in the warning for this chat and allows all for the chat', () => {
+        pick('allow', 'Allow all shell commands for this chat...');
+        expect(document.activeElement?.textContent).to.equal('Cancel');
+        clickButton('I understand, allow all for this chat');
+        expect(calls).to.deep.equal(['allow-all-session']);
     });
 
     it('does not scroll while the buttons are shown', () => {

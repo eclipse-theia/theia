@@ -495,12 +495,22 @@ export const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmat
     const [uiState, setUiState] = React.useState<ConfirmationActionsState>({ kind: 'buttons' });
     // eslint-disable-next-line no-null/no-null
     const stepRef = React.useRef<HTMLDivElement>(null);
+    // eslint-disable-next-line no-null/no-null
+    const cancelAllowAllButtonRef = React.useRef<HTMLButtonElement>(null);
 
     // The warning and the deny reason input replace the buttons in place and are taller than them, so their own
     // buttons may open below the visible part of the chat: bring them into view when they open, not while typing.
     React.useLayoutEffect(() => {
-        if (uiState.kind !== 'buttons' && stepRef.current) {
+        if (uiState.kind === 'buttons') {
+            return;
+        }
+        if (stepRef.current) {
             revealInScrollContainer(stepRef.current);
+        }
+        // The button that had the focus is gone: keep the focus in the card, on the safe choice for the warning.
+        // The deny reason input focuses itself.
+        if (uiState.kind !== 'deny-reason') {
+            cancelAllowAllButtonRef.current?.focus({ preventScroll: true });
         }
     }, [uiState.kind]);
 
@@ -646,6 +656,7 @@ export const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmat
                     </div>
                     <div className="theia-tool-confirmation-actions">
                         <button
+                            ref={cancelAllowAllButtonRef}
                             className="theia-button secondary"
                             onClick={handleCancelSecondaryState}
                         >

@@ -242,12 +242,15 @@ export const ToolConfirmationActions: React.FC<ToolConfirmationActionsProps> = (
     const allowButtonRef = React.useRef<HTMLButtonElement>(null);
     // eslint-disable-next-line no-null/no-null
     const stepRef = React.useRef<HTMLDivElement>(null);
+    // eslint-disable-next-line no-null/no-null
+    const cancelAlwaysAllowButtonRef = React.useRef<HTMLButtonElement>(null);
 
+    // Also when the buttons come back after a canceled step.
     React.useEffect(() => {
-        if (autoFocus && allowButtonRef.current) {
+        if (autoFocus && uiState.kind === 'buttons' && allowButtonRef.current) {
             allowButtonRef.current.focus();
         }
-    }, [autoFocus]);
+    }, [autoFocus, uiState.kind]);
 
     // The warning and the deny reason input replace the buttons in place and are taller than them, so their own
     // buttons may open below the visible part of the chat: bring them into view when they open, not while typing.
@@ -258,8 +261,11 @@ export const ToolConfirmationActions: React.FC<ToolConfirmationActionsProps> = (
         if (stepRef.current) {
             revealInScrollContainer(stepRef.current);
         }
+        // The button that had the focus is gone: keep the focus in the card, on the safe choice for the warning.
         if (uiState.kind === 'deny-reason') {
             denyReasonInputRef.current?.focus({ preventScroll: true });
+        } else {
+            cancelAlwaysAllowButtonRef.current?.focus({ preventScroll: true });
         }
     }, [uiState.kind]);
 
@@ -446,6 +452,7 @@ export const ToolConfirmationActions: React.FC<ToolConfirmationActionsProps> = (
                 </div>
                 <div className="theia-tool-confirmation-actions">
                     <button
+                        ref={cancelAlwaysAllowButtonRef}
                         className="theia-button secondary"
                         onClick={handleCancelSecondaryState}
                     >
