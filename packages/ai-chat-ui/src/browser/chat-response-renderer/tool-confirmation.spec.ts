@@ -242,8 +242,11 @@ describe('Tool Confirmation Types', () => {
         let allowed: ConfirmationScope[];
         let denied: Array<[ConfirmationScope, string | undefined]>;
         let menuEntries: MenuEntry[];
-        let scrolledIntoView: Element[];
+        let outer: HTMLDivElement;
+        let scroller: HTMLDivElement;
+        let scrollIntoViewCalls: number;
         let originalScrollIntoView: Element['scrollIntoView'];
+        let originalGetBoundingClientRect: Element['getBoundingClientRect'];
         let disableReactActEnvironment: () => void;
 
         /** Records the entries of the last dropdown menu the actions opened. */
@@ -269,18 +272,36 @@ describe('Tool Confirmation Types', () => {
             allowed = [];
             denied = [];
             menuEntries = [];
-            scrolledIntoView = [];
+            // The chat's scroll container, 200 high, inside an ancestor that must never be scrolled (stands in for the
+            // Theia shell). JSDOM performs no layout: a confirmation step is laid out from 150 to 250, 50 below the fold.
+            outer = document.createElement('div');
+            scroller = document.createElement('div');
+            for (const element of [outer, scroller]) {
+                element.style.overflowY = 'auto';
+                Object.defineProperty(element, 'scrollHeight', { value: 1000, configurable: true });
+                Object.defineProperty(element, 'clientHeight', { value: 200, configurable: true });
+            }
+            originalGetBoundingClientRect = Element.prototype.getBoundingClientRect;
+            Element.prototype.getBoundingClientRect = function (this: Element): DOMRect {
+                const top = this === scroller || this === outer ? 0 : 150;
+                const height = this === scroller || this === outer ? 200 : 100;
+                return { top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+            };
+            scrollIntoViewCalls = 0;
             originalScrollIntoView = Element.prototype.scrollIntoView;
-            Element.prototype.scrollIntoView = function (this: Element): void { scrolledIntoView.push(this); };
+            Element.prototype.scrollIntoView = function (): void { scrollIntoViewCalls++; };
             container = document.createElement('div');
-            document.body.appendChild(container);
+            document.body.appendChild(outer);
+            outer.appendChild(scroller);
+            scroller.appendChild(container);
             root = createRoot(container);
         });
 
         afterEach(async () => {
             await React.act(async () => root.unmount());
-            container.remove();
+            outer.remove();
             Element.prototype.scrollIntoView = originalScrollIntoView;
+            Element.prototype.getBoundingClientRect = originalGetBoundingClientRect;
             disableReactActEnvironment();
             disableJSDOM();
         });
@@ -306,6 +327,13 @@ describe('Tool Confirmation Types', () => {
             const button = Array.from(container.querySelectorAll('button')).find(candidate => candidate.textContent === text);
             expect(button, text).to.not.be.undefined;
             React.act(() => button!.click());
+        }
+
+        /** The step was scrolled into view by its 50 below the fold, in the chat's scroll container only. */
+        function expectRevealedInScroller(): void {
+            expect(scroller.scrollTop).to.equal(50);
+            expect(outer.scrollTop).to.equal(0);
+            expect(scrollIntoViewCalls).to.equal(0);
         }
 
         function openDropdown(type: 'allow' | 'deny'): string[] {
@@ -357,7 +385,7 @@ describe('Tool Confirmation Types', () => {
             expect(allowed).to.deep.equal([]);
             const warning = container.querySelector('.theia-tool-confirmation-always-allow-modal');
             expect(warning?.textContent).to.contain('This tool can modify system files.');
-            expect(scrolledIntoView).to.deep.equal([warning]);
+            expectRevealedInScroller();
             clickButton('I understand, enable auto-approval');
             expect(allowed).to.deep.equal(['forever']);
         });
@@ -388,14 +416,21 @@ describe('Tool Confirmation Types', () => {
             expect(denied).to.deep.equal([['forever', undefined]]);
         });
 
+        it('leaves the scroll position alone while the buttons are shown', () => {
+            renderActions();
+            openDropdown('allow');
+            pick('Allow for this Chat');
+            expect(scroller.scrollTop).to.equal(0);
+        });
+
         it('brings the deny reason input into view once when it opens and denies with the reason', () => {
             renderActions();
             openDropdown('deny');
             pick('Deny with reason...');
-            const step = container.querySelector('.theia-tool-confirmation-deny-reason');
             const input = container.querySelector<HTMLInputElement>('.theia-tool-confirmation-deny-reason-input')!;
-            expect(scrolledIntoView).to.deep.equal([step]);
+            expectRevealedInScroller();
             expect(document.activeElement).to.equal(input);
+            scroller.scrollTop = 0;
 
             // React tracks the input value itself: set it through the native setter so that onChange fires.
             const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
@@ -403,7 +438,7 @@ describe('Tool Confirmation Types', () => {
                 setValue.call(input, ' not now ');
                 input.dispatchEvent(new window.Event('input', { bubbles: true }));
             });
-            expect(scrolledIntoView).to.have.length(1);
+            expect(scroller.scrollTop).to.equal(0);
             clickButton('Deny');
             expect(denied).to.deep.equal([['once', 'not now']]);
         });

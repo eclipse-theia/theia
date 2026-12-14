@@ -16,7 +16,7 @@
 
 import { ChatResponsePartRenderer } from '@theia/ai-chat-ui/lib/browser/chat-response-part-renderer';
 import { ResponseNode } from '@theia/ai-chat-ui/lib/browser/chat-tree-view';
-import { CountdownTimer, InlineActionMenuNode, useToolConfirmationState } from '@theia/ai-chat-ui/lib/browser/chat-response-renderer/tool-confirmation';
+import { CountdownTimer, InlineActionMenuNode, revealInScrollContainer, useToolConfirmationState } from '@theia/ai-chat-ui/lib/browser/chat-response-renderer/tool-confirmation';
 import { CopyButton, MetaRow, OutputBox, formatDuration } from '@theia/ai-chat-ui/lib/browser/chat-response-renderer/tool-call-rendering';
 import { ChatResponseContent, ToolCallChatResponseContent } from '@theia/ai-chat/lib/common';
 import { ToolConfirmationMode as ToolConfirmationPreferenceMode } from '@theia/ai-chat/lib/common/chat-tool-preferences';
@@ -499,8 +499,8 @@ export const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmat
     // The warning and the deny reason input replace the buttons in place and are taller than them, so their own
     // buttons may open below the visible part of the chat: bring them into view when they open, not while typing.
     React.useLayoutEffect(() => {
-        if (uiState.kind !== 'buttons') {
-            stepRef.current?.scrollIntoView({ block: 'nearest' });
+        if (uiState.kind !== 'buttons' && stepRef.current) {
+            revealInScrollContainer(stepRef.current);
         }
     }, [uiState.kind]);
 

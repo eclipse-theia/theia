@@ -21,6 +21,7 @@ import { ToolCallChatResponseContent } from '@theia/ai-chat/lib/common';
 import { ToolRequest } from '@theia/ai-core';
 import { CommandMenu, ContextExpressionMatcher, MenuPath } from '@theia/core/lib/common/menu';
 import { GroupImpl } from '@theia/core/lib/browser/menu/composite-menu-node';
+import { ElementExt } from '@theia/core/shared/@lumino/domutils';
 import { ToolConfirmationMode as ToolConfirmationPreferenceMode } from '@theia/ai-chat/lib/common/chat-tool-preferences';
 import { ToolConfirmationManager } from '@theia/ai-chat/lib/browser/chat-tool-preference-bindings';
 import { PendingToolConfirmationTracker } from '@theia/ai-chat/lib/browser/pending-tool-confirmation-tracker';
@@ -193,6 +194,24 @@ export class InlineActionMenuNode implements CommandMenu {
 }
 
 /**
+ * Scrolls the closest scroll container of `element`, and nothing else, by as little as needed to show `element`.
+ *
+ * Deliberately not `Element.scrollIntoView()`: that scrolls every scrollable ancestor up to the viewport, also
+ * those with `overflow: hidden`, which shifts the whole application shell.
+ */
+export function revealInScrollContainer(element: Element): void {
+    let container = element.parentElement;
+    while (container) {
+        const overflowY = container.ownerDocument.defaultView?.getComputedStyle(container).overflowY;
+        if ((overflowY === 'auto' || overflowY === 'scroll') && container.scrollHeight > container.clientHeight) {
+            ElementExt.scrollIntoViewIfNeeded(container, element);
+            return;
+        }
+        container = container.parentElement;
+    }
+}
+
+/**
  * State of the {@link ToolConfirmationActions}:
  * - 'buttons': the Allow / Deny split buttons
  * - 'always-allow': the warning shown before a tool with `confirmAlwaysAllow` is allowed for the chat or always
@@ -236,7 +255,9 @@ export const ToolConfirmationActions: React.FC<ToolConfirmationActionsProps> = (
         if (uiState.kind === 'buttons') {
             return;
         }
-        stepRef.current?.scrollIntoView({ block: 'nearest' });
+        if (stepRef.current) {
+            revealInScrollContainer(stepRef.current);
+        }
         if (uiState.kind === 'deny-reason') {
             denyReasonInputRef.current?.focus({ preventScroll: true });
         }

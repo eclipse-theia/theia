@@ -35,8 +35,11 @@ describe('ShellExecutionConfirmationActions', () => {
     let root: Root;
     let disableReactActEnvironment: () => void;
     let menuEntries: MenuEntry[];
-    let scrolledIntoView: Element[];
+    let outer: HTMLDivElement;
+    let scroller: HTMLDivElement;
+    let scrollIntoViewCalls: number;
     let originalScrollIntoView: Element['scrollIntoView'];
+    let originalGetBoundingClientRect: Element['getBoundingClientRect'];
     let calls: string[];
 
     /** Records the entries of the last dropdown menu the actions opened. */
@@ -64,12 +67,29 @@ describe('ShellExecutionConfirmationActions', () => {
         disableJSDOM = enableJSDOM();
         disableReactActEnvironment = enableReactActEnvironment();
         menuEntries = [];
-        scrolledIntoView = [];
         calls = [];
+        // The chat's scroll container, 200 high, inside an ancestor that must never be scrolled (stands in for the
+        // Theia shell). JSDOM performs no layout: a confirmation step is laid out from 150 to 250, 50 below the fold.
+        outer = document.createElement('div');
+        scroller = document.createElement('div');
+        for (const element of [outer, scroller]) {
+            element.style.overflowY = 'auto';
+            Object.defineProperty(element, 'scrollHeight', { value: 1000, configurable: true });
+            Object.defineProperty(element, 'clientHeight', { value: 200, configurable: true });
+        }
+        originalGetBoundingClientRect = Element.prototype.getBoundingClientRect;
+        Element.prototype.getBoundingClientRect = function (this: Element): DOMRect {
+            const top = this === scroller || this === outer ? 0 : 150;
+            const height = this === scroller || this === outer ? 200 : 100;
+            return { top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+        };
+        scrollIntoViewCalls = 0;
         originalScrollIntoView = Element.prototype.scrollIntoView;
-        Element.prototype.scrollIntoView = function (this: Element): void { scrolledIntoView.push(this); };
+        Element.prototype.scrollIntoView = function (): void { scrollIntoViewCalls++; };
         container = document.createElement('div');
-        document.body.appendChild(container);
+        document.body.appendChild(outer);
+        outer.appendChild(scroller);
+        scroller.appendChild(container);
         root = createRoot(container);
         React.act(() => root.render(<ShellExecutionConfirmationActions
             command='ls'
@@ -84,8 +104,9 @@ describe('ShellExecutionConfirmationActions', () => {
 
     afterEach(() => {
         React.act(() => root.unmount());
-        container.remove();
+        outer.remove();
         Element.prototype.scrollIntoView = originalScrollIntoView;
+        Element.prototype.getBoundingClientRect = originalGetBoundingClientRect;
         disableReactActEnvironment();
         disableJSDOM();
     });
@@ -102,6 +123,13 @@ describe('ShellExecutionConfirmationActions', () => {
         React.act(() => button!.click());
     }
 
+    /** The step was scrolled into view by its 50 below the fold, in the chat's scroll container only. */
+    function expectRevealedInScroller(): void {
+        expect(scroller.scrollTop).to.equal(50);
+        expect(outer.scrollTop).to.equal(0);
+        expect(scrollIntoViewCalls).to.equal(0);
+    }
+
     function pick(type: 'allow' | 'deny', label: string): void {
         click(`.${type} .theia-tool-confirmation-chevron-btn`);
         const entry = menuEntries.find(candidate => candidate.label === label);
@@ -113,16 +141,16 @@ describe('ShellExecutionConfirmationActions', () => {
         pick('allow', 'Always allow all shell commands...');
         const warning = container.querySelector('.theia-tool-confirmation-always-allow-modal');
         expect(warning).to.not.be.null;
-        expect(scrolledIntoView).to.deep.equal([warning]);
+        expectRevealedInScroller();
         clickButton('I understand, allow all');
         expect(calls).to.deep.equal(['allow-all-forever']);
     });
 
     it('brings the deny reason input into view once when it opens', () => {
         pick('deny', 'Deny with reason...');
-        const step = container.querySelector('.theia-tool-confirmation-deny-reason');
         const input = container.querySelector<HTMLInputElement>('.theia-tool-confirmation-deny-reason-input')!;
-        expect(scrolledIntoView).to.deep.equal([step]);
+        expectRevealedInScroller();
+        scroller.scrollTop = 0;
 
         // React tracks the input value itself: set it through the native setter so that onChange fires.
         const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
@@ -130,7 +158,7 @@ describe('ShellExecutionConfirmationActions', () => {
             setValue.call(input, 'not now');
             input.dispatchEvent(new window.Event('input', { bubbles: true }));
         });
-        expect(scrolledIntoView).to.have.length(1);
+        expect(scroller.scrollTop).to.equal(0);
         clickButton('Deny');
         expect(calls).to.deep.equal(['deny:not now']);
     });
@@ -138,6 +166,6 @@ describe('ShellExecutionConfirmationActions', () => {
     it('does not scroll while the buttons are shown', () => {
         click('.allow .theia-tool-confirmation-main-btn');
         expect(calls).to.deep.equal(['allow']);
-        expect(scrolledIntoView).to.deep.equal([]);
+        expect(scroller.scrollTop).to.equal(0);
     });
 });
