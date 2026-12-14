@@ -14,30 +14,49 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { AIVariable, AIVariableContext, AIVariableContribution, AIVariableResolutionRequest, AIVariableResolver, AIVariableService, ResolvedAIVariable } from '@theia/ai-core';
-import { ILogger, MaybePromise, nls, QuickInputService, QuickPickItem, QuickPickItemOrSeparator } from '@theia/core';
+import {
+    AIVariable, AIVariableContext, AIVariableContribution, AIVariableResolutionRequest, AIVariableResolver, AIVariableService, ResolvedAIVariable
+} from '@theia/ai-core';
+import { ILogger, MaybePromise, nls, QuickInputService } from '@theia/core';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { TerminalService } from '@theia/terminal/lib/browser/base/terminal-service';
+import { TerminalBlock } from '@theia/terminal/lib/browser/base/terminal-widget';
 
-const TERMINAL_COMMAND_BLOCK: AIVariable = {
+export const TERMINAL_COMMAND_BLOCK: AIVariable = {
     id: 'ai-terminal:terminal-command-block',
     description: nls.localize('theia/ai/terminal/terminalCommandBlockAIVariable/description', 'Stores an executed terminal command and its corresponding output.'),
     name: 'terminalCommand',
     args: [{
-        name: 'index',
-        description: nls.localize('theia/ai/terminal/terminalCommandBlockAIVariable/index/description',
-            'Index of the command block in the terminal history. Defaults to the last command if not specified.'
+        name: 'reference',
+        description: nls.localize('theia/ai/terminal/terminalCommandBlockAIVariable/reference/description',
+            'A terminal and command block reference (<terminalId>/<blockId>), or a legacy command history index. Defaults to the last command if not specified.'
         )
     }]
 };
 
-interface CommandBlockQuickPickItem extends QuickPickItem {
-    blockIndex: number;
+export interface TerminalBlockReference {
+    terminalId: string;
+    blockId: string;
 }
 
-namespace CommandBlockQuickPickItem {
-    export function is(item: QuickPickItemOrSeparator): item is CommandBlockQuickPickItem {
-        return 'blockIndex' in item;
+export namespace TerminalBlockReference {
+    export const SEPARATOR = '/';
+
+    export function createArgString(reference: TerminalBlockReference): string {
+        return `${reference.terminalId}${SEPARATOR}${reference.blockId}`;
+    }
+
+    export function parseArg(arg: string): TerminalBlockReference | undefined {
+        const separatorIndex = arg.lastIndexOf(SEPARATOR);
+        if (separatorIndex <= 0 || separatorIndex === arg.length - 1) {
+            return undefined;
+        }
+        const terminalId = arg.slice(0, separatorIndex).trim();
+        const blockId = arg.slice(separatorIndex + 1).trim();
+        if (!terminalId || !blockId) {
+            return undefined;
+        }
+        return { terminalId, blockId };
     }
 }
 
@@ -66,6 +85,22 @@ export class AiTerminalCommandBlockVariableContribution implements AIVariableCon
     }
 
     async resolve(request: AIVariableResolutionRequest, context: AIVariableContext): Promise<ResolvedAIVariable | undefined> {
+        const arg = request.arg?.trim();
+        if (arg && !Number.isFinite(Number(arg))) {
+            const reference = TerminalBlockReference.parseArg(arg);
+            if (!reference) {
+                this.logger.warn(`Invalid terminal command block reference: ${request.arg}`);
+                return undefined;
+            }
+            const selectedTerminal = this.terminalService.getById(reference.terminalId);
+            const selectedBlock = selectedTerminal?.commandHistoryState?.commandHistory.find(candidate => candidate.id === reference.blockId);
+            return selectedBlock ? {
+                variable: TERMINAL_COMMAND_BLOCK,
+                value: this.formatBlock(selectedBlock)
+            } : undefined;
+        }
+
+        // Preserve index-only references and the no-argument buffer fallback for existing prompts.
         const terminal = this.terminalService.lastUsedTerminal;
         if (!terminal) {
             return undefined;
@@ -76,22 +111,16 @@ export class AiTerminalCommandBlockVariableContribution implements AIVariableCon
                     - AiTerminalCommandBlockVariableContribution.FALLBACK_TERMINAL_LINE_COUNT, 0),
                 AiTerminalCommandBlockVariableContribution.FALLBACK_TERMINAL_LINE_COUNT
             ).join('\n');
-            if (!bufferContent) {
-                return undefined;
-            }
-            return {
+            return bufferContent ? {
                 variable: TERMINAL_COMMAND_BLOCK,
                 value: bufferContent
-            };
+            } : undefined;
         }
         const commandHistory = terminal.commandHistoryState.commandHistory;
         if (commandHistory.length === 0) {
             return undefined;
         }
-
-        const trimmedArg = request.arg?.trim();
-        const commandIndex = trimmedArg ? Number(trimmedArg) : commandHistory.length - 1;
-
+        const commandIndex = arg ? Number(arg) : commandHistory.length - 1;
         if (!Number.isInteger(commandIndex) || commandIndex < 0 || commandIndex >= commandHistory.length) {
             this.logger.warn(`Invalid terminal command index (must be an integer and between 0 and ${commandHistory.length - 1}): ${request.arg}`);
             return undefined;
@@ -102,42 +131,39 @@ export class AiTerminalCommandBlockVariableContribution implements AIVariableCon
         }
         return {
             variable: TERMINAL_COMMAND_BLOCK,
-            value: `### Terminal Command:\n${block.command}\n\n### Terminal Output:\n${block.output}`
+            value: this.formatBlock(block)
         };
     }
 
+    protected formatBlock(block: TerminalBlock): string {
+        return `### Terminal Command:\n${block.command}\n\n### Terminal Output:\n${block.output}`;
+    }
+
     protected async pickCommandBlock(): Promise<string | undefined> {
-        if (!this.terminalService.lastUsedTerminal?.commandHistoryState) {
+        const terminals = this.terminalService.all.filter(candidate => candidate.commandHistoryState?.commandHistory.length);
+        if (!terminals.length) {
             return undefined;
         }
-        const commandHistory = this.terminalService.lastUsedTerminal.commandHistoryState.commandHistory;
-        const quickPick = this.quickInputService.createQuickPick();
-        quickPick.title = nls.localize('theia/ai/terminal/terminalCommandBlockAIVariable/quickPick/title', 'Select a command and its output from the terminal history');
-        quickPick.placeholder = nls.localize(
-            'theia/ai/terminal/terminalCommandBlockAIVariable/quickPick/placeholder',
-            'Type to filter commands'
+        const terminalSelection = await this.quickInputService.showQuickPick(
+            terminals.map(candidate => ({ label: candidate.title.label, description: candidate.id, terminal: candidate })),
+            { title: nls.localize('theia/ai/terminal/terminalCommandBlockAIVariable/quickPick/terminalTitle', 'Select a terminal') }
         );
-        quickPick.items = commandHistory.map((block, i) => (
-            {
+        if (!terminalSelection) {
+            return undefined;
+        }
+        const terminal = terminalSelection.terminal;
+        const commandHistory = terminal.commandHistoryState?.commandHistory ?? [];
+        const blockSelection = await this.quickInputService.showQuickPick(
+            commandHistory.map(block => ({
                 label: block.command,
-                // replace all whitespace with a single space for better readability
                 description: block.output.replace(/\s+/g, ' ').trim().slice(0, 60),
-                blockIndex: i
-            } as CommandBlockQuickPickItem
-        )).toReversed();
-        quickPick.show();
-        return new Promise(resolve => {
-            quickPick.onDidAccept(() => {
-                const selected = quickPick.selectedItems[0];
-                if (CommandBlockQuickPickItem.is(selected)) {
-                    resolve(String(selected.blockIndex));
-                }
-                quickPick.dispose();
-            });
-            quickPick.onDidHide(() => {
-                resolve(undefined);
-                quickPick.dispose();
-            });
-        });
+                block
+            })).toReversed(),
+            {
+                title: nls.localize('theia/ai/terminal/terminalCommandBlockAIVariable/quickPick/title', 'Select a command and its output from the terminal history'),
+                placeholder: nls.localize('theia/ai/terminal/terminalCommandBlockAIVariable/quickPick/placeholder', 'Type to filter commands')
+            }
+        );
+        return blockSelection ? TerminalBlockReference.createArgString({ terminalId: terminal.id, blockId: blockSelection.block.id }) : undefined;
     }
 }

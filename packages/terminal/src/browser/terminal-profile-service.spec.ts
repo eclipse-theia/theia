@@ -116,18 +116,44 @@ describe('DefaultTerminalProfileService', () => {
 });
 
 describe('ShellTerminalProfile', () => {
-    it('should create the terminal with the location it is started with', async () => {
-        const created: TerminalWidgetOptions[] = [];
+    let created: TerminalWidgetOptions[];
+    let starts: string[];
+    let profile: ShellTerminalProfile;
+
+    beforeEach(() => {
+        created = [];
+        starts = [];
         const terminalService = {
             newTerminal: async (options: TerminalWidgetOptions) => {
                 created.push(options);
-                return { start: async () => 0 } as unknown as TerminalWidget;
+                return {
+                    start: async () => {
+                        starts.push('start');
+                        return 0;
+                    },
+                    startWhenShown: () => starts.push('startWhenShown')
+                } as unknown as TerminalWidget;
             }
         } as unknown as TerminalService;
-        const profile = new ShellTerminalProfile(terminalService, { shellPath: '/bin/zsh' });
+        profile = new ShellTerminalProfile(terminalService, { shellPath: '/bin/zsh' });
+    });
 
+    it('should create the terminal with the location it is started with', async () => {
         await profile.start({ location: { parentTerminal: 'terminal-0' } });
 
         expect(created).to.deep.equal([{ shellPath: '/bin/zsh', location: { parentTerminal: 'terminal-0' } }]);
+    });
+
+    it('should start the terminal right away by default', async () => {
+        await profile.start();
+
+        expect(starts).to.deep.equal(['start']);
+    });
+
+    it('should defer the start of the terminal until it is shown if requested', async () => {
+        await profile.start({ startWhenShown: true });
+
+        expect(starts).to.deep.equal(['startWhenShown']);
+        expect(created).to.deep.equal([{ shellPath: '/bin/zsh' }]);
     });
 });

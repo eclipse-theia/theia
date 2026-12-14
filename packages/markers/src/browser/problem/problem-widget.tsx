@@ -23,7 +23,7 @@ import {
     TreeWidget, TreeProps, ContextMenuRenderer, TreeNode, NodeProps, TreeModel,
     ApplicationShell, Navigatable, ExpandableTreeNode, SelectableTreeNode, TREE_NODE_INFO_CLASS, codicon, Message
 } from '@theia/core/lib/browser';
-import { DiagnosticSeverity } from '@theia/core/shared/vscode-languageserver-protocol';
+import { Diagnostic, DiagnosticSeverity } from '@theia/core/shared/vscode-languageserver-protocol';
 import * as React from '@theia/core/shared/react';
 import { ProblemPreferences } from '../../common/problem-preferences.js';
 import { DisposableCollection } from '@theia/core/lib/common/disposable';
@@ -187,7 +187,7 @@ export class ProblemWidget extends TreeWidget {
         return {
             severityClass,
             severityLabel,
-            message: marker.data.message,
+            message: Diagnostic.getMessageString(marker.data),
             line,
             column,
             location,

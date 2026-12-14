@@ -440,8 +440,8 @@ export class ReplaceContentInFileFunctionHelper {
             if (result.fileElement) {
                 await result.fileElement.apply();
 
-                const action = result.reset ? 'reset and' : '';
-                return `Successfully ${action} applied replacements to file ${result.path}.`;
+                const action = result.reset ? 'reset and applied' : 'applied';
+                return `Successfully ${action} replacements to file ${result.path}.`;
             } else {
                 return `No changes needed for file ${result.path}. Content already matches the requested state.`;
             }

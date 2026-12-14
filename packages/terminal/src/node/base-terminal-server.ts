@@ -88,6 +88,7 @@ export abstract class BaseTerminalServer implements IBaseTerminalServer {
         return {
             executable: terminal.executable,
             arguments: terminal.arguments,
+            dimensions: terminal.dimensions
         };
     }
 

@@ -355,7 +355,10 @@ export class ChatServiceImpl implements ChatService {
             genericCapabilitySelections: request.genericCapabilitySelections
         };
         const resolvedContext = await this.resolveChatContext(request.variables ?? session.model.context.getVariables(), resolutionContext);
-        const parsedRequest = await this.chatRequestParser.parseChatRequest(request, session.model.location, resolvedContext);
+        const parsedRequest = await this.chatRequestParser.parseChatRequest(request, session.model.location, resolvedContext, {
+            // The same agent as below, so that a slash command resolves to the command for that agent
+            selectAgentId: unresolved => this.getAgent(unresolved, session)?.id
+        });
         const agent = this.getAgent(parsedRequest, session);
         session.pinnedAgent = agent;
 
@@ -396,9 +399,16 @@ export class ChatServiceImpl implements ChatService {
             }
         });
 
-        agent.invoke(requestModel).catch(error => requestModel.response.error(error));
+        this.invokeAgent(agent, requestModel).catch(error => requestModel.response.error(error));
 
         return invocation;
+    }
+
+    protected async invokeAgent(agent: ChatAgent, request: MutableChatRequestModel): Promise<void> {
+        if (await agent.handleCommand?.(request)) {
+            return;
+        }
+        await agent.invoke(request);
     }
 
     protected cancelIncompleteRequests(session: ChatSessionInternal): void {

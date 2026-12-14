@@ -15,22 +15,16 @@
 // *****************************************************************************
 
 import { ChatWelcomeMessageProvider } from '@theia/ai-chat-ui/lib/browser/chat-tree-view';
-import { formatTimeAgo } from '@theia/ai-chat-ui/lib/browser/chat-date-utils';
-import {
-    ChatAgentService, ChatService, ChatSessionMetadata
-} from '@theia/ai-chat';
 import { BYPASS_MODEL_REQUIREMENT_PREF, WELCOME_SCREEN_SESSIONS_PREF } from '@theia/ai-chat/lib/common/ai-chat-preferences';
 import { AI_CHAT_SHOW_CHATS_COMMAND } from '@theia/ai-chat-ui/lib/browser/chat-view-commands';
-import { ChatSessionItemAction, ChatSessionItemActionContribution } from './chat-session-item-action-contribution.js';
 import { ChatSessionListService } from './chat-session-list-service.js';
-import { SectionedSessions, SessionRow, SessionsList } from './chat-session-list-components.js';
-import { ChatSessionItem } from './chat-session-item.js';
+import { ChatSessionListRenderer } from './chat-session-list-renderer.js';
+import { SectionedSessions } from './chat-session-list-components.js';
 import { FrontendLanguageModelRegistry } from '@theia/ai-core/lib/common';
-import { CommandRegistry, ContributionProvider, Emitter, Event, PreferenceService } from '@theia/core';
-import { ApplicationShell, HoverService } from '@theia/core/lib/browser';
+import { CommandRegistry, Emitter, Event, PreferenceService } from '@theia/core';
+import { ApplicationShell } from '@theia/core/lib/browser';
 import { AISessionsWidget } from './ai-sessions-widget.js';
-import { MarkdownRenderer, MarkdownRendererFactory } from '@theia/core/lib/browser/markdown-rendering/markdown-renderer';
-import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
+import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
 import * as React from '@theia/core/shared/react';
 
 @injectable()
@@ -38,26 +32,11 @@ export class ChatSessionsWelcomeMessageProvider implements ChatWelcomeMessagePro
 
     readonly priority = 50;
 
-    @inject(ChatService)
-    protected readonly chatService: ChatService;
-
     @inject(CommandRegistry)
     protected readonly commandRegistry: CommandRegistry;
 
     @inject(PreferenceService)
     protected readonly preferenceService: PreferenceService;
-
-    @inject(ChatAgentService)
-    protected readonly chatAgentService: ChatAgentService;
-
-    @inject(HoverService)
-    protected readonly hoverService: HoverService;
-
-    @inject(MarkdownRendererFactory)
-    protected readonly markdownRendererFactory: MarkdownRendererFactory;
-
-    @inject(ContributionProvider) @named(ChatSessionItemActionContribution)
-    protected readonly chatSessionItemActionContributions: ContributionProvider<ChatSessionItemActionContribution>;
 
     @inject(FrontendLanguageModelRegistry)
     protected readonly languageModelRegistry: FrontendLanguageModelRegistry;
@@ -68,17 +47,12 @@ export class ChatSessionsWelcomeMessageProvider implements ChatWelcomeMessagePro
     @inject(ChatSessionListService)
     protected readonly sessionListService: ChatSessionListService;
 
+    @inject(ChatSessionListRenderer)
+    protected readonly sessionListRenderer: ChatSessionListRenderer;
+
     protected _inputEnabled = false;
 
     protected _sessionsWidgetAttached = false;
-
-    protected _markdownRenderer: MarkdownRenderer | undefined;
-    protected get markdownRenderer(): MarkdownRenderer {
-        if (!this._markdownRenderer) {
-            this._markdownRenderer = this.markdownRendererFactory();
-        }
-        return this._markdownRenderer;
-    }
 
     protected readonly onStateChangedEmitter = new Emitter<void>();
     readonly onStateChanged: Event<void> = this.onStateChangedEmitter.event;
@@ -155,67 +129,15 @@ export class ChatSessionsWelcomeMessageProvider implements ChatWelcomeMessagePro
 
         return (
             <div className="theia-WelcomeMessage" key="sessions-section">
-                <div className="theia-WelcomeMessage-SessionsSection">
-                    <SessionsList
-                        rows={rows}
-                        maxSessions={maxSessions}
-                        renderRow={this.renderSessionRow}
-                        onBrowseAll={this.handleBrowseAllChats}
-                    />
+                <div className="theia-ChatSessions-Section">
+                    {this.sessionListRenderer.renderSessionsList(rows, {
+                        maxSessions,
+                        onBrowseAll: this.handleBrowseAllChats
+                    })}
                 </div>
             </div>
         );
     }
-
-    protected getSessionActions(session: ChatSessionMetadata): ChatSessionItemAction[] {
-        return this.chatSessionItemActionContributions
-            .getContributions()
-            .flatMap(c => c.getActions(session))
-            .filter(action => this.commandRegistry.isEnabled(action.commandId, session))
-            .sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0));
-    }
-
-    protected renderSessionRow = (row: SessionRow): React.ReactNode => this.renderSessionRowAtDepth(row, 0);
-
-    protected renderSessionRowAtDepth(row: SessionRow, depth: number): React.ReactNode {
-        const hasChildSessions = row.childSessions.length > 0;
-        const isExpanded = hasChildSessions && this.sessionListService.isExpanded(row.session.sessionId);
-        const descendantNeedsAttention = this.sessionListService.descendantRequiresAction(row);
-
-        return (
-            <React.Fragment key={row.session.sessionId}>
-                <ChatSessionItem
-                    session={row.session}
-                    isRestored={row.isRestored}
-                    chatService={this.chatService}
-                    chatAgentService={this.chatAgentService}
-                    hoverService={this.hoverService}
-                    markdownRenderer={this.markdownRenderer}
-                    unreadState={this.sessionListService}
-                    onClick={() => this.handleSessionItemClick(row.session.sessionId)}
-                    actions={this.getSessionActions(row.session)}
-                    onAction={this.handleSessionItemAction}
-                    formatTimeAgo={date => formatTimeAgo(date)}
-                    hasChildSessions={hasChildSessions}
-                    isChildSession={depth > 0}
-                    depth={depth}
-                    isExpanded={isExpanded}
-                    descendantNeedsAttention={descendantNeedsAttention}
-                    onToggleExpand={hasChildSessions ? () => this.sessionListService.toggleExpand(row.session.sessionId) : undefined}
-                />
-                {isExpanded && row.childSessions.map(child => this.renderSessionRowAtDepth(child, depth + 1))}
-            </React.Fragment>
-        );
-    }
-
-    protected handleSessionItemAction = (action: ChatSessionItemAction, session: ChatSessionMetadata): void => {
-        this.commandRegistry.executeCommand(action.commandId, session);
-    };
-
-    protected handleSessionItemClick = async (sessionId: string): Promise<void> => {
-        await this.chatService.getOrRestoreSession(sessionId);
-        this.chatService.setActiveSession(sessionId, { focus: true });
-    };
 
     protected handleBrowseAllChats = (): void => {
         this.commandRegistry.executeCommand(AI_CHAT_SHOW_CHATS_COMMAND.id);

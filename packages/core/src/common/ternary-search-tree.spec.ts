@@ -18,6 +18,7 @@ import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { TernarySearchTree, KeySequenceIterator } from './ternary-search-tree.js';
 import { KeyCode, KeySequence, Key, KeyModifier } from './keys.js';
+import URI from './uri.js';
 
 describe('KeySequenceIterator', () => {
     let iterator: KeySequenceIterator;
@@ -277,5 +278,143 @@ describe('TernarySearchTree for KeySequences', () => {
         const result = arrayTree.get(keySequence);
         expect(result).to.deep.equal(bindings);
         expect(result).to.have.lengthOf(3);
+    });
+});
+
+describe('TernarySearchTree balancing', () => {
+
+    interface TreeNode {
+        segment: string;
+        value: unknown;
+        height: number;
+        left?: TreeNode;
+        mid?: TreeNode;
+        right?: TreeNode;
+    }
+
+    const rootOf = (tree: TernarySearchTree<URI, unknown>): TreeNode | undefined => (tree as unknown as { _root?: TreeNode })._root;
+
+    /**
+     * Asserts that every level is a balanced binary search tree with correct heights and without leftover nodes.
+     * @returns the height of the level rooted at the given node
+     */
+    function assertBalanced(node: TreeNode | undefined): number {
+        if (!node) {
+            return 0;
+        }
+        const left = assertBalanced(node.left);
+        const right = assertBalanced(node.right);
+        expect(node.height, `height of '${node.segment}'`).to.equal(1 + Math.max(left, right));
+        expect(Math.abs(right - left), `balance of '${node.segment}'`).to.be.at.most(1);
+        expect(node.value !== undefined || node.mid !== undefined, `'${node.segment}' holds a value or a next level`).to.be.true;
+        assertBalanced(node.mid);
+        return node.height;
+    }
+
+    /** Measured height of the level that holds the children of the given URI. */
+    function childLevelHeight(tree: TernarySearchTree<URI, unknown>, parent: string): number {
+        let node = rootOf(tree);
+        for (const segment of ['file', ...parent.split('/').filter(Boolean)]) {
+            while (node && node.segment !== segment) {
+                node = segment < node.segment ? node.left : node.right;
+            }
+            node = node?.mid;
+        }
+        const measure = (level: TreeNode | undefined): number => level ? 1 + Math.max(measure(level.left), measure(level.right)) : 0;
+        return measure(node);
+    }
+
+    /** Deterministic pseudo-random numbers in `[0, 1)`, so that failures can be reproduced. */
+    function random(seed: number): () => number {
+        return () => {
+            seed = (seed + 0x6D2B79F5) | 0;
+            let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+            t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+    }
+
+    const siblings = (count: number): URI[] => Array.from({ length: count }, (_, index) => new URI(`file:///workspace/node_modules/package-${String(index).padStart(5, '0')}`));
+
+    it('keeps a level balanced when siblings are inserted in sorted order', () => {
+        const tree = TernarySearchTree.forUris<number>(true);
+        const uris = siblings(2000);
+        uris.forEach((uri, index) => tree.set(uri, index));
+
+        assertBalanced(rootOf(tree));
+        // an AVL tree with 2000 nodes is at most 15 levels high, a degenerated one is 2000 levels high
+        expect(childLevelHeight(tree, '/workspace/node_modules')).to.be.at.most(15);
+        uris.forEach((uri, index) => expect(tree.get(uri)).to.equal(index));
+    });
+
+    it('keeps a level balanced when siblings are deleted in sorted order', () => {
+        const tree = TernarySearchTree.forUris<number>(true);
+        const uris = siblings(2000);
+        uris.forEach((uri, index) => tree.set(uri, index));
+        uris.slice(0, 1500).forEach(uri => tree.delete(uri));
+
+        assertBalanced(rootOf(tree));
+        expect(childLevelHeight(tree, '/workspace/node_modules')).to.be.at.most(10);
+        uris.forEach((uri, index) => expect(tree.get(uri)).to.equal(index < 1500 ? undefined : index));
+    });
+
+    it('behaves like a map under random insertions and deletions', () => {
+        const next = random(17);
+        const tree = TernarySearchTree.forUris<number>(true);
+        const expected = new Map<string, number>();
+        const keys: string[] = [];
+        for (let folder = 0; folder < 8; folder++) {
+            keys.push(`file:///root/folder${folder}`);
+            for (let file = 0; file < 40; file++) {
+                keys.push(`file:///root/folder${folder}/file${file}`);
+            }
+        }
+        for (let operation = 1; operation <= 4000; operation++) {
+            const key = keys[Math.floor(next() * keys.length)];
+            if (next() < 0.6) {
+                tree.set(new URI(key), operation);
+                expected.set(key, operation);
+            } else {
+                tree.delete(new URI(key));
+                expected.delete(key);
+            }
+            if (operation % 100 === 0) {
+                assertBalanced(rootOf(tree));
+                for (const k of keys) {
+                    expect(tree.get(new URI(k)), k).to.equal(expected.get(k));
+                }
+                const entries = new Map<string, number>();
+                tree.forEach((value, uri) => entries.set(uri.toString(), value));
+                expect(entries).to.deep.equal(expected);
+            }
+        }
+    });
+
+    it('keeps the next level of the sibling that replaces a deleted node', () => {
+        const tree = TernarySearchTree.forUris<string>(true);
+        // 'b' becomes the root of the level with 'a' and 'c' as children, 'c' has no value of its own
+        tree.set(new URI('file:///b'), 'b');
+        tree.set(new URI('file:///a'), 'a');
+        tree.set(new URI('file:///c/x'), 'c/x');
+
+        tree.delete(new URI('file:///b'));
+
+        assertBalanced(rootOf(tree));
+        expect(tree.get(new URI('file:///b'))).to.be.undefined;
+        expect(tree.get(new URI('file:///a'))).to.equal('a');
+        expect(tree.get(new URI('file:///c/x'))).to.equal('c/x');
+    });
+
+    it('keeps falsy values when deleting a key below them', () => {
+        // eslint-disable-next-line no-null/no-null
+        const known = null;
+        const tree = TernarySearchTree.forUris<string | null>(true);
+        tree.set(new URI('file:///folder'), known);
+        tree.set(new URI('file:///folder/file'), 'file');
+
+        tree.delete(new URI('file:///folder/file'));
+
+        expect(tree.get(new URI('file:///folder'))).to.equal(known);
+        expect(tree.get(new URI('file:///folder/file'))).to.be.undefined;
     });
 });

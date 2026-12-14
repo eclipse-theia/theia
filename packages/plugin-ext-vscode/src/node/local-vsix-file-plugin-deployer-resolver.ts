@@ -16,11 +16,14 @@
 
 import * as path from 'path';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
-import { DuplicateExtensionError, PluginDeployerResolverContext, PluginIdentifiers } from '@theia/plugin-ext';
+import { DuplicateExtensionError, PluginDeployerHandler, PluginDeployerResolverContext, PluginIdentifiers, PluginType } from '@theia/plugin-ext';
 import { LocalPluginDeployerResolver } from '@theia/plugin-ext/lib/main/node/resolvers/local-plugin-deployer-resolver';
 import { PluginVSCodeEnvironment } from '../common/plugin-vscode-environment.js';
 import { isVSCodePluginFile } from './plugin-vscode-file-handler.js';
-import { existsInDeploymentDir, unpackToDeploymentDir, extractExtensionIdentityFromVsix } from './plugin-vscode-utils.js';
+import * as fs from '@theia/core/shared/fs-extra';
+import {
+    existsInDeploymentDir, extractExtensionIdentityFromVsix, getExtensionDeploymentDir, getTempDir, moveToDeploymentDir, TMP_DIR_PREFIX, unpackToDeploymentDir, unpackToTempDir
+} from './plugin-vscode-utils.js';
 import { ILogger } from '@theia/core';
 import { ArchiveExtractor } from '@theia/filesystem/lib/node/archive/archive-extractor';
 
@@ -30,6 +33,7 @@ export class LocalVSIXFilePluginDeployerResolver extends LocalPluginDeployerReso
     static FILE_EXTENSION = '.vsix';
 
     @inject(PluginVSCodeEnvironment) protected readonly environment: PluginVSCodeEnvironment;
+    @inject(PluginDeployerHandler) protected readonly pluginDeployerHandler: PluginDeployerHandler;
 
     @inject(ILogger) @named('plugin-ext-vscode:LocalVSIXFilePluginDeployerResolver')
     protected override readonly logger: ILogger;
@@ -69,13 +73,78 @@ export class LocalVSIXFilePluginDeployerResolver extends LocalPluginDeployerReso
 
         const versionedId = PluginIdentifiers.componentsToVersionedId(components);
 
-        // Check if the deployment directory already exists on disk
-        if (await existsInDeploymentDir(this.environment, versionedId)) {
-            const unversionedId = PluginIdentifiers.componentsToUnversionedId(components);
-            throw DuplicateExtensionError.create(`Extension ${unversionedId} is already installed (version: ${components.version}).`);
+        // The versioned ID is the key of a plugin in the deployment, so a user copy with the version of a built-in extension would never run.
+        // Refuse it before anything is unpacked, for every install path: "Install from VSIX...", the install command and `--install-extension`.
+        if (this.isBuiltInVersion(versionedId)) {
+            throw DuplicateExtensionError.create(
+                `Version ${components.version} of the extension '${PluginIdentifiers.componentsToUnversionedId(components)}' is built in. ` +
+                'A VSIX file with the same version cannot replace it.');
         }
 
-        const extensionDeploymentDir = await unpackToDeploymentDir(this.environment, localPath, versionedId, this.archiveExtractor);
+        // As in VS Code, a VSIX always replaces the installed extension: the same version, an upgrade or a downgrade.
+        // "Install from VSIX..." asks the user before it calls the install.
+        // The handler skips IDs that it knows and would keep the old metadata, so a redeploy of this version always needs an undeploy.
+        // The handler also keeps that metadata for a version that it uninstalled, for example after an upgrade, although the directory is gone.
+        // Other versions need no removal here: the handler uninstalls them when it deploys this one.
+        const extensionDeploymentDir = await this.replaceInDeploymentDir(localPath, versionedId, () => this.pluginDeployerHandler.undeployPlugin(versionedId));
         pluginResolverContext.addPlugin(versionedId, extensionDeploymentDir);
+    }
+
+    protected isBuiltInVersion(versionedId: PluginIdentifiers.VersionedId): boolean {
+        const unversionedId = PluginIdentifiers.toUnversioned(versionedId);
+        return this.pluginDeployerHandler.getDeployedPluginsById(unversionedId)
+            .some(plugin => plugin.type !== PluginType.User && PluginIdentifiers.componentsToVersionedId(plugin.metadata.model) === versionedId);
+    }
+
+    /**
+     * Replaces the deployment directory of an extension with the content of `sourcePath`.
+     *
+     * The source is unpacked to a temp directory first, so a source that cannot be unpacked changes nothing.
+     * Then the existing directory is moved aside, `beforeRemove` runs, and the new content is moved in.
+     * If `beforeRemove` or the move fails, the existing directory is moved back.
+     * `beforeRemove` can also delete locations of the extension outside of the deployment directory. These are not restored.
+     *
+     * @param beforeRemove called after the source is unpacked and before the new content replaces the existing directory.
+     */
+    protected async replaceInDeploymentDir(sourcePath: string, extensionId: string, beforeRemove: () => Promise<unknown>): Promise<string> {
+        const extensionDeploymentDir = await getExtensionDeploymentDir(this.environment, extensionId);
+        const tempDir = await unpackToTempDir(this.environment, sourcePath, extensionId, this.archiveExtractor);
+        let backupParentDir: string | undefined;
+        let backupDir: string | undefined;
+        try {
+            if (await fs.pathExists(extensionDeploymentDir)) {
+                // The backup is in a temp directory of the deployment directory: on the same file system, and not loaded as a plugin at start.
+                backupParentDir = await getTempDir(this.environment, TMP_DIR_PREFIX);
+                const previousDir = path.join(backupParentDir, 'previous');
+                await this.moveAside(extensionDeploymentDir, previousDir);
+                // Set only after the rename succeeds: until then, the deployment directory is still the installed copy.
+                backupDir = previousDir;
+            }
+            await beforeRemove();
+            await moveToDeploymentDir(tempDir, extensionDeploymentDir, extensionId);
+        } catch (e) {
+            await fs.remove(tempDir);
+            if (backupDir) {
+                await fs.remove(extensionDeploymentDir);
+                await fs.rename(backupDir, extensionDeploymentDir);
+            }
+            if (backupParentDir) {
+                await fs.remove(backupParentDir);
+            }
+            this.logger.error(`[${extensionId}]: could not replace "${extensionDeploymentDir}"`, e);
+            throw e;
+        }
+        if (backupParentDir) {
+            await fs.remove(backupParentDir);
+        }
+        return extensionDeploymentDir;
+    }
+
+    /**
+     * Moves the installed deployment directory of an extension to `backupDir`, before it is replaced.
+     * If this fails, the installed directory stays in place.
+     */
+    protected async moveAside(extensionDeploymentDir: string, backupDir: string): Promise<void> {
+        await fs.rename(extensionDeploymentDir, backupDir);
     }
 }

@@ -14,9 +14,9 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { formatToolCallContentForModel, ImageContent, LanguageModelMessage } from '@theia/ai-core';
+import { formatToolCallContentForModel, getToolCallImageResults, ImageContent, LanguageModelMessage, ToolCallImageResult } from '@theia/ai-core';
 import { injectable } from '@theia/core/shared/inversify';
-import { ChatCompletionAssistantMessageParam, ChatCompletionMessageParam } from 'openai/resources';
+import { ChatCompletionAssistantMessageParam, ChatCompletionMessageParam, ChatCompletionUserMessageParam } from 'openai/resources';
 import { DeveloperMessageSettings } from './openai-language-model.js';
 import { processSystemMessages } from './openai-response-api-utils.js';
 
@@ -110,10 +110,39 @@ export class OpenAiModelUtils {
         const processed = this.processSystemMessages(messages, developerMessageSettings);
         // 'server_tool_use' and 'compaction' replay markers can appear when switching providers within a session;
         // OpenAI Chat Completions has no equivalent, so they are dropped (like 'thinking' messages).
-        const converted = processed
-            .filter(m => m.type !== 'thinking' && m.type !== 'server_tool_use' && m.type !== 'compaction')
-            .map(m => this.toOpenAIMessage(m, developerMessageSettings));
+        const converted: ChatCompletionMessageParam[] = [];
+        let pendingImages: ToolCallImageResult[] = [];
+        const flushImages = (): void => {
+            if (pendingImages.length > 0) {
+                converted.push(this.createToolResultImageMessage(pendingImages));
+                pendingImages = [];
+            }
+        };
+        for (const message of processed) {
+            if (message.type === 'thinking' || message.type === 'server_tool_use' || message.type === 'compaction') {
+                continue;
+            }
+            if (pendingImages.length > 0 && !LanguageModelMessage.isToolResultMessage(message)) {
+                flushImages();
+            }
+            converted.push(this.toOpenAIMessage(message, developerMessageSettings));
+            if (LanguageModelMessage.isToolResultMessage(message)) {
+                pendingImages.push(...getToolCallImageResults(message.content));
+            }
+        }
+        flushImages();
         return this.mergeConsecutiveAssistantMessages(converted);
+    }
+
+    /** Chat Completions tool messages cannot carry images, so tool result images are sent as a following user message. */
+    createToolResultImageMessage(images: ToolCallImageResult[]): ChatCompletionUserMessageParam {
+        return {
+            role: 'user',
+            content: images.map(image => ({
+                type: 'image_url',
+                image_url: { url: `data:${image.mimeType};base64,${image.base64data}` }
+            }))
+        };
     }
 
     protected mergeConsecutiveAssistantMessages(messages: ChatCompletionMessageParam[]): ChatCompletionMessageParam[] {

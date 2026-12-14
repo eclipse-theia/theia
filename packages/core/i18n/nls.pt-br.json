@@ -2,6 +2,7 @@
   "ai-chat-ui.show-settings": "Mostrar configurações de IA",
   "ai.executePlanWithCoder": "Executar plano atual com codificador",
   "aiConfiguration:open": "Abrir a visualização de configuração de IA",
+  "aiConfiguration:openToSide": "Abra a visualização “Configuração da IA” ao lado",
   "aiConfiguration:openTools": "Abrir a configuração das ferramentas de IA",
   "aiHistory:clear": "Histórico de IA: Limpar histórico",
   "aiHistory:open": "Abrir a visualização do histórico de IA",
@@ -210,6 +211,7 @@
           "generic": "Não foi possível acessar o provedor de IA. Verifique sua conexão com a internet, a URL do endpoint configurada e quaisquer configurações de proxy ou firewall.",
           "refused": "Conexão recusada pelo endpoint do provedor de IA. Verifique o host e a porta, e se algum servidor de modelo local (por exemplo, o Ollama) está em execução.",
           "reset": "A conexão com o provedor de IA foi reiniciada antes que uma resposta fosse recebida. Isso geralmente é passageiro — tente novamente.",
+          "responseTimeout": "O provedor de IA não respondeu a tempo. Para um servidor de modelo local (por exemplo, Ollama), aumente o tempo limite da solicitação nas configurações do provedor.",
           "timeout": "O tempo de espera para a conexão com o provedor de IA expirou. Verifique suas configurações de rede, VPN ou proxy.",
           "tls": "Não foi possível verificar o certificado TLS do endpoint do provedor de IA. Se estiver usando um endpoint personalizado ou autoassinado, verifique seu certificado ou a configuração do proxy.",
           "unreachable": "O servidor do provedor de IA está inacessível. Verifique sua conexão de rede, VPN ou configurações de proxy."
@@ -233,6 +235,7 @@
           "description": "Habilite a fixação de agentes para manter automaticamente um agente de chat mencionado ativo em todos os prompts, reduzindo a necessidade de menções repetidas. Você pode desfixar ou trocar de agente manualmente a qualquer momento."
         },
         "revertSuggestion": "Reverter sugestão",
+        "saveLeftUnsavedChanges": "Não foi possível salvar {0}: o editor ainda contém alterações não salvas.",
         "sessionStorageScope": {
           "description": "Escolha se deseja manter as sessões de chat em armazenamentos separados por área de trabalho ou em um único armazenamento global. Se nenhuma área de trabalho estiver aberta, as sessões serão transferidas para o armazenamento global.",
           "global": "Armazene sessões de chat em um único local, compartilhado entre todos os espaços de trabalho.",
@@ -260,6 +263,20 @@
           "denialReason": "O tempo de espera para a confirmação expirou após {0} segundos",
           "description": "Tempo de espera em segundos para caixas de diálogo de confirmação da ferramenta. Quando definido com um valor positivo, as confirmações da ferramenta serão automaticamente negadas após o tempo especificado. Defina como 0 para desativar (padrão)."
         },
+        "toolLoopGuard": {
+          "enabled": {
+            "description": "Detecta quando um agente de chat chama repetidamente a mesma ferramenta com os mesmos argumentos e recebe o mesmo erro. Quando ativado, o Theia primeiro força uma atualização do estado do arquivo rastreado para interromper o loop, depois pergunta se você deseja continuar e, por fim, rejeita a solicitação caso o mesmo erro persista."
+          },
+          "failThreshold": {
+            "description": "Número de erros consecutivos idênticos de chamada de ferramenta após o qual o Theia rejeita a solicitação, presumindo que o ciclo não possa ser interrompido por uma atualização. Deve ser maior que o limite de atualização. Aplica-se apenas quando a proteção contra ciclo de chamadas de ferramenta está ativada."
+          },
+          "promptThreshold": {
+            "description": "Número de erros idênticos consecutivos na chamada de ferramentas após o qual o Theia pergunta se o agente deve continuar tentando. Você pode optar por continuar ou interromper, e essa decisão será lembrada pelo restante da sessão ou permanentemente. Defina como 0 para que a pergunta nunca seja exibida. Deve ser maior que o limite de atualização e menor que o limite de falha. Aplica-se apenas quando a proteção contra loop de chamadas de ferramentas está ativada."
+          },
+          "refreshThreshold": {
+            "description": "Número de erros idênticos consecutivos na chamada de ferramenta após o qual o Theia força uma atualização do estado do arquivo rastreado para interromper o loop. Aplica-se apenas quando a proteção contra loop na chamada de ferramenta está ativada."
+          }
+        },
         "universal": {
           "description": "Este agente foi projetado para ajudar desenvolvedores de software, fornecendo respostas concisas e precisas a perguntas gerais sobre programação e desenvolvimento de software. Ele também é o recurso alternativo para qualquer pergunta genérica que o usuário possa fazer. Atualmente, o agente universal não tem nenhum contexto por padrão, ou seja, ele não pode acessar o contexto atual do usuário ou o espaço de trabalho."
         },
@@ -285,8 +302,7 @@
           "ai": "IA",
           "generating": "Gerando",
           "noRenderer": "Erro: Nenhum renderizador encontrado",
-          "scrollToBottom": "Ir para a mensagem mais recente",
-          "you": "Você"
+          "scrollToBottom": "Ir para a mensagem mais recente"
         },
         "chatInput": {
           "clearHistory": "Limpar histórico de solicitações de entrada",
@@ -442,7 +458,16 @@
           "deny-with-reason": "Negar com justificativa...",
           "denyLatest": "Negar a confirmação da ferramenta mais recente",
           "executionDenied": "Execução da ferramenta negada",
-          "header": "Confirmar execução da ferramenta"
+          "header": "Confirmar execução da ferramenta",
+          "loopguard": {
+            "continue-forever": "Continuar, nunca mais perguntar",
+            "continue-session": "Continuar, não perguntar novamente neste chat",
+            "header": "Detectado possível loop",
+            "message": "O agente parece estar travado, repetindo a mesma chamada de ferramenta com falha. Deseja continuar tentando?",
+            "messageDetailed": "O agente chamou “{0}” com os mesmos argumentos e recebeu o mesmo erro {1} vezes seguidas. Deseja continuar tentando?",
+            "stop-forever": "Parar, nunca mais perguntar",
+            "stop-session": "Pára, não pergunte isso de novo neste chat"
+          }
         },
         "unableToSummarizeCurrentSession": "Não é possível resumir a sessão atual. Confirme se o agente de resumo não está desativado.",
         "unknown-part-renderer": {
@@ -455,8 +480,12 @@
         "yourMessage": "Sua mensagem"
       },
       "chatgpt": {
+        "authenticationMode": {
+          "description": "Selecione a autenticação Codex legada ou o compartilhamento oficial de tokens OSS da OpenAI. Apenas uma conta pode estar conectada por vez. A mudança de modo desconecta o usuário, cancela o login pendente e invalida as solicitações; todas as interfaces de usuário no back-end compartilham o modo selecionado."
+        },
+        "callbackPrompt": "Cole a URL de redirecionamento completa do seu navegador, incluindo o ID do cliente",
         "category": "ChatGPT",
-        "codePrompt": "Cole o código de autorização ou a URL de redirecionamento completa do seu navegador",
+        "codexCallbackPrompt": "Cole o código de autorização ou a URL de redirecionamento do seu navegador",
         "commands": {
           "signIn": "Entrar",
           "signOut": "Sair"
@@ -470,25 +499,30 @@
         "compactionTokenThreshold": {
           "description": "Substitua o limite global de tokens de entrada para a compactação no lado do servidor para modelos do ChatGPT. Quando não definido, aplica-se a configuração global ou o padrão do provedor. Se definido, o valor deve ser de pelo menos 50.000 tokens."
         },
+        "connected": "Conectado ao ChatGPT. As solicitações utilizam sua assinatura do ChatGPT.",
+        "connectedAs": "Conectado ao ChatGPT como {0}. As solicitações utilizam sua assinatura do ChatGPT.",
         "discovery": {
+          "enableSharing": "Conectado ao ChatGPT, mas o compartilhamento de tokens não está habilitado. Reconecte-se para habilitá-lo nesta conta.",
           "overridden": "A lista de modelos é configurada manualmente. Limpe-a para exibir os modelos que seu plano do ChatGPT oferece.",
+          "sharingDisabled": "Compartilhamento de token desativado",
           "signedOut": "Não está conectado ao ChatGPT. Faça login para usar os modelos do seu plano do ChatGPT."
         },
         "enabled": {
           "mdDescription": "Habilite o provedor ChatGPT. Quando habilitado, uma entrada na barra de status é exibida para autenticação e os modelos disponíveis são detectados a partir da sua assinatura do ChatGPT."
         },
-        "enterCode": "Digite o código manualmente",
+        "enterCallback": "Cole a URL de retorno de chamada",
         "models": {
           "mdDescription": "Modelos a serem disponibilizados por meio da sua assinatura do ChatGPT. Eles só ficam disponíveis enquanto você estiver conectado. Deixe este campo em branco para oferecer os modelos que seu plano do ChatGPT realmente concede, os quais são consultados assim que você estiver conectado.",
           "signIn": "Faça login com o ChatGPT"
         },
+        "sharingRequired": "Conectado ao ChatGPT, mas o compartilhamento de tokens não está habilitado. Faça login novamente para habilitá-lo.",
         "signInFailed": "Falha ao fazer login no ChatGPT: {0}",
         "signOutConfirm": "Tem certeza de que deseja sair do ChatGPT?",
         "signOutTitle": "Sair do ChatGPT",
-        "signedIn": "Conectado ao ChatGPT.",
-        "signedInAs": "Conectado ao ChatGPT como {0}.",
         "statusBar": {
-          "signedIn": "Conectado ao ChatGPT como {0}. Clique para sair.",
+          "connected": "Conectado ao ChatGPT como {0}. As solicitações utilizam sua assinatura do ChatGPT. Clique para sair.",
+          "enableSharing": "Conectado como {0}, mas o compartilhamento de token não está habilitado. Clique para se reconectar.",
+          "sharingDisabled": "Compartilhamento de token desativado",
           "signedOut": "Não está conectado ao ChatGPT. Clique para fazer login."
         },
         "waiting": "Conclua o login no ChatGPT no seu navegador."
@@ -1118,6 +1152,7 @@
             "placeholder": "Escolha onde criar o arquivo agents/<id>/agent.md",
             "title": "Selecione o local para o novo agente personalizado"
           },
+          "defaultAgentTag": "Respostas quando nenhum agente é mencionado no chat. Altere isso com a configuração {0}.",
           "defaultChatAgent": "Agente de bate-papo padrão",
           "defaultChatAgentNone": "Padrão integrado",
           "defaultChatAgentNoneDescription": "Não há padrão explícito; o Theia seleciona o Agente de Chat padrão.",
@@ -1447,6 +1482,9 @@
           "slashCommandsGroupDescription": "Fragmentos de prompt que você invoca digitando /nome no chat, disponíveis para um ou mais agentes.",
           "slashCommandsSectionHeader": "Comandos de barra"
         },
+        "theiaAgent": {
+          "description": "Um agente de edição de uso geral que segue as instruções do projeto, carrega as habilidades relevantes e delega tarefas a especialistas quando necessário."
+        },
         "toolConfirmationOverrides": {
           "stripTooltip": "Uma ou mais ferramentas de IA são aprovadas automaticamente para esta sessão por meio de opções de linha de comando.",
           "title": "Substituições de confirmação da ferramenta de IA"
@@ -1506,7 +1544,6 @@
         "variableConfiguration": {
           "argCountPlural": "{0} argumentos",
           "argCountSingular": "1 argumento",
-          "argEnum": "Uma das seguintes opções: {0}",
           "contextGroup": "Variáveis de contexto",
           "contextGroupDescription": "Referenciados com um nom{0}e em um prompt e também podem ser anexados a uma solicitação como contexto que o agente e suas ferramentas podem inspecionar.",
           "copyVariableName": "Copiar nome da variável",
@@ -1520,7 +1557,6 @@
           "required": "obrigatório",
           "usedByAgents": "Usado por agentes"
         },
-        "waitingForInput": "Aguardando sua entrada",
         "walkthrough": {
           "aiSupport": {
             "description": "\n{0}\nVem com suporte a IA: converse com agentes especializados sobre seu projeto, permita que eles alterem o código e executem tarefas, completem o código enquanto você digita e obtenha ajuda no terminal.\n\nEsses recursos estão desativados por padrão, para que você possa ativá-los a seu critério.\n\nUma vez ativados, eles podem gerar solicitações contínuas aos modelos de linguagem aos quais você fornecer acesso. Isso pode acarretar custos que você precisa monitorar de perto.\n\n[Leia a documentação]({1}\n).\n\nAgradecemos seus comentários, contribuições e patrocínios! Visite o [projeto no GitHub]({2}\n) para apoiar o desenvolvimento contínuo. Obrigado por fazer parte da nossa comunidade!\n\nTudo isso é construído sobre o Theia AI, a estrutura para ferramentas e IDEs baseadas em IA, publicada como uma versão estável. [Leia a documentação da estrutura]({3}\n).\n",
@@ -1547,6 +1583,10 @@
           "goFurther": {
             "description": "O chat é apenas o começo. A IA também autocompleta o código enquanto você digita e oferece assistência no terminal com *Ctrl+I*.\n\n- [Solicitações e habilidades]({0}\n): leia e adapte as instruções com as quais os agentes trabalham.\n- [Servidores MCP]({1}\n): adicione ferramentas além daquelas que vêm com o {3}\n.\n- [Uso de tokens]({2}\n): veja o que suas solicitações consomem.\n- [Trocar de perspectiva]({5}\n) (experimental): o layout *AI First* move o chat para a área principal, com o explorador e o controle de código-fonte à direita.\n\nA visualização do Histórico de IA, quando disponível, mostra o que foi realmente enviado ao modelo.\n\nHá mais informações na [documentação]({4}\n) — e seus comentários são sempre bem-vindos.\n",
             "title": "Saiba mais"
+          },
+          "modelAliases": {
+            "description": "Os agentes solicitam modelos por função, por exemplo, *default/code*.\n\n[Abra a página Aliases de modelos]({0}\n) para escolher qual modelo cada função utiliza.\n",
+            "title": "Configurar aliases de modelo"
           },
           "title": "Comece a usar a IA",
           "toolConfirmation": {
@@ -1798,6 +1838,11 @@
         "stopServerFailed": "Falha ao parar o servidor MCP “{0}”.",
         "typeRemoteOAuth": "Remoto (OAuth)"
       },
+      "ollama": {
+        "requestTimeout": {
+          "description": "Tempo máximo, em milissegundos, para aguardar dados do servidor Ollama. Defina como 0 para desativar."
+        }
+      },
       "openai": {
         "allowEnvApiKey": {
           "description": "Permita que o Theia utilize uma chave da API da OpenAI encontrada no ambiente (`OPENAI_API_KEY`). Será solicitada uma confirmação antes que a chave seja utilizada; defina-a novamente como `false` para revogar o consentimento."
@@ -1950,18 +1995,20 @@
             }
           }
         },
-        "askAi": "Pergunte à IA",
+        "askAiTerminal": "Pergunte à IA sobre este comando",
         "askTerminalCommand": "Pergunte sobre um comando de terminal...",
+        "generateCommand": "Gerar comando via IA",
         "hitEnterConfirm": "Pressione Enter para confirmar.",
         "howCanIHelp": "Como posso ajudá-lo?",
         "terminalCommandBlockAIVariable": {
           "description": "Armazena um comando de terminal executado e sua saída correspondente.",
-          "index": {
-            "description": "Índice do bloco de comando no histórico do terminal. O padrão é o último comando, se não for especificado."
-          },
           "quickPick": {
             "placeholder": "Digite para filtrar comandos",
+            "terminalTitle": "Selecione um terminal",
             "title": "Selecione um comando e sua saída no histórico do terminal"
+          },
+          "reference": {
+            "description": "Uma referência a um terminal e a um bloco de comando (<terminalId>/<blockId>) ou um índice do histórico de comandos legado. O padrão é o último comando, caso não seja especificado."
           }
         },
         "tryAgain": "Tente novamente...",
@@ -1973,6 +2020,7 @@
         "failedToGetTokenUsageData": "Falha ao obter dados de uso do token: {0}",
         "inputTokens": "Tokens de entrada",
         "label": "Uso do token",
+        "lastUsed": "Último uso",
         "noData": "Ainda não há dados de uso de tokens disponíveis.",
         "note": "O uso do token é rastreado desde o início do aplicativo e não é persistente.",
         "outputTokens": "Tokens de saída",
@@ -2060,8 +2108,7 @@
       },
       "preferences": {
         "linuxEnvHint": "No Linux, certifique-se de que a variável esteja definida em `~/.profile` (não apenas em `~/.bashrc`) se você iniciar o aplicativo a partir de um atalho na área de trabalho. Consulte a [documentação](https://theia-ide.org/docs/user_ai/#setting-api-keys) para obter detalhes."
-      },
-      "showChat": "Mostrar bate-papo"
+      }
     },
     "ai-editor": {
       "contextMenu": "Pergunte à IA",
@@ -2507,6 +2554,7 @@
         "selectPerspective": "Selecione uma perspectiva",
         "switchPerspective": "Alternar Perspectiva (Experimental)"
       },
+      "pinnedTabSizing": "Controla o tamanho das abas fixadas do editor. Normalmente, as abas fixadas não fecham até que sejam desfixadas. Ao fixar uma aba, ela é movida para o final do grupo de abas fixadas, no início da barra de abas. Quando configurado como “reduzir”, as abas fixadas são exibidas adicionalmente em um tamanho fixo e compacto.",
       "quitMessage": "Quaisquer alterações não salvas não serão salvas.",
       "resetWorkbenchLayout": "Redefinir layout da área de trabalho",
       "searchbox": {
@@ -2531,6 +2579,7 @@
       "severity": {
         "log": "Log"
       },
+      "shellEnvironmentResolutionTimeout": "Controla o tempo limite, em segundos, antes de desistir de resolver o ambiente do seu shell de login quando o aplicativo é iniciado. Seu `PATH` permite que terminais, tarefas, adaptadores de depuração e extensões encontrem as ferramentas fornecidas pela configuração do seu shell. Entra em vigor na próxima inicialização do aplicativo.",
       "silentNotifications": "Controla se as notificações pop-up devem ser suprimidas.",
       "tabDefaultSize": "Especifica o tamanho padrão das guias.",
       "tabMaximize": "Controla se as guias devem ser maximizadas ao clicar duas vezes.",
@@ -2614,20 +2663,14 @@
       "editor.bracketPairColorization.enabled": "Controla se a colorização de pares de colchetes está ativada ou não. Use `#workbench.colorCustomizations#` para substituir as cores de destaque dos colchetes.",
       "editor.codeActions.triggerOnFocusChange": "Habilite o acionamento de `#editor.codeActionsOnSave#` quando `#files.autoSave#` estiver definido como `afterDelay`. As ações de código devem ser definidas como `always` para serem acionadas para alterações de janela e foco.",
       "editor.detectIndentation": "Controla se `#editor.tabSize#` e `#editor.insertSpaces#` serão detectados automaticamente quando um arquivo for aberto com base no conteúdo do arquivo.",
+      "editor.hover.enabled2": "A dica de texto é exibida ao manter pressionada a tecla `Control` ou `Alt` (o modificador oposto a `#editor.multiCursorModifier#`)",
       "editor.inlayHints.enabled1": "As dicas de inserção são exibidas por padrão e ocultadas ao manter pressionadas as teclas Ctrl+Alt.",
       "editor.inlayHints.enabled2": "As dicas de inserção ficam ocultas por padrão e são exibidas quando se mantém pressionadas as teclas Ctrl+Alt.",
       "editor.inlayHints.fontFamily": "Controla a família de fontes das dicas de inserção no editor. Quando definido como vazio, o `#editor.fontFamily#` é usado.",
       "editor.inlayHints.fontSize": "Controla o tamanho da fonte das dicas de inserção no editor. Por padrão, o `#editor.fontSize#` é usado quando o valor configurado é menor que `5` ou maior que o tamanho da fonte do editor.",
-      "editor.inlineSuggest.edits.experimental.enabled": "Controla se as edições experimentais devem ser ativadas nas sugestões em linha.",
-      "editor.inlineSuggest.edits.experimental.onlyShowWhenCloseToCursor": "Controla se as sugestões em linha devem ser exibidas apenas quando o cursor estiver próximo à sugestão.",
-      "editor.inlineSuggest.edits.experimental.useInterleavedLinesDiff": "Controla se deve habilitar a comparação experimental de linhas intercaladas nas sugestões em linha.",
-      "editor.inlineSuggest.edits.experimental.useMixedLinesDiff": "Controla se as edições experimentais devem ser ativadas nas sugestões em linha.",
       "editor.insertSpaces": "Insira espaços ao pressionar `Tab`. Essa configuração é substituída com base no conteúdo do arquivo quando `#editor.detectIndentation#` está ativado.",
-      "editor.multiCursorPaste": {
-        "description": "Controla a colagem quando o número de linhas do texto colado corresponde ao número de linhas do cursor.",
-        "spread": "Cada cursor cola uma única linha do texto."
-      },
       "editor.quickSuggestions": "Controla se as sugestões devem aparecer automaticamente durante a digitação. Isso pode ser controlado para digitação em comentários, strings e outros códigos. A sugestão rápida pode ser configurada para aparecer como texto fantasma ou com o widget de sugestão. Esteja ciente também da configuração `#editor.suggestOnTriggerCharacters#`, que controla se as sugestões são acionadas por caracteres especiais.",
+      "editor.suggest.selectionMode": "Determina se uma sugestão é selecionada quando o widget é exibido. Observe que isso se aplica apenas a sugestões acionadas automaticamente (`#editor.quickSuggestions#` e `#editor.suggestOnTriggerCharacters#`) e que uma sugestão é sempre selecionada quando invocada explicitamente, por exemplo, por meio de `Ctrl+Espaço`.",
       "editor.suggestFontSize": "Tamanho da fonte para o widget de sugestão. Quando definido como `0`, o valor de `#editor.fontSize#` é usado.",
       "editor.suggestLineHeight": "Altura da linha para o widget de sugestão. Quando definido como `0`, o valor de `#editor.lineHeight#` é usado. O valor mínimo é 8.",
       "editor.tabSize": "O número de espaços a que uma tabulação equivale. Esta configuração é substituída com base no conteúdo do arquivo quando `#editor.detectIndentation#` está ativado.",
@@ -2930,6 +2973,8 @@
         "workspace-functions": "Funções da área de trabalho"
       },
       "hostedPlugin": "Plug-in hospedado",
+      "restrictedSettings": "Configurações da área de trabalho que não são aplicadas no Modo Restrito",
+      "saveFailed": "Não foi possível salvar {0}.",
       "sessionOverride": {
         "suffix": "Substituído pela sessão",
         "suffixTooltip": "Essa preferência possui um valor de sessão definido por meio de --session-preference. Editá-la aqui apaga a substituição de sessão para o restante desta sessão."
@@ -2940,7 +2985,8 @@
         "tooltipChangeNote": "A edição de qualquer um desses itens limpa sua substituição de sessão para esta execução. Para usar os valores salvos a partir da próxima inicialização, reinicie sem os argumentos --session-preference.",
         "tooltipHeader": "Essas configurações são substituídas para esta sessão"
       },
-      "toolbar": "Barra de ferramentas"
+      "toolbar": "Barra de ferramentas",
+      "writeFailed": "Falha ao gravar as configurações em {0}."
     },
     "property-view": {
       "lastModified": "Última modificação",
@@ -3020,6 +3066,8 @@
         "resetConfirmationTitle": "Você realmente deseja redefinir o resultado da mesclagem neste editor?"
       },
       "multiDiffEditor": {
+        "goToNextFile": "Ir para o próximo arquivo",
+        "goToPreviousFile": "Ir para o arquivo anterior",
         "loadFailed": "Falha ao carregar o diff: {0}"
       },
       "noChanges": "Nenhum arquivo alterado.",
@@ -3080,13 +3128,20 @@
       "taskIdLabel": "#{0}",
       "taskRestricted": "A execução de tarefas está desativada no Modo Restrito.",
       "taskTerminatedBySignal": "A tarefa “{0}” foi encerrada pelo sinal {1}.",
-      "terminalWillBeReusedByTasks": "O terminal será reutilizado pelas tarefas."
+      "terminalWillBeReusedByTasks": "O terminal será reutilizado pelas tarefas.",
+      "variables": {
+        "defaultBuildTask": {
+          "description": "O nome da tarefa de compilação padrão"
+        }
+      }
     },
     "telemetry": {
       "filters": "Restrinja os padrões de tópicos enviados a cada coletor de telemetria. Entradas ausentes permitem todos os interesses do coletor; matrizes vazias desativam um coletor."
     },
     "terminal": {
+      "blockActions": "Ações do bloco de terminal",
       "defaultProfile": "O perfil padrão usado em {0}",
+      "enableCommandBlockActions": "Ativar ações do bloco de comandos no terminal. Um botão de ação é adicionado a cada bloco de comandos. Seu menu copia o comando ou a saída, rola até o topo ou até o final do bloco ou consulta a IA sobre o bloco, caso os recursos de IA estejam ativados. As alterações se aplicam apenas aos comandos executados após a modificação desta configuração. Funciona apenas quando {0} está ativado.",
       "enableCommandHistory": "Rastreie comandos de terminal e suas saídas separadamente usando injeção de shell. Isso permite casos de uso como distinguir visualmente comandos na interface do usuário e fornecer aos agentes de IA um acesso mais estruturado aos terminais. Alternar essa configuração não afetará os terminais que já estejam abertos.\n\n&nbsp;\n\nAtualmente, esse recurso é compatível apenas com terminais de tarefas e terminais de usuário que executam bash ou zsh.",
       "enableCommandSeparator": "Ative um separador visual entre os comandos executados e sua saída no terminal. As alterações se aplicam apenas aos comandos executados após a modificação desta configuração. Funciona apenas quando a opção “{0}” está ativada.",
       "enableCopy": "Habilite ctrl-c (cmd-c no macOS) para copiar o texto selecionado.",
@@ -3100,7 +3155,10 @@
       "profiles": "Os perfis a serem apresentados ao criar um novo terminal. Defina a propriedade do caminho manualmente com argumentos opcionais.\nDefina um perfil existente como `null` para ocultá-lo da lista, por exemplo: `\"{0}\": null`.",
       "rendererType": "Controla como o terminal é renderizado.",
       "rendererTypeDeprecationMessage": "O tipo de renderizador não é mais suportado como opção.",
+      "scrollBlockBottom": "Role até o final do bloco",
+      "scrollBlockTop": "Rolar até o topo do bloco",
       "selectProfile": "Selecione um perfil para o novo terminal",
+      "selectSplitProfile": "Selecione um perfil para o terminal dividido",
       "shell.deprecated": "Isso está obsoleto. A nova maneira recomendada de configurar seu shell padrão é criando um perfil de terminal em “terminal.integrated.profiles.{0}” e definindo seu nome de perfil como padrão em “terminal.integrated.defaultProfile.{0}”.",
       "shellArgsLinux": "Os argumentos da linha de comando a serem usados no terminal Linux.",
       "shellArgsOsx": "Os argumentos da linha de comando a serem usados no terminal macOS.",
@@ -3121,7 +3179,6 @@
       "deleteGroup": "Excluir grupo",
       "deletePage": "Excluir página",
       "deleteTerminal": "Excluir terminal",
-      "label": "Terminais",
       "maximizeBottomPanel": "Maximizar painel inferior",
       "minimizeBottomPanel": "Minimizar painel inferior",
       "openTerminalManager": "Abrir o Gerenciador de Terminal",
@@ -3171,7 +3228,7 @@
       "confirmDialogMessage": "A extensão “{0}” não foi verificada e pode representar um risco à segurança.",
       "confirmDialogTitle": "Tem certeza de que deseja prosseguir com a instalação?",
       "downloadCount": "Contagem de downloads: {0}",
-      "duplicateVSIX": "Falha ao instalar o {0} a partir do VSIX. A extensão já está instalada. Desinstale a extensão existente antes de instalar uma nova versão a partir do VSIX.",
+      "duplicateVSIX": "Falha ao instalar {0} a partir do VSIX. {1}",
       "errorFetching": "Erro ao buscar extensões.",
       "errorFetchingConfigurationHint": "Isso pode ser causado por problemas de configuração de rede.",
       "failedInstallingVSIX": "Falha ao instalar o {0} do VSIX.",
@@ -3185,6 +3242,10 @@
       "onlyShowVerifiedExtensionsDescription": "Isso permite que a {0} mostre apenas extensões verificadas.",
       "onlyShowVerifiedExtensionsTitle": "Mostrar apenas extensões verificadas",
       "recommendedExtensions": "Uma lista dos nomes das extensões recomendadas para uso neste espaço de trabalho.",
+      "replaceBuiltInVSIXMessage": "A versão {1} da extensão “{0}” está integrada. Deseja substituir a versão integrada {1} pela versão {2} deste arquivo VSIX?",
+      "replaceVSIXMessage": "A versão {1} da extensão “{0}” já está instalada. Deseja substituí-la pela versão {2} deste arquivo VSIX?",
+      "replaceVSIXTitle": "Extensão já instalada",
+      "replacedVSIX": "Substituí a extensão “{0}” pela versão {1}. Atualize a janela para utilizá-la.",
       "restrictedModeInstallWarning": "A extensão “{0}” pode ser desativada se não for compatível com a execução no Modo Restrito. Confie neste espaço de trabalho para garantir que a extensão funcione conforme o esperado.",
       "searchPlaceholder": "Pesquisar no Registro do Open VSX",
       "showInstalled": "Mostrar extensões instaladas",

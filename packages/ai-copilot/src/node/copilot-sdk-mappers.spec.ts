@@ -123,6 +123,27 @@ describe('copilot-sdk-mappers - buildSdkPrompt', () => {
         );
     });
 
+    it('attaches an image returned by a tool without putting its base64 data in the transcript', () => {
+        const messages: LanguageModelMessage[] = [{
+            actor: 'user',
+            type: 'tool_result',
+            tool_use_id: 'call_1',
+            name: 'getImage',
+            content: {
+                content: [
+                    { type: 'text', text: 'generated image' },
+                    { type: 'image', base64data: 'aGVsbG8=', mimeType: 'image/png' }
+                ]
+            }
+        }];
+
+        const result = buildSdkPrompt(messages);
+
+        expect(result.prompt).to.equal('User: [tool result: generated image\n[image attached]]');
+        expect(result.prompt).not.to.contain('aGVsbG8=');
+        expect(result.attachments).to.deep.equal([{ type: 'blob', data: 'aGVsbG8=', mimeType: 'image/png' }]);
+    });
+
     it('turns a base64 user image into a blob attachment and drops it from the prompt text', () => {
         const messages: LanguageModelMessage[] = [
             { actor: 'user', type: 'text', text: 'what is this?' },

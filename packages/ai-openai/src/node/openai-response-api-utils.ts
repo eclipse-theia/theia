@@ -15,6 +15,8 @@
 // *****************************************************************************
 
 import {
+    formatToolCallContentForModel,
+    getToolCallImageResults,
     ImageContent,
     LanguageModelMessage,
     LanguageModelResponse,
@@ -32,6 +34,7 @@ import { OpenAI } from 'openai';
 import { toResponseInputItems } from 'openai/lib/responses/ResponseInputItems';
 import type {
     FunctionTool,
+    ResponseFunctionCallOutputItemList,
     Tool,
     ResponseFunctionCallArgumentsDeltaEvent,
     ResponseFunctionCallArgumentsDoneEvent,
@@ -52,6 +55,21 @@ import { AbstractStreamingResponseIterator } from './streaming-response-iterator
 import { OpenAiStreamingRetry } from './openai-streaming-retry.js';
 
 export const OPENAI_FUNCTION_CALL_REASONING_DATA_KEY = 'openAiFunctionCallReasoning';
+
+function toFunctionCallOutput(result: ToolCallResult): string | ResponseFunctionCallOutputItemList {
+    const images = getToolCallImageResults(result);
+    const text = formatToolCallContentForModel(result) ?? '';
+    if (images.length === 0) {
+        return text;
+    }
+    return [
+        { type: 'input_text', text },
+        ...images.map(image => ({
+            type: 'input_image' as const,
+            image_url: `data:${image.mimeType};base64,${image.base64data}`
+        }))
+    ];
+}
 
 /**
  * User-facing name under which the provider's built-in deferred-tool search is surfaced in the chat UI.
@@ -487,11 +505,10 @@ export class OpenAiResponseApiUtils {
                 });
             } else if (LanguageModelMessage.isToolResultMessage(message)) {
                 // Responses requires an output even when the tool returned no value.
-                const content = typeof message.content === 'string' ? message.content : JSON.stringify(message.content) ?? '';
                 input.push({
                     type: 'function_call_output',
                     call_id: message.tool_use_id,
-                    output: content
+                    output: toFunctionCallOutput(message.content)
                 });
             } else if (LanguageModelMessage.isImageMessage(message)) {
                 input.push({
@@ -965,7 +982,7 @@ class ResponseApiToolCallIterator extends AbstractStreamingResponseIterator {
             // Every function call needs a corresponding output, including tools that return no value.
             const resultContent = toolCall.error
                 ? `Error: ${toolCall.error.message}`
-                : typeof toolCall.result === 'string' ? toolCall.result : JSON.stringify(toolCall.result) ?? '';
+                : toFunctionCallOutput(toolCall.result);
             toolResults.push({
                 type: 'function_call_output',
                 call_id: callId,

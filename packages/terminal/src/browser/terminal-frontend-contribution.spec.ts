@@ -35,19 +35,65 @@ describe('TerminalFrontendContribution', () => {
         disableJSDOM();
     });
 
-    it('adds the terminal of the default layout without waiting for its process to start', async () => {
+    it('adds the terminal of the default layout without waiting for the preferences or starting its process', async () => {
         const contribution = new TerminalFrontendContribution();
-        const started = new Deferred<void>();
-        const widget = { start: () => started.promise } as unknown as TerminalWidget;
+        const preferencesReady = new Deferred<void>();
+        const startRequested = new Deferred<void>();
+        let started = false;
+        const widget = {
+            start: async () => { started = true; },
+            startWhenShown: () => startRequested.resolve()
+        } as unknown as TerminalWidget;
         const added: unknown[] = [];
         Object.assign(contribution, {
-            preferenceService: { ready: Promise.resolve(), get: () => undefined },
-            shell: { addWidget: (candidate: unknown) => { added.push(candidate); } },
+            preferenceService: { ready: preferencesReady.promise, get: () => undefined },
+            shell: { addWidget: (candidate: unknown, options: unknown) => { added.push([candidate, options]); } },
             logger: new MockLogger(),
             newTerminal: async () => widget
         });
-        await contribution.initializeLayout();
-        expect(added).to.deep.equal([widget]);
-        started.resolve();
+        contribution.initializeLayout();
+        expect(added).to.deep.equal([]);
+
+        preferencesReady.resolve();
+        await startRequested.promise;
+        expect(added).to.deep.equal([[widget, { area: 'bottom' }]]);
+        expect(started).to.equal(false);
+    });
+
+    it('merges the profile settings once after the workspace trust is known', async () => {
+        const contribution = new TerminalFrontendContribution();
+        const trust = new Deferred<boolean>();
+        let merges = 0;
+        Object.assign(contribution, {
+            workspaceTrustService: { getWorkspaceTrust: () => trust.promise },
+            mergePreferences: async () => { merges++; },
+            logger: new MockLogger()
+        });
+        const first = contribution.whenProfilesApplied();
+        const second = contribution.whenProfilesApplied();
+        await new Promise(resolve => setTimeout(resolve));
+        expect(merges).to.equal(0);
+        trust.resolve(true);
+        await Promise.all([first, second]);
+        expect(merges).to.equal(1);
+    });
+
+    it('merges the profile settings after an earlier merge failed', async () => {
+        const contribution = new TerminalFrontendContribution();
+        let merges = 0;
+        Object.assign(contribution, {
+            workspaceTrustService: { getWorkspaceTrust: async () => true },
+            mergePreferences: async () => {
+                if (merges++ === 0) {
+                    throw new Error('variable not resolved');
+                }
+            },
+            logger: new MockLogger()
+        });
+        const failed = (contribution as unknown as { queueMergePreferences(): Promise<void> }).queueMergePreferences();
+        await failed.catch(() => undefined);
+        // resolves, without the error of the earlier merge
+        await (contribution as unknown as { queueMergePreferences(): Promise<void> }).queueMergePreferences();
+        expect(merges).to.equal(2);
     });
 });

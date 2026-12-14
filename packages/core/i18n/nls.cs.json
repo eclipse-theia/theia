@@ -2,6 +2,7 @@
   "ai-chat-ui.show-settings": "Zobrazit nastavení AI",
   "ai.executePlanWithCoder": "Provést aktuální plán s Coderem",
   "aiConfiguration:open": "Otevřít zobrazení konfigurace AI",
+  "aiConfiguration:openToSide": "Otevřete okno Konfigurace AI na boku",
   "aiConfiguration:openTools": "Otevřít konfiguraci nástrojů AI",
   "aiHistory:clear": "Historie AI: Vymazat historii",
   "aiHistory:open": "Otevřít zobrazení historie AI",
@@ -210,6 +211,7 @@
           "generic": "Nelze se spojit s poskytovatelem AI. Zkontrolujte připojení k internetu, nakonfigurovanou adresu URL koncového bodu a případná nastavení proxy nebo brány firewall.",
           "refused": "Připojení bylo odmítnuto koncovým bodem poskytovatele AI. Ověřte hostitele a port a ujistěte se, že je spuštěn jakýkoli lokální modelový server (např. Ollama).",
           "reset": "Připojení k poskytovateli AI bylo resetováno před přijetím odpovědi. Často se jedná o dočasný jev – zkuste to prosím znovu.",
+          "responseTimeout": "Poskytovatel AI neodpověděl včas. V případě lokálního modelového serveru (např. Ollama) zvyšte časový limit pro odeslání požadavku v nastavení poskytovatele.",
           "timeout": "Došlo k vypršení časového limitu připojení k poskytovateli AI. Zkontrolujte nastavení sítě, VPN nebo proxy.",
           "tls": "Nebylo možné ověřit certifikát TLS koncového bodu poskytovatele AI. Pokud používáte vlastní nebo samopodepsaný koncový bod, zkontrolujte jeho certifikát nebo konfiguraci proxy.",
           "unreachable": "Hostitel poskytovatele AI je nedostupný. Zkontrolujte síťové připojení, nastavení VPN nebo proxy."
@@ -233,6 +235,7 @@
           "description": "Povolit připnutí agenta, aby zůstal zmíněný chatovací agent aktivní napříč výzvami, což snižuje potřebu opakovaných zmínek.        Agenty můžete kdykoli ručně odpojit nebo přepnout."
         },
         "revertSuggestion": "Vrátit návrh",
+        "saveLeftUnsavedChanges": "Nelze uložit {0}: editor stále obsahuje neuložené změny.",
         "sessionStorageScope": {
           "description": "Vyberte, zda chcete chatové relace uchovávat v samostatných úložištích pro jednotlivé pracovní prostory nebo v jediném globálním úložišti. Pokud není otevřen žádný pracovní prostor, relace se přesunou do globálního úložiště.",
           "global": "Ukládejte chatové relace do jediného úložiště, které je sdílené napříč všemi pracovními prostory.",
@@ -260,6 +263,20 @@
           "denialReason": "Časový limit potvrzení vypršel po {0} sekundách",
           "description": "Časový limit v sekundách pro dialogová okna s potvrzením nástroje. Pokud je nastavena kladná hodnota, potvrzení nástroje budou po uplynutí zadané doby automaticky zamítnuta. Nastavte na 0 pro deaktivaci (výchozí nastavení)."
         },
+        "toolLoopGuard": {
+          "enabled": {
+            "description": "Zjistí, když operátor chatu opakovaně volá stejný nástroj se stejnými argumenty a dostává stejnou chybu. Je-li tato funkce zapnutá, Theia nejprve vynutí aktualizaci stavu sledovaného souboru, aby přerušila smyčku, poté se zeptá, zda chcete pokračovat, a nakonec žádost zamítne, pokud stejná chyba stále přetrvává."
+          },
+          "failThreshold": {
+            "description": "Počet po sobě jdoucích identických chyb volání nástroje, po kterém Theia odmítne požadavek, za předpokladu, že smyčku nebylo možné přerušit obnovením. Musí být větší než prahová hodnota pro obnovení. Platí pouze v případě, že je povolena ochrana proti smyčce volání nástroje."
+          },
+          "promptThreshold": {
+            "description": "Počet po sobě jdoucích identických chyb při volání nástroje, po kterém se Theia zeptá, zda má agent pokračovat v opakování pokusu. Můžete se rozhodnout pokračovat nebo zastavit a toto rozhodnutí si zapamatovat pro zbytek relace nebo trvale. Nastavte hodnotu na 0, aby se dotaz nikdy nezobrazoval. Musí být větší než prahová hodnota pro obnovení a menší než prahová hodnota pro selhání. Platí pouze v případě, že je povolena ochrana proti smyčce volání nástrojů."
+          },
+          "refreshThreshold": {
+            "description": "Počet po sobě jdoucích identických chyb volání nástroje, po kterém Theia vynutí aktualizaci stavu sledovaného souboru, aby přerušila smyčku. Platí pouze v případě, že je povolena ochrana proti smyčce volání nástroje."
+          }
+        },
         "universal": {
           "description": "Tento agent je navržen tak, aby pomáhal softwarovým vývojářům poskytováním stručných a přesných odpovědí na obecné otázky týkající se programování a vývoje softwaru. Slouží také jako záložní řešení pro jakékoli obecné otázky, které by uživatel mohl položit. Univerzální agent v současné době nemá ve výchozím nastavení žádný kontext, tj. nemůže přistupovat k aktuálnímu kontextu uživatele ani k pracovnímu prostoru."
         },
@@ -285,8 +302,7 @@
           "ai": "AI",
           "generating": "Generování",
           "noRenderer": "Chyba: Nebylo nalezeno žádné renderovací zařízení",
-          "scrollToBottom": "Přejít na nejnovější zprávu",
-          "you": "Vy"
+          "scrollToBottom": "Přejít na nejnovější zprávu"
         },
         "chatInput": {
           "clearHistory": "Vymazat historii zadávacích výzev",
@@ -442,7 +458,16 @@
           "deny-with-reason": "Odmítnout s odůvodněním...",
           "denyLatest": "Odmítnout potvrzení nejnovějšího nástroje",
           "executionDenied": "Spuštění nástroje zamítnuto",
-          "header": "Potvrzení spuštění nástroje"
+          "header": "Potvrzení spuštění nástroje",
+          "loopguard": {
+            "continue-forever": "Pokračovat, už se znovu neptat",
+            "continue-session": "Pokračovat, v tomto chatu se již znovu neptat",
+            "header": "Zjištěna možná smyčka",
+            "message": "Zdá se, že agent uvízl v opakování stejného neúspěšného volání nástroje. Chcete pokračovat v opakování pokusu?",
+            "messageDetailed": "Agent volal funkci „{0}“ se stejnými argumenty a {1}krát za sebou obdržel stejnou chybu. Chcete pokračovat v opakování pokusu?",
+            "stop-forever": "Zastavit, už se znovu neptat",
+            "stop-session": "Přestaň, už se na to v tomto chatu znovu neptej"
+          }
         },
         "unableToSummarizeCurrentSession": "Nelze shrnout aktuální relaci. Ověřte, zda není deaktivován agent pro shrnutí.",
         "unknown-part-renderer": {
@@ -455,8 +480,12 @@
         "yourMessage": "Vaše zpráva"
       },
       "chatgpt": {
+        "authenticationMode": {
+          "description": "Vyberte starší ověřování Codex nebo oficiální sdílení tokenů OpenAI OSS. Najednou lze mít přihlášený pouze jeden účet. Změna režimu způsobí odhlášení, zruší čekající přihlášení a zneplatní požadavky; všechny frontendy na backendu sdílejí vybraný režim."
+        },
+        "callbackPrompt": "Vložte úplnou přesměrovací URL adresu z vašeho prohlížeče, včetně ID klienta",
         "category": "ChatGPT",
-        "codePrompt": "Vložte autorizační kód nebo úplnou přesměrovací URL adresu z vašeho prohlížeče",
+        "codexCallbackPrompt": "Vložte autorizační kód nebo přesměrovací URL z vašeho prohlížeče",
         "commands": {
           "signIn": "Přihlásit se",
           "signOut": "Odhlásit se"
@@ -470,26 +499,31 @@
         "compactionTokenThreshold": {
           "description": "Přepíše globální prahovou hodnotu počtu tokenů pro kompakci na straně serveru u modelů ChatGPT. Pokud není nastaveno, platí globální nastavení nebo výchozí hodnota poskytovatele. Pokud je nastaveno, musí být hodnota alespoň 50 000 tokenů."
         },
+        "connected": "Připojeno k ChatGPT. Žádosti využívají vaše předplatné ChatGPT.",
+        "connectedAs": "Připojeno k ChatGPT jako {0}. Žádosti využívají vaše předplatné ChatGPT.",
         "discovery": {
+          "enableSharing": "Jste připojeni k ChatGPT, ale sdílení tokenů není povoleno. Pro jeho povolení pro tento účet se znovu připojte.",
           "overridden": "Seznam modelů se konfiguruje ručně. Vymazáním se zobrazí modely, které umožňuje váš tarif ChatGPT.",
+          "sharingDisabled": "Sdílení tokenů je zakázáno",
           "signedOut": "Nejste přihlášeni do ChatGPT. Přihlaste se, abyste mohli využívat modely svého tarifu ChatGPT."
         },
         "enabled": {
           "mdDescription": "Povolte poskytovatele ChatGPT. Po povolení se ve stavovém řádku zobrazí položka pro ověření a z vašeho předplatného ChatGPT se načtou dostupné modely."
         },
-        "enterCode": "Zadejte kód ručně",
+        "enterCallback": "Vložte URL zpětného volání",
         "models": {
           "mdDescription": "Modely, které chcete poskytovat prostřednictvím svého předplatného ChatGPT. Jsou k dispozici pouze tehdy, když jste přihlášeni. Nechte toto pole prázdné, chcete-li nabídnout modely, které váš tarif ChatGPT skutečně umožňuje, a které se načtou po přihlášení.",
           "signIn": "Přihlaste se pomocí ChatGPT"
         },
+        "sharingRequired": "Jste připojeni k ChatGPT, ale sdílení tokenů není povoleno. Chcete-li jej povolit, přihlaste se znovu.",
         "signInFailed": "Přihlášení do ChatGPT se nezdařilo: {0}",
         "signOutConfirm": "Opravdu se chcete odhlásit z ChatGPT?",
         "signOutTitle": "Odhlasit se z ChatGPT",
-        "signedIn": "Přihlášeno do ChatGPT.",
-        "signedInAs": "Přihlášeno do ChatGPT jako {0}.",
         "statusBar": {
-          "signedIn": "Jste přihlášeni do ChatGPT jako {0}. Kliknutím se odhlásíte.",
-          "signedOut": "Nejste přihlášeni do ChatGPT. Kliknutím se přihlaste."
+          "connected": "Připojeno k ChatGPT jako {0}. Žádosti využívají vaše předplatné ChatGPT. Kliknutím se odhlásíte.",
+          "enableSharing": "Připojeno jako {0}, ale sdílení tokenu není povoleno. Kliknutím se znovu připojte.",
+          "sharingDisabled": "Sdílení tokenů je zakázáno",
+          "signedOut": "Není připojeno k ChatGPT. Kliknutím se přihlaste."
         },
         "waiting": "Dokončete přihlášení do ChatGPT ve svém prohlížeči."
       },
@@ -1118,6 +1152,7 @@
             "placeholder": "Vyberte, kam chcete vytvořit soubor agents/<id>/agent.md",
             "title": "Vyberte umístění pro nového vlastního agenta"
           },
+          "defaultAgentTag": "Odpovědi v případě, že v chatu není uveden žádný agent. Změňte to pomocí nastavení {0}.",
           "defaultChatAgent": "Výchozí chatový agent",
           "defaultChatAgentNone": "Vestavěné výchozí nastavení",
           "defaultChatAgentNoneDescription": "Není stanoveno žádné výslovné výchozí nastavení; Theia vybere výchozího chatového agenta.",
@@ -1447,6 +1482,9 @@
           "slashCommandsGroupDescription": "Úryvky příkazů, které vyvoláte zadáním /name v chatu a které jsou k dispozici jednomu nebo více agentům.",
           "slashCommandsSectionHeader": "Příkazy se lomítkem"
         },
+        "theiaAgent": {
+          "description": "Univerzální editační nástroj, který se řídí pokyny projektu, načítá příslušné dovednosti a v případě potřeby deleguje úkoly specialistům."
+        },
         "toolConfirmationOverrides": {
           "stripTooltip": "Pro tuto relaci je prostřednictvím parametrů příkazového řádku automaticky schválen jeden nebo více nástrojů umělé inteligence.",
           "title": "Přepsání potvrzení nástroje AI"
@@ -1506,7 +1544,6 @@
         "variableConfiguration": {
           "argCountPlural": "{0} argumenty",
           "argCountSingular": "1 argument",
-          "argEnum": "Jedna z následujících možností: {0}",
           "contextGroup": "Kontextové proměnné",
           "contextGroupDescription": "V příkazovém řádku se na ně odkazuje pomocí názvu „{0}“ a lze je také připojit k požadavku jako kontext, který může agent a jeho nástroje prozkoumat.",
           "copyVariableName": "Zkopírujte název proměnné",
@@ -1520,7 +1557,6 @@
           "required": "povinné",
           "usedByAgents": "Používá se agenty"
         },
-        "waitingForInput": "Čekáme na váš vstup",
         "walkthrough": {
           "aiSupport": {
             "description": "\n{0}\naplikace je vybavena podporou AI: můžete chatovat se specializovanými agenty o svém projektu, nechat je měnit kód a spouštět úkoly, doplňovat kód během psaní a získat pomoc v terminálu.\n\nTyto funkce jsou ve výchozím nastavení deaktivovány, takže je můžete zapnout podle vlastního uvážení.\n\nPo jejich aktivaci mohou generovat nepřetržité požadavky na jazykové modely, ke kterým poskytnete přístup. To může způsobit náklady, které je třeba pečlivě sledovat.\n\n[Přečtěte si dokumentaci]({1}\n).\n\nUvítáme vaši zpětnou vazbu, příspěvky a sponzorství! Navštivte [projekt na GitHubu]({2}\n) a podpořte tak další vývoj. Děkujeme, že jste součástí naší komunity!\n\nVše je postaveno na Theia AI, frameworku pro nástroje a IDE založené na umělé inteligenci, který byl vydán jako stabilní verze. [Přečtěte si dokumentaci k frameworku]({3}\n).\n",
@@ -1547,6 +1583,10 @@
           "goFurther": {
             "description": "Chat je jen začátek. Umělá inteligence také doplňuje kód během psaní a pomáhá v terminálu pomocí klávesové zkratky *Ctrl+I*.\n\n- [Výzvy a dovednosti]({0}\n): přečtěte si a přizpůsobte pokyny, podle kterých agenti pracují.\n- [Servery MCP]({1}\n): přidejte si nástroje nad rámec těch, které jsou součástí balení{3}\n.\n- [Využití tokenů]({2}\n): podívejte se, co vaše požadavky spotřebovávají.\n- [Změna perspektivy]({5}\n) (experimentální): rozložení *AI First* přesouvá chat do hlavní oblasti, přičemž průzkumník a správa zdrojového kódu jsou umístěny vpravo.\n\nZobrazení historie AI, je-li k dispozici, ukazuje, co bylo skutečně odesláno do modelu.\n\nVíce informací najdete v [dokumentaci]({4}\n) – a vaše zpětná vazba je vždy vítána.\n",
             "title": "Pokračovat"
+          },
+          "modelAliases": {
+            "description": "Agenti požadují modely podle role, například *default/code*.\n\n[Otevřete stránku Aliasy modelů]({0}\n) a vyberte, který model bude každá role používat.\n",
+            "title": "Nastavení aliasů modelů"
           },
           "title": "Začínáme s AI",
           "toolConfirmation": {
@@ -1798,6 +1838,11 @@
         "stopServerFailed": "Nepodařilo se zastavit server MCP „{0}“.",
         "typeRemoteOAuth": "Vzdálené (OAuth)"
       },
+      "ollama": {
+        "requestTimeout": {
+          "description": "Maximální doba v milisekundách, po kterou se má čekat na data ze serveru Ollama. Pro deaktivaci nastavte hodnotu 0."
+        }
+      },
       "openai": {
         "allowEnvApiKey": {
           "description": "Povolte aplikaci Theia používat klíč API OpenAI nalezený v prostředí (`OPENAI_API_KEY`). Před použitím klíče budete jednou požádáni o potvrzení; chcete-li souhlas odvolat, nastavte hodnotu zpět na `false`."
@@ -1950,18 +1995,20 @@
             }
           }
         },
-        "askAi": "Zeptejte se AI",
+        "askAiTerminal": "Zeptejte se AI na tento příkaz",
         "askTerminalCommand": "Zeptejte se na příkaz terminálu...",
+        "generateCommand": "Generovat příkaz pomocí AI",
         "hitEnterConfirm": "Potvrďte stisknutím klávesy Enter.",
         "howCanIHelp": "Jak vám mohu pomoci?",
         "terminalCommandBlockAIVariable": {
           "description": "Ukládá provedený příkaz terminálu a jeho odpovídající výstup.",
-          "index": {
-            "description": "Index bloku příkazů v historii terminálu. Pokud není zadán, je výchozí hodnotou poslední příkaz."
-          },
           "quickPick": {
             "placeholder": "Zadejte text pro filtrování příkazů",
+            "terminalTitle": "Vyberte terminál",
             "title": "Vyberte příkaz a jeho výstup z historie terminálu"
+          },
+          "reference": {
+            "description": "Odkaz na terminál a blok příkazů (<terminalId>/<blockId>) nebo index historie starších příkazů. Pokud není zadáno, je výchozí hodnotou poslední příkaz."
           }
         },
         "tryAgain": "Zkuste to znovu...",
@@ -1973,6 +2020,7 @@
         "failedToGetTokenUsageData": "Nepodařilo se načíst údaje o použití tokenu: {0}",
         "inputTokens": "Vstupní tokeny",
         "label": "Použití tokenů",
+        "lastUsed": "Naposledy použito",
         "noData": "Zatím nejsou k dispozici žádné údaje o použití tokenů.",
         "note": "Použití tokenů je sledováno od spuštění aplikace a není trvale uchováváno.",
         "outputTokens": "Výstupní tokeny",
@@ -2060,8 +2108,7 @@
       },
       "preferences": {
         "linuxEnvHint": "V systému Linux se ujistěte, že je proměnná definována v `~/.profile` (nejen v `~/.bashrc`), pokud spouštíte aplikaci z ikony na ploše. Podrobnosti najdete v [dokumentaci](https://theia-ide.org/docs/user_ai/#setting-api-keys)."
-      },
-      "showChat": "Zobrazit chat"
+      }
     },
     "ai-editor": {
       "contextMenu": "Zeptejte se AI",
@@ -2507,6 +2554,7 @@
         "selectPerspective": "Vyberte perspektivu",
         "switchPerspective": "Přepnout perspektivu (experimentální)"
       },
+      "pinnedTabSizing": "Ovládá velikost připnutých karet editoru. Připnuté karty se obvykle nezavřou, dokud nejsou od připnutí uvolněny. Připnutím karty se tato přesune na konec skupiny připnutých karet na začátku lišty karet. Je-li nastaveno „zmenšit“, zobrazují se připnuté karty navíc v kompaktní pevné velikosti.",
       "quitMessage": "Jakékoli neuložené změny nebudou uloženy.",
       "resetWorkbenchLayout": "Obnovit rozložení pracovního prostředí",
       "searchbox": {
@@ -2531,6 +2579,7 @@
       "severity": {
         "log": "Protokol"
       },
+      "shellEnvironmentResolutionTimeout": "Řídí časový limit v sekundách, po jehož uplynutí se při spuštění aplikace přestane pokoušet o rozpoznání prostředí vašeho přihlašovacího shellu. Jeho proměnná `PATH` umožňuje terminálům, úlohám, ladicím adaptérům a rozšířením najít nástroje, které poskytuje konfigurace vašeho shellu. Změna se projeví při příštím spuštění aplikace.",
       "silentNotifications": "Ovládá, zda se mají potlačit vyskakovací okna s oznámeními.",
       "tabDefaultSize": "Určuje výchozí velikost karet.",
       "tabMaximize": "Ovládá, zda se při dvojitém kliknutí maximalizují karty.",
@@ -2614,20 +2663,14 @@
       "editor.bracketPairColorization.enabled": "Ovládá, zda je povoleno barevné zvýraznění závorek. Pomocí `#workbench.colorCustomizations#` můžete přepsat barvy zvýraznění závorek.",
       "editor.codeActions.triggerOnFocusChange": "Povolte spouštění `#editor.codeActionsOnSave#`, když je `#files.autoSave#` nastaveno na `afterDelay`. Akce kódu musí být nastaveny na `always`, aby se spouštěly při změnách okna a zaostření.",
       "editor.detectIndentation": "Ovládá, zda budou `#editor.tabSize#` a `#editor.insertSpaces#` automaticky detekovány při otevření souboru na základě jeho obsahu.",
+      "editor.hover.enabled2": "Nápověda se zobrazí při podržení klávesy `Control` nebo `Alt` (opačný modifikátor než `#editor.multiCursorModifier#`)",
       "editor.inlayHints.enabled1": "Nápovědy se zobrazují ve výchozím nastavení a skryjí se při podržení kláves Ctrl+Alt.",
       "editor.inlayHints.enabled2": "Nápovědy jsou ve výchozím nastavení skryté a zobrazí se po stisknutí kláves Ctrl+Alt.",
       "editor.inlayHints.fontFamily": "Ovládá rodinu písem pro vkládané nápovědy v editoru. Pokud je nastaveno na prázdné, použije se `#editor.fontFamily#`.",
       "editor.inlayHints.fontSize": "Ovládá velikost písma vložené nápovědy v editoru. Jako výchozí se používá `#editor.fontSize#`, pokud je nakonfigurovaná hodnota menší než `5` nebo větší než velikost písma editoru.",
-      "editor.inlineSuggest.edits.experimental.enabled": "Ovládá, zda povolit experimentální úpravy v inline návrzích.",
-      "editor.inlineSuggest.edits.experimental.onlyShowWhenCloseToCursor": "Určuje, zda se mají zobrazovat pouze inline návrhy, když je kurzor blízko návrhu.",
-      "editor.inlineSuggest.edits.experimental.useInterleavedLinesDiff": "Ovládá, zda povolit experimentální prokládání řádků v inline návrzích.",
-      "editor.inlineSuggest.edits.experimental.useMixedLinesDiff": "Ovládá, zda povolit experimentální úpravy v inline návrzích.",
       "editor.insertSpaces": "Vložte mezery při stisknutí klávesy `Tab`. Toto nastavení je přepsáno na základě obsahu souboru, pokud je zapnuta funkce `#editor.detectIndentation#`.",
-      "editor.multiCursorPaste": {
-        "description": "Řídí vkládání, když počet řádků vloženého textu odpovídá počtu řádků na pozici kurzoru.",
-        "spread": "Každým pohybem kurzoru se vloží jeden řádek textu."
-      },
       "editor.quickSuggestions": "Ovládá, zda se mají při psaní automaticky zobrazovat návrhy. Toto lze ovládat pro psaní komentářů, řetězců a jiného kódu. Rychlé návrhy lze nakonfigurovat tak, aby se zobrazovaly jako duchový text nebo pomocí widgetu návrhů. Vezměte také na vědomí nastavení `#editor.suggestOnTriggerCharacters#`, které ovládá, zda jsou návrhy spouštěny speciálními znaky.",
+      "editor.suggest.selectionMode": "Určuje, zda se návrh vybere, když se widget zobrazí. Upozorňujeme, že to platí pouze pro automaticky spouštěné návrhy (`#editor.quickSuggestions#` a `#editor.suggestOnTriggerCharacters#`) a že návrh je vždy vybrán, je-li explicitně vyvolán, např. pomocí klávesové zkratky `Ctrl+Space`.",
       "editor.suggestFontSize": "Velikost písma pro widget návrhů. Pokud je nastavena na „0“, použije se hodnota „#editor.fontSize#“.",
       "editor.suggestLineHeight": "Výška řádku pro widget návrhů. Při nastavení na hodnotu „0“ se použije hodnota „#editor.lineHeight#“. Minimální hodnota je 8.",
       "editor.tabSize": "Počet mezer, kterým se rovná tabulátor. Toto nastavení je přepsáno na základě obsahu souboru, když je zapnuto `#editor.detectIndentation#`.",
@@ -2930,6 +2973,8 @@
         "workspace-functions": "Funkce pracovního prostoru"
       },
       "hostedPlugin": "Hostovaný plugin",
+      "restrictedSettings": "Nastavení pracovního prostoru, která se v omezeném režimu neuplatňují",
+      "saveFailed": "{0} se nepodařilo uložit.",
       "sessionOverride": {
         "suffix": "Přepsáno relací",
         "suffixTooltip": "Toto nastavení má hodnotu pro danou relaci nastavenou pomocí --session-preference. Jeho úprava zde vymaže přepsání nastavení pro zbytek této relace."
@@ -2940,7 +2985,8 @@
         "tooltipChangeNote": "Úprava kterékoli z těchto položek vymaže její přepsání pro aktuální relaci. Chcete-li od dalšího spuštění používat uložené hodnoty, restartujte aplikaci bez argumentů --session-preference.",
         "tooltipHeader": "Tato nastavení jsou pro tuto relaci přepsána"
       },
-      "toolbar": "Nástrojová lišta"
+      "toolbar": "Nástrojová lišta",
+      "writeFailed": "Nepodařilo se zapsat nastavení do {0}."
     },
     "property-view": {
       "lastModified": "Poslední změna",
@@ -3020,6 +3066,8 @@
         "resetConfirmationTitle": "Opravdu chcete resetovat výsledek sloučení v tomto editoru?"
       },
       "multiDiffEditor": {
+        "goToNextFile": "Přejít na další soubor",
+        "goToPreviousFile": "Přejít na předchozí soubor",
         "loadFailed": "Nepodařilo se načíst diff: {0}"
       },
       "noChanges": "Žádné změněné soubory.",
@@ -3080,13 +3128,20 @@
       "taskIdLabel": "#{0}",
       "taskRestricted": "Provádění úkolů je v omezeném režimu zakázáno.",
       "taskTerminatedBySignal": "Úloha „{0}“ byla ukončena signálem {1}.",
-      "terminalWillBeReusedByTasks": "Terminál bude znovu použit v úkolech."
+      "terminalWillBeReusedByTasks": "Terminál bude znovu použit v úkolech.",
+      "variables": {
+        "defaultBuildTask": {
+          "description": "Název výchozího úlohy sestavení"
+        }
+      }
     },
     "telemetry": {
       "filters": "Omezte vzory témat doručované do jednotlivých přijímačů telemetrických dat. Chybějící položky povolují všechny zájmy přijímače; prázdná pole přijímač deaktivují."
     },
     "terminal": {
+      "blockActions": "Akce v terminálovém bloku",
       "defaultProfile": "Výchozí profil používaný n {0}",
+      "enableCommandBlockActions": "Povolit akce v blocích příkazů v terminálu. Ke každému bloku příkazů je přidáno akční tlačítko. Jeho nabídka zkopíruje příkaz nebo výstup, posune kurzor na začátek nebo konec bloku, případně se zeptá AI na informace o bloku, jsou-li povoleny funkce AI. Změny se vztahují pouze na příkazy provedené po úpravě tohoto nastavení. Funguje pouze při zapnuté funkci {0}.",
       "enableCommandHistory": "Sledujte příkazy terminálu a jejich výstupy samostatně pomocí shell injection. To umožňuje například vizuálně rozlišovat příkazy v uživatelském rozhraní a poskytnout agentům AI strukturovanější přístup k terminálům. Přepnutí tohoto nastavení nebude mít vliv na terminály, které jsou již otevřené.\n\n&nbsp;\n\nTato funkce je v současné době podporována pouze terminály úloh a uživatelskými terminály, na kterých běží bash nebo zsh.",
       "enableCommandSeparator": "Zapněte vizuální oddělovač mezi provedenými příkazy a jejich výstupem v terminálu. Změny se vztahují pouze na příkazy provedené po změně tohoto nastavení. Funguje pouze při zapnuté funkci „{0}“.",
       "enableCopy": "Povolit ctrl-c (cmd-c na macOS) pro kopírování vybraného textu",
@@ -3100,7 +3155,10 @@
       "profiles": "Profily, které se mají zobrazit při vytváření nového terminálu. Nastavte vlastnost cesty ručně s volitelnými argumenty.\nNastavte existující profil na „null“, aby se profil skryl ze seznamu, například: „{0}“: null.",
       "rendererType": "Ovládá způsob vykreslení terminálu.",
       "rendererTypeDeprecationMessage": "Typ rendereru již není podporován jako možnost.",
+      "scrollBlockBottom": "Přejít na konec bloku",
+      "scrollBlockTop": "Přejít na začátek bloku",
       "selectProfile": "Vyberte profil pro nový terminál",
+      "selectSplitProfile": "Vyberte profil pro rozdělený terminál",
       "shell.deprecated": "Toto je zastaralé, nový doporučený způsob konfigurace výchozího shellu je vytvoření profilu terminálu v „terminal.integrated.profiles.{0}“ a nastavení jeho názvu profilu jako výchozího v „terminal.integrated.defaultProfile.{0}“.",
       "shellArgsLinux": "Argumenty příkazového řádku, které se používají v terminálu Linux.",
       "shellArgsOsx": "Argumenty příkazového řádku, které se používají v terminálu macOS.",
@@ -3121,7 +3179,6 @@
       "deleteGroup": "Odstranit skupinu",
       "deletePage": "Smazat stránku",
       "deleteTerminal": "Odstranit terminál",
-      "label": "Terminály",
       "maximizeBottomPanel": "Maximalizovat spodní panel",
       "minimizeBottomPanel": "Minimalizovat spodní panel",
       "openTerminalManager": "Otevřít správce terminálu",
@@ -3171,7 +3228,7 @@
       "confirmDialogMessage": "Rozšíření „{0}“ není ověřeno a může představovat bezpečnostní riziko.",
       "confirmDialogTitle": "Opravdu chcete pokračovat v instalaci?",
       "downloadCount": "Počet stažení: {0}",
-      "duplicateVSIX": "Instalace {0} z VSIX se nezdařila. Rozšíření je již nainstalováno. Před instalací nové verze z VSIX odinstalujte stávající rozšíření.",
+      "duplicateVSIX": "Nepodařilo se nainstalovat {0} z VSIX. {1}",
       "errorFetching": "Chyba při načítání rozšíření.",
       "errorFetchingConfigurationHint": "Příčinou mohou být problémy s konfigurací sítě.",
       "failedInstallingVSIX": "Nedařilo se nainstalovat {0} z VSIX.",
@@ -3185,6 +3242,10 @@
       "onlyShowVerifiedExtensionsDescription": "Díky tomu může Centrum rozšíření ({0}) zobrazovat pouze ověřená rozšíření.",
       "onlyShowVerifiedExtensionsTitle": "Zobrazit pouze ověřená rozšíření",
       "recommendedExtensions": "Seznam názvů rozšíření doporučených pro použití v tomto pracovním prostoru.",
+      "replaceBuiltInVSIXMessage": "Je nainstalována verze {1} rozšíření „{0}“. Chcete nahradit nainstalovanou verzi {1} verzí {2} z tohoto souboru VSIX?",
+      "replaceVSIXMessage": "Verze {1} rozšíření „{0}“ je již nainstalována. Chcete ji nahradit verzí {2} z tohoto souboru VSIX?",
+      "replaceVSIXTitle": "Rozšíření je již nainstalováno",
+      "replacedVSIX": "Přípona „{0}“ byla nahrazena verzí {1}. Pro použití je třeba okno znovu načíst.",
       "restrictedModeInstallWarning": "Rozšíření „{0}“ může být deaktivováno, pokud nepodporuje spuštění v omezeném režimu. Důvěřujte tomuto pracovnímu prostoru, aby rozšíření fungovalo podle očekávání.",
       "searchPlaceholder": "Vyhledat v registru Open VSX",
       "showInstalled": "Zobrazit nainstalovaná rozšíření",

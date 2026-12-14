@@ -33,7 +33,7 @@ disableJSDOM();
 /** The commands the walkthrough is allowed to link to; each one is registered by one of the AI packages. */
 const KNOWN_COMMANDS = new Set([
     'aiConfiguration:open',
-    'aiConfiguration:openTools',
+    'aiConfiguration:openToSide',
     'aiChat:toggle',
     'workspace:manageTrust',
     'perspective.switch',
@@ -82,7 +82,7 @@ describe('AiGettingStartedWalkthroughProvider', () => {
         expect(walkthroughs).to.have.lengthOf(1);
         expect(walkthroughs[0].id).to.equal(AI_GETTING_STARTED_WALKTHROUGH_ID);
         expect(walkthroughs[0].steps.map(step => step.id)).to.deep.equal(
-            ['ai-support', 'enable-ai', 'connect-model', 'choose-agent', 'first-question', 'tool-confirmation', 'go-further']);
+            ['ai-support', 'enable-ai', 'connect-model', 'model-aliases', 'choose-agent', 'first-question', 'tool-confirmation', 'go-further']);
     });
 
     it('should offer every recommended agent as an action that sets it as the default', () => {
@@ -96,7 +96,7 @@ describe('AiGettingStartedWalkthroughProvider', () => {
     });
 
     it('should keep the preference row reachable', () => {
-        expect(agentStepOf(createProvider())).to.include('command:aiConfiguration:open?ai-features.chat.defaultChatAgent');
+        expect(agentStepOf(createProvider())).to.include('command:aiConfiguration:openToSide?ai-features.chat.defaultChatAgent');
     });
 
     it('should give every step an id, a title and a description', () => {

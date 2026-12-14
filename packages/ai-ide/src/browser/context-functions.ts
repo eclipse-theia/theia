@@ -29,7 +29,9 @@ export class ListChatContext implements ToolProvider {
         return {
             id: ListChatContext.ID,
             name: ListChatContext.ID,
-            description: 'Returns the list of context elements (such as files) specified by the user manually as part of the chat request.',
+            description: 'List the attachments on the current chat request, including files and task contexts attached by the user or a delegating agent. ' +
+                'Use this to find an attached plan when you need one and do not already have it. ' +
+                `Pass the relevant attachment ID to ${RESOLVE_CHAT_CONTEXT_FUNCTION_ID}. Prefer the selected attachment over a session default.`,
             handler: async (_: string, ctx?: ToolInvocationContext): Promise<string> => {
                 assertChatContext(ctx);
                 if (ctx.cancellationToken?.isCancellationRequested) {
@@ -57,13 +59,13 @@ export class ResolveChatContext implements ToolProvider {
         return {
             id: ResolveChatContext.ID,
             name: ResolveChatContext.ID,
-            description: 'Returns the content of a specific context element (such as files) specified by the user manually as part of the chat request.',
+            description: 'Read the content of an attachment from the current chat request, such as a file or a selected task context.',
             parameters: {
                 type: 'object',
                 properties: {
                     contextElementId: {
                         type: 'string',
-                        description: 'The id of the context element to resolve.'
+                        description: `The attachment ID returned by ${LIST_CHAT_CONTEXT_FUNCTION_ID}, not a stored task context ID.`
                     }
                 },
                 required: ['contextElementId']

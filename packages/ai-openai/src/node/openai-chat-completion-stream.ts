@@ -14,12 +14,13 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { formatToolCallContentForModel, ToolCallExecutor, ToolCallResult, UserRequest } from '@theia/ai-core';
+import { formatToolCallContentForModel, getToolCallImageResults, ToolCallExecutor, ToolCallResult, UserRequest } from '@theia/ai-core';
 import { CancellationError, CancellationToken, CancellationTokenSource, ILogger } from '@theia/core';
 import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
 import { OpenAI } from 'openai';
 import { AbstractStreamingResponseIterator } from './streaming-response-iterator.js';
 import { OpenAiStreamingRetry } from './openai-streaming-retry.js';
+import { OpenAiModelUtils } from './openai-model-utils.js';
 import {
     ChatCompletionAssistantMessageParam,
     ChatCompletionChunk,
@@ -81,6 +82,9 @@ export class ChatCompletionStreamingAsyncIterator extends AbstractStreamingRespo
 
     @inject(OpenAiStreamingRetry)
     protected readonly streamingRetry: OpenAiStreamingRetry;
+
+    @inject(OpenAiModelUtils)
+    protected readonly modelUtils: OpenAiModelUtils;
 
     @inject(ILogger) @named('ai-openai:ChatCompletionStreamingAsyncIterator')
     protected readonly logger: ILogger;
@@ -262,6 +266,10 @@ export class ChatCompletionStreamingAsyncIterator extends AbstractStreamingRespo
         this.messages.push(assistantMessage);
         for (const result of results) {
             this.messages.push({ role: 'tool', tool_call_id: result.id, content: this.formatToolResult(result.result) });
+        }
+        const images = results.flatMap(result => getToolCallImageResults(result.result));
+        if (images.length > 0) {
+            this.messages.push(this.modelUtils.createToolResultImageMessage(images));
         }
     }
 

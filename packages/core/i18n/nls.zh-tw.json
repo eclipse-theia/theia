@@ -2,6 +2,7 @@
   "ai-chat-ui.show-settings": "顯示 AI 設定",
   "ai.executePlanWithCoder": "使用編譯器執行當前計畫",
   "aiConfiguration:open": "開啟 AI 設定檢視",
+  "aiConfiguration:openToSide": "在側邊開啟「AI 設定」視圖",
   "aiConfiguration:openTools": "開啟 AI 工具設定",
   "aiHistory:clear": "AI 歷史:清除歷史記錄",
   "aiHistory:open": "開啟 AI 歷史檢視",
@@ -210,6 +211,7 @@
           "generic": "無法連線至 AI 服務提供者。請檢查您的網路連線、已設定的端點 URL,以及任何代理伺服器或防火牆設定。",
           "refused": "AI 提供者端點拒絕連線。請確認主機與埠號,並確保任何本地模型伺服器(例如 Ollama)正在運行。",
           "reset": "在收到回應之前,與 AI 服務提供者的連線已重置。此情況通常屬暫時性 — 請重新嘗試。",
+          "responseTimeout": "AI 服務提供者未能及時回應。若使用本地模型伺服器(例如 Ollama),請在其提供者設定中增加請求超時時間。",
           "timeout": "與 AI 服務提供者的連線已超時。請檢查您的網路、VPN 或代理伺服器設定。",
           "tls": "無法驗證 AI 提供者端點的 TLS 憑證。若使用自訂或自簽名端點,請檢查其憑證或代理伺服器設定。",
           "unreachable": "無法連線至 AI 服務提供者主機。請檢查您的網路連線、VPN 或代理伺服器設定。"
@@ -233,6 +235,7 @@
           "description": "啟用代理固定功能,可自動維持指定聊天代理在各提示間保持活躍狀態,減少重複提及的需求。您可隨時手動取消固定或切換代理。"
         },
         "revertSuggestion": "還原建議",
+        "saveLeftUnsavedChanges": "無法儲存 {0}:編輯器中仍有未儲存的變更。",
         "sessionStorageScope": {
           "description": "選擇是否將聊天會話分別儲存於獨立的工作區儲存空間,或集中存放於單一全域儲存空間。若未開啟任何工作區,會話將預設回退至全域儲存空間。",
           "global": "將聊天會話儲存於單一儲存庫中,供所有工作區共享。",
@@ -260,6 +263,20 @@
           "denialReason": "確認操作已於 {0} 秒後超時",
           "description": "工具確認對話方塊的超時時間(以秒為單位)。若設定為正數,工具確認將在指定時間後自動被拒絕。設定為 0 則會停用此功能(預設值)。"
         },
+        "toolLoopGuard": {
+          "enabled": {
+            "description": "偵測聊天機器人是否反覆以相同參數呼叫同一工具,並收到相同的錯誤訊息。啟用此功能後,Theia 會先強制重新整理受追蹤檔案的狀態以中斷迴圈,接著詢問您是否要繼續,最後若相同錯誤仍持續存在,則會讓該請求失敗。"
+          },
+          "failThreshold": {
+            "description": "Theia 會因連續發生相同數次的工具呼叫錯誤而拒絕該請求,此數值假設無法透過重新整理來中斷該循環。此數值必須大於重新整理閾值。僅在啟用工具呼叫循環防護機制時適用。"
+          },
+          "promptThreshold": {
+            "description": "當連續發生相同工具呼叫錯誤達此次數時,Theia 會詢問您是否要讓代理程式繼續重試。 您可以選擇繼續或停止,並將此決定保留至當次工作階段結束或永久生效。設定為 0 則永遠不會提示。此數值必須大於刷新閾值且小於失敗閾值。僅在啟用工具呼叫迴圈防護時適用。"
+          },
+          "refreshThreshold": {
+            "description": "當連續發生相同工具呼叫錯誤達到此次數時,Theia 會強制重新整理所追蹤檔案的狀態以中斷循環。此設定僅在啟用「工具呼叫循環防護」時生效。"
+          }
+        },
         "universal": {
           "description": "此智能助手旨在協助軟體開發人員,針對通用程式設計與軟體開發問題提供簡明精準的解答。同時亦作為使用者提出任何通用問題時的備援方案。此通用型助手目前預設不具備任何上下文,即無法存取當前使用者情境或工作區。"
         },
@@ -285,8 +302,7 @@
           "ai": "AI",
           "generating": "生成",
           "noRenderer": "錯誤:未找到渲染器",
-          "scrollToBottom": "跳至最新訊息",
-          "you": "您"
+          "scrollToBottom": "跳至最新訊息"
         },
         "chatInput": {
           "clearHistory": "清除輸入提示歷史記錄",
@@ -442,7 +458,16 @@
           "deny-with-reason": "拒絕並說明原因...",
           "denyLatest": "拒絕最新工具確認",
           "executionDenied": "工具執行遭拒絕",
-          "header": "確認工具執行"
+          "header": "確認工具執行",
+          "loopguard": {
+            "continue-forever": "繼續,不再提示",
+            "continue-session": "繼續,本次對話中不再重複詢問",
+            "header": "偵測到可能的迴圈",
+            "message": "該代理程式似乎卡在重複執行同一個失敗的工具呼叫上。要繼續重試嗎?",
+            "messageDetailed": "代理程式已使用相同的參數呼叫「{0}」,並連續 {1} 次收到相同的錯誤。要繼續重試嗎?",
+            "stop-forever": "停止,不再詢問",
+            "stop-session": "停,別再問這個了,這只是聊天"
+          }
         },
         "unableToSummarizeCurrentSession": "無法摘要當前工作階段。請確認摘要代理程式未被停用。",
         "unknown-part-renderer": {
@@ -455,8 +480,12 @@
         "yourMessage": "您的訊息"
       },
       "chatgpt": {
+        "authenticationMode": {
+          "description": "請選擇傳統的 Codex 驗證或官方的 OpenAI OSS 憑證共享。每次僅能登入一個帳戶。變更模式會導致登出、取消待處理的登入程序並使請求失效;後端的所有前端皆會採用所選模式。"
+        },
+        "callbackPrompt": "請將瀏覽器中的完整重定向網址(包含客戶端 ID)貼上",
         "category": "ChatGPT",
-        "codePrompt": "請從您的瀏覽器貼上授權碼或完整的重定向網址",
+        "codexCallbackPrompt": "請從您的瀏覽器貼上授權碼或重定向網址",
         "commands": {
           "signIn": "登入",
           "signOut": "登出"
@@ -470,26 +499,31 @@
         "compactionTokenThreshold": {
           "description": "覆寫 ChatGPT 模型伺服器端壓縮的全球輸入標記閾值。若未設定,則套用全球設定或提供者預設值。若已設定,該值必須至少為 50,000 個標記。"
         },
+        "connected": "已連線至 ChatGPT。請求將使用您的 ChatGPT 訂閱。",
+        "connectedAs": "已透過 {0} 連線至 ChatGPT。請求將使用您的 ChatGPT 訂閱。",
         "discovery": {
+          "enableSharing": "已連線至 ChatGPT,但尚未啟用代幣共享。請重新連線以針對此帳戶啟用此功能。",
           "overridden": "模型清單需手動設定。清除該清單即可顯示您的 ChatGPT 方案所授權的模型。",
+          "sharingDisabled": "已停用代幣共享",
           "signedOut": "尚未登入 ChatGPT。請登入以使用您 ChatGPT 方案中的模型。"
         },
         "enabled": {
           "mdDescription": "啟用 ChatGPT 提供者。啟用後,狀態列會出現一個項目以進行驗證,並從您的 ChatGPT 訂閱中偵測到可用的模型。"
         },
-        "enterCode": "手動輸入程式碼",
+        "enterCallback": "貼上回呼網址",
         "models": {
           "mdDescription": "透過您的 ChatGPT 訂閱提供的模型。這些模型僅在您登入時才可使用。若留空,系統將提供您的 ChatGPT 方案實際授權的模型,這些模型會在您登入後進行查詢。",
           "signIn": "使用 ChatGPT 登入"
         },
+        "sharingRequired": "已連線至 ChatGPT,但尚未啟用代幣共享功能。請重新登入以啟用此功能。",
         "signInFailed": "ChatGPT 登入失敗:{0}",
         "signOutConfirm": "您確定要從 ChatGPT 登出嗎?",
         "signOutTitle": "從 ChatGPT 登出",
-        "signedIn": "已登入 ChatGPT。",
-        "signedInAs": "已以 {0} 的身分登入 ChatGPT。",
         "statusBar": {
-          "signedIn": "已以 {0} 身分登入 ChatGPT。點擊此處登出。",
-          "signedOut": "尚未登入 ChatGPT。點擊此處登入。"
+          "connected": "已以 {0} 身分連線至 ChatGPT。請求將使用您的 ChatGPT 訂閱。點擊以登出。",
+          "enableSharing": "已以 {0} 身分連線,但未啟用憑證共用。點擊以重新連線。",
+          "sharingDisabled": "已停用代幣共享",
+          "signedOut": "目前未連線至 ChatGPT。點擊此處登入。"
         },
         "waiting": "請在您的瀏覽器中完成 ChatGPT 的登入程序。"
       },
@@ -1118,6 +1152,7 @@
             "placeholder": "選擇要建立 agents/<id>/agent.md 檔案的位置",
             "title": "選擇新自訂代理程式的位置"
           },
+          "defaultAgentTag": "當聊天內容中未提及任何代理時,系統會顯示此回應。可透過 {0} 設定進行修改。",
           "defaultChatAgent": "預設聊天代理",
           "defaultChatAgentNone": "內建預設值",
           "defaultChatAgentNoneDescription": "無明確預設值;Theia 會選用預設的 Chat Agent。",
@@ -1447,6 +1482,9 @@
           "slashCommandsGroupDescription": "在聊天視窗中輸入 /name 即可呼叫的提示片段,可供一位或多位客服專員使用。",
           "slashCommandsSectionHeader": "斜線指令"
         },
+        "theiaAgent": {
+          "description": "一款通用編輯工具,能遵循專案指示、載入相關技能,並在適當時機將任務委派給專家。"
+        },
         "toolConfirmationOverrides": {
           "stripTooltip": "透過命令列參數,本工作階段中已自動核准一項或多項 AI 工具。",
           "title": "AI 工具確認設定覆寫"
@@ -1506,7 +1544,6 @@
         "variableConfiguration": {
           "argCountPlural": "{0} 參數",
           "argCountSingular": "1 個參數",
-          "argEnum": "以下其中之一:{0}",
           "contextGroup": "上下文變數",
           "contextGroupDescription": "可在提示中以{0}名稱進行引用,亦可作為背景資訊附加至請求中,供代理程式及其工具檢視。",
           "copyVariableName": "複製變數名稱",
@@ -1520,7 +1557,6 @@
           "required": "必填",
           "usedByAgents": "供代理程式使用"
         },
-        "waitingForInput": "等待您的輸入",
         "walkthrough": {
           "aiSupport": {
             "description": "\n{0}\n內建 AI 支援功能:您可以與專門的助理就您的專案進行對話,讓它們修改程式碼並執行任務,在您輸入時自動補全程式碼,並在終端機中獲得協助。\n\n這些功能預設為停用狀態,以便您能自行決定是否啟用。\n\n一旦啟用,這些功能可能會持續向您開放存取權限的語言模型發出請求。這可能會產生相關費用,請務必密切監控。\n\n[閱讀文件]({1}\n)。\n\n我們歡迎您的回饋、貢獻與贊助！請造訪 [GitHub 專案]({2}\n) 以支持持續開發。感謝您成為我們社群的一員！\n\n所有這些功能皆建構於 Theia AI 之上,這是一個專為 AI 驅動工具與整合開發環境 (IDE) 設計的框架,目前已發布穩定版本。[閱讀框架文件]({3}\n)。\n",
@@ -1547,6 +1583,10 @@
           "goFurther": {
             "description": "聊天功能僅是開始。AI 還會隨著您的輸入自動完成程式碼,並透過 *Ctrl+I* 在終端機中提供協助。\n\n- [提示與技能]({0}\n):閱讀並調整代理程式運作時所依據的指示。\n- [MCP 伺服器]({1}\n):新增 {3}\n內建工具以外的功能。\n- [代幣使用量]({2}\n):查看您的請求消耗了多少代幣。\n- [切換視角]({5}\n)(實驗性功能):*AI First* 佈局會將聊天視窗移至主區域,並將檔案總管與原始碼控制介面置於右側。\n\n若提供「AI 歷史記錄」視圖,將顯示實際傳送給模型的內容。\n\n更多詳情請參閱 [文件]({4}\n) —— 我們隨時歡迎您的回饋。\n",
             "title": "深入了解"
+          },
+          "modelAliases": {
+            "description": "代理程式會根據角色請求模型,例如 *default/code*。\n\n[開啟「模型別名」頁面]({0}\n),以選擇每個角色應使用的模型。\n",
+            "title": "設定模型別名"
           },
           "title": "開始使用 AI",
           "toolConfirmation": {
@@ -1798,6 +1838,11 @@
         "stopServerFailed": "無法停止 MCP 伺服器「{0}」。",
         "typeRemoteOAuth": "遠端 (OAuth)"
       },
+      "ollama": {
+        "requestTimeout": {
+          "description": "等待從 Ollama 伺服器接收資料的最大時間(單位:毫秒)。設定為 0 即可停用此功能。"
+        }
+      },
       "openai": {
         "allowEnvApiKey": {
           "description": "允許 Theia 使用環境變數中找到的 OpenAI API 金鑰(`OPENAI_API_KEY`)。在使用該金鑰之前,系統會要求您確認一次;若要撤銷同意,請將其設回 `false`。"
@@ -1950,18 +1995,20 @@
             }
           }
         },
-        "askAi": "請問 AI",
+        "askAiTerminal": "向 AI 詢問此指令",
         "askTerminalCommand": "詢問關於終端機指令...",
+        "generateCommand": "透過 AI 生成指令",
         "hitEnterConfirm": "按下 Enter 鍵以確認",
         "howCanIHelp": "我能為您提供什麼協助?",
         "terminalCommandBlockAIVariable": {
           "description": "儲存已執行的終端機指令及其對應的輸出內容。",
-          "index": {
-            "description": "終端機歷史紀錄中命令區塊的索引。若未指定,預設為最後一條命令。"
-          },
           "quickPick": {
             "placeholder": "輸入文字以篩選指令",
+            "terminalTitle": "選擇一個終端機",
             "title": "從終端機歷史紀錄中選取指令及其輸出結果"
+          },
+          "reference": {
+            "description": "終端機與命令區塊的參照 (<terminalId>/<blockId>),或舊版命令歷史紀錄索引。若未指定,預設為最後一條命令。"
           }
         },
         "tryAgain": "請重新嘗試...",
@@ -1973,6 +2020,7 @@
         "failedToGetTokenUsageData": "無法取得代幣使用資料:{0}",
         "inputTokens": "輸入令牌",
         "label": "代幣使用",
+        "lastUsed": "最近使用",
         "noData": "目前尚無可用代幣使用數據。",
         "note": "代幣使用情況自應用程式啟動時起進行追蹤,且不會持久化儲存。",
         "outputTokens": "輸出代幣",
@@ -2060,8 +2108,7 @@
       },
       "preferences": {
         "linuxEnvHint": "在 Linux 系統上,若您是透過桌面捷徑啟動應用程式,請確保該變數已定義在 `~/.profile` 檔案中(而非僅在 `~/.bashrc`)。詳情請參閱 [文件](https://theia-ide.org/docs/user_ai/#setting-api-keys)。"
-      },
-      "showChat": "顯示聊天"
+      }
     },
     "ai-editor": {
       "contextMenu": "請問 AI",
@@ -2507,6 +2554,7 @@
         "selectPerspective": "選擇視角",
         "switchPerspective": "切換視角(實驗性功能)"
       },
+      "pinnedTabSizing": "控制固定編輯器分頁的大小。固定分頁通常在解除固定前不會關閉。固定分頁會將其移至分頁列起始處的固定群組末端。當設定為「縮小」時,固定分頁還會以緊湊的固定尺寸顯示。",
       "quitMessage": "任何未儲存的變更將不會被儲存。",
       "resetWorkbenchLayout": "重設工作區佈局",
       "searchbox": {
@@ -2531,6 +2579,7 @@
       "severity": {
         "log": "日誌"
       },
+      "shellEnvironmentResolutionTimeout": "控制應用程式啟動時,在放棄解析登入殼層環境之前所等待的超時時間(以秒為單位)。其 `PATH` 可讓終端機、工作、除錯適配器及擴充功能找到您的殼層設定所提供的工具。此設定將於應用程式下次啟動時生效。",
       "silentNotifications": "控制是否抑制通知彈出視窗。",
       "tabDefaultSize": "指定標籤頁的預設大小。",
       "tabMaximize": "控制是否在雙擊時最大化標籤頁。",
@@ -2614,20 +2663,14 @@
       "editor.bracketPairColorization.enabled": "控制括號配對著色功能是否啟用。使用 `#workbench.colorCustomizations#` 可覆寫括號高亮顏色。",
       "editor.codeActions.triggerOnFocusChange": "當 `#files.autoSave#` 設定為 `afterDelay` 時,啟用觸發 `#editor.codeActionsOnSave#`。若需在視窗與焦點變更時觸發程式碼動作,必須將其設定為 `always`。",
       "editor.detectIndentation": "控制在開啟檔案時,是否依據檔案內容自動偵測 `#editor.tabSize#` 與 `#editor.insertSpaces#` 設定值。",
+      "editor.hover.enabled2": "當按住 `Control` 或 `Alt` 鍵(即 `#editor.multiCursorModifier#` 的對應修飾鍵)時,會顯示懸停提示",
       "editor.inlayHints.enabled1": "內嵌提示預設顯示,按住 Ctrl+Alt 即可隱藏",
       "editor.inlayHints.enabled2": "內嵌提示預設為隱藏狀態,按住 Ctrl+Alt 鍵時會顯示",
       "editor.inlayHints.fontFamily": "控制編輯器內嵌提示的字型家族。若設定為空值,則使用 `#editor.fontFamily#`。",
       "editor.inlayHints.fontSize": "控制編輯器內嵌提示的字型大小。預設情況下,當設定值小於 `5` 或大於編輯器字型大小時,將使用 `#editor.fontSize#`。",
-      "editor.inlineSuggest.edits.experimental.enabled": "控制是否啟用內嵌建議中的實驗性編輯功能。",
-      "editor.inlineSuggest.edits.experimental.onlyShowWhenCloseToCursor": "控制是否僅在游標靠近建議時顯示內嵌建議。",
-      "editor.inlineSuggest.edits.experimental.useInterleavedLinesDiff": "控制是否啟用實驗性交錯行差異顯示功能於內嵌建議中。",
-      "editor.inlineSuggest.edits.experimental.useMixedLinesDiff": "控制是否啟用內嵌建議中的實驗性編輯功能。",
       "editor.insertSpaces": "按下 `Tab` 時插入空格。當 `#editor.detectIndentation#` 啟用時,此設定會根據檔案內容覆寫。",
-      "editor.multiCursorPaste": {
-        "description": "當貼上文字的行數與游標所在行的行數相同時,控制貼上操作。",
-        "spread": "游標每次移動一次,即會貼上一行文字。"
-      },
       "editor.quickSuggestions": "控制輸入時是否自動顯示建議內容。此設定可分別針對註解、字串及其他程式碼輸入情境進行調整。快速建議功能可設定為以半透明文字顯示,或透過建議小工具呈現。另請注意 `#editor.suggestOnTriggerCharacters#` 設定項,該設定控制是否透過特殊字元觸發建議功能。",
+      "editor.suggest.selectionMode": "控制小部件顯示時是否選取建議項目。請注意,此設定僅適用於自動觸發的建議(`#editor.quickSuggestions#` 和 `#editor.suggestOnTriggerCharacters#`),而當明確呼叫建議(例如透過 `Ctrl+Space`)時,建議項目會始終被選取。",
       "editor.suggestFontSize": "建議小工具的字型大小。設定為 `0` 時,將使用 `#editor.fontSize#` 的值。",
       "editor.suggestLineHeight": "建議小工具的行高設定。當設定為 `0` 時,將採用 `#editor.lineHeight#` 的值。最小值為 8。",
       "editor.tabSize": "制表符等同於多少個空格。當 `#editor.detectIndentation#` 啟用時,此設定會根據檔案內容覆寫。",
@@ -2930,6 +2973,8 @@
         "workspace-functions": "工作區功能"
       },
       "hostedPlugin": "託管外掛程式",
+      "restrictedSettings": "在受限模式下未套用的工作區設定",
+      "saveFailed": "無法儲存 {0}。",
       "sessionOverride": {
         "suffix": "由工作階段覆寫",
         "suffixTooltip": "此偏好設定具有透過 --session-preference 設定的會話值。在此處編輯該設定,將清除本會話剩餘時間內的會話覆寫設定。"
@@ -2940,7 +2985,8 @@
         "tooltipChangeNote": "編輯其中任何一項,都會清除本次執行階段的設定覆寫。若要在下次啟動時使用已儲存的值,請勿使用 --session-preference 參數重新啟動程式。",
         "tooltipHeader": "這些設定在本次工作階段中已被覆寫"
       },
-      "toolbar": "工具列"
+      "toolbar": "工具列",
+      "writeFailed": "無法將設定寫入 {0}。"
     },
     "property-view": {
       "lastModified": "最後修改時間",
@@ -3020,6 +3066,8 @@
         "resetConfirmationTitle": "您確定要重置此編輯器中的合併結果嗎?"
       },
       "multiDiffEditor": {
+        "goToNextFile": "前往下一份檔案",
+        "goToPreviousFile": "前往上一份檔案",
         "loadFailed": "無法載入差異:{0}"
       },
       "noChanges": "沒有修改過的檔案。",
@@ -3080,13 +3128,20 @@
       "taskIdLabel": "#{0}",
       "taskRestricted": "在受限模式下,任務執行功能已停用",
       "taskTerminatedBySignal": "任務 '{0}' 已因信號 {1} 而終止。",
-      "terminalWillBeReusedByTasks": "終端機將被任務重複使用。"
+      "terminalWillBeReusedByTasks": "終端機將被任務重複使用。",
+      "variables": {
+        "defaultBuildTask": {
+          "description": "預設建置任務的名稱"
+        }
+      }
     },
     "telemetry": {
       "filters": "限制傳送至各遙測接收端的話題模式。若未指定條目,則允許所有接收端感興趣的話題;若陣列為空,則會停用該接收端。"
     },
     "terminal": {
+      "blockActions": "終端區塊操作",
       "defaultProfile": "{0} 預設使用的設定檔",
+      "enableCommandBlockActions": "在終端機中啟用命令區塊動作。每個命令區塊都會新增一個動作按鈕。其選單可複製命令或輸出內容、捲動至區塊頂端或底端,或在啟用 AI 功能時向 AI 查詢該區塊的相關資訊。變更僅適用於修改此設定後執行的命令。僅在啟用 {0} 時生效。",
       "enableCommandHistory": "透過 shell 注入功能,分別追蹤終端機指令及其輸出內容。此功能可實現諸如在 UI 中視覺區分指令,以及讓 AI 代理程式以更結構化的方式存取終端機等應用情境。切換此設定不會影響已開啟的終端機。\n\n&nbsp;\n\n此功能目前僅支援執行 bash 或 zsh 的任務終端機與使用者終端機。",
       "enableCommandSeparator": "在終端機中,於已執行的命令與其輸出結果之間啟用視覺分隔線。此變更僅適用於修改此設定後執行的命令。僅在啟用「{0}」時生效。",
       "enableCopy": "啟用 Ctrl+C(macOS 為 Cmd+C)以複製選取文字",
@@ -3100,7 +3155,10 @@
       "profiles": "建立新終端機時顯示的設定檔清單。可手動設定路徑屬性並附加選用參數。\n將現有設定檔設為 `null` 可從清單隱藏該設定檔,例如:`\"{0}\": null`。",
       "rendererType": "控制終端機的顯示方式。",
       "rendererTypeDeprecationMessage": "渲染器類型已不再作為選項提供支援。",
+      "scrollBlockBottom": "捲動至區塊底部",
+      "scrollBlockTop": "捲動至區塊頂端",
       "selectProfile": "為新終端機選擇設定檔",
+      "selectSplitProfile": "為分割終端機選取一個設定檔",
       "shell.deprecated": "此設定已廢棄,建議採用新方法配置預設殼層:在 'terminal.integrated.profiles.{0}' 建立終端機設定檔,並於 'terminal.integrated.defaultProfile.{0}' 將其設定檔名稱設為預設值。",
       "shellArgsLinux": "在 Linux 終端機上使用時需指定的命令列參數。",
       "shellArgsOsx": "在 macOS 終端機中使用的命令列參數。",
@@ -3121,7 +3179,6 @@
       "deleteGroup": "刪除群組",
       "deletePage": "刪除頁面",
       "deleteTerminal": "刪除終端機",
-      "label": "終端機",
       "maximizeBottomPanel": "最大化底部面板",
       "minimizeBottomPanel": "最小化底部面板",
       "openTerminalManager": "開啟終端管理器",
@@ -3171,7 +3228,7 @@
       "confirmDialogMessage": "擴充功能「{0}」尚未經過驗證,可能存在安全風險。",
       "confirmDialogTitle": "您確定要繼續安裝嗎?",
       "downloadCount": "下載次數:{0}",
-      "duplicateVSIX": "無法從 VSIX 安裝「{0}」。該擴充功能已安裝。請先卸載現有擴充功能,再從 VSIX 安裝新版本。",
+      "duplicateVSIX": "無法從 VSIX 安裝 {0}。{1}",
       "errorFetching": "取得擴充功能時發生錯誤。",
       "errorFetchingConfigurationHint": "此問題可能由網路設定異常所致。",
       "failedInstallingVSIX": "無法從 VSIX 安裝 {0}。",
@@ -3185,6 +3242,10 @@
       "onlyShowVerifiedExtensionsDescription": "此設定可讓「{0}」僅顯示已驗證的擴充功能。",
       "onlyShowVerifiedExtensionsTitle": "僅顯示已驗證的擴充功能",
       "recommendedExtensions": "此工作區推薦使用的擴充功能名稱清單。",
+      "replaceBuiltInVSIXMessage": "擴充功能「{0}」的版本 {1} 已內建。您是否要將內建的版本 {1} 替換為此 VSIX 檔案中的版本 {2}?",
+      "replaceVSIXMessage": "擴充功能「{0}」的版本 {1} 已安裝。您要將其替換為此 VSIX 檔案中的版本 {2} 嗎?",
+      "replaceVSIXTitle": "擴充功能已安裝",
+      "replacedVSIX": "已將擴充套件「{0}」替換為版本 {1}。請重新載入視窗以啟用此變更。",
       "restrictedModeInstallWarning": "若「{0}」擴充功能不支援在受限模式下運行,可能會被停用。請信任此工作區,以確保擴充功能能如預期運作。",
       "searchPlaceholder": "搜尋 Open VSX 登錄檔",
       "showInstalled": "顯示已安裝的擴充功能",

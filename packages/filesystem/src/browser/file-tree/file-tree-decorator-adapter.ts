@@ -34,9 +34,11 @@ export class FileTreeDecoratorAdapter implements TreeDecorator {
     protected decorationsByUri = new Map<string, TreeDecoration.Data>();
     protected parentDecorations = new Map<string, TreeDecoration.Data>();
     /**
-     * Resources already queried from the service since the last decoration change event.
+     * Resources already queried from the service since the last flush.
      * Undecorated resources never enter {@link decorationsByUri}, so without this set
      * every render pass would re-query (and re-parse the URI of) every undecorated node.
+     * Resources that are gone are only evicted by the next flush, which bounds this set
+     * by the number of distinct resources rendered since then.
      */
     protected readonly queriedUris = new Set<string>();
 
@@ -47,8 +49,15 @@ export class FileTreeDecoratorAdapter implements TreeDecorator {
     @postConstruct()
     protected init(): void {
         this.decorationsService.onDidChangeDecorations(newDecorations => {
-            this.queriedUris.clear();
-            this.updateDecorations(this.decorationsByUri.keys(), newDecorations.keys());
+            if (newDecorations.flushed !== false) {
+                // Flushes and legacy events may affect resources beyond the payload keys.
+                this.queriedUris.clear();
+            } else if (newDecorations.retryUris) {
+                for (const uri of newDecorations.retryUris) {
+                    this.queriedUris.delete(uri);
+                }
+            }
+            this.updateDecorations(this.decorationsByUri.keys(), newDecorations.changedUris?.values() ?? newDecorations.keys());
             this.fireDidChangeDecorations();
         });
     }
@@ -65,16 +74,16 @@ export class FileTreeDecoratorAdapter implements TreeDecorator {
                 if (uri) {
                     const stringified = uri.toString();
                     if (!this.decorationsByUri.has(stringified) && !this.queriedUris.has(stringified)) {
-                        // Query the service once per change event for resources this decorator
+                        // Query the service on demand for resources this decorator
                         // has not seen, so that decorations dropped from change events (e.g. by
                         // the plugin-ext event cap, see #17507) are fetched on demand. The
                         // service caches results, including "no decoration": known resources
                         // resolve synchronously and undecorated ones are not fetched again.
                         // Resolved fetches arrive as a single batched change event handled in
                         // updateDecorations.
-                        this.queriedUris.add(stringified);
                         const nodeUri = new URI(stringified);
                         const fetched = this.decorationsService.getDecoration(nodeUri, false);
+                        this.queriedUris.add(stringified);
                         if (fetched.length) {
                             this.decorationsByUri.set(stringified, this.toTheiaDecoration(fetched, false));
                             this.propagateDecorationsByUri(nodeUri, fetched);
@@ -111,9 +120,9 @@ export class FileTreeDecoratorAdapter implements TreeDecorator {
         const newDecorations = new Map<string, TreeDecoration.Data>();
         const handleUri = (rawUri: string) => {
             if (!newDecorations.has(rawUri)) {
-                this.queriedUris.add(rawUri);
                 const uri = new URI(rawUri);
                 const decorations = this.decorationsService.getDecoration(uri, false);
+                this.queriedUris.add(rawUri);
                 if (decorations.length) {
                     newDecorations.set(rawUri, this.toTheiaDecoration(decorations, false));
                     this.propagateDecorationsByUri(uri, decorations);

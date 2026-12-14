@@ -15,6 +15,7 @@
 // *****************************************************************************
 
 import {
+    Agent,
     AgentService,
     AISettingsService,
     AIVariableService,
@@ -32,10 +33,10 @@ import {
 import { AGENT_SETTINGS_PREF } from '@theia/ai-core/lib/common/agent-preferences';
 import { LanguageModelAlias, LanguageModelAliasRegistry } from '@theia/ai-core/lib/common/language-model-alias';
 import { DEFAULT_CHAT_AGENT_PREF } from '@theia/ai-chat/lib/common/ai-chat-preferences';
-import { isChatAgent } from '@theia/ai-chat/lib/common';
+import { ChatAgentService, isChatAgent } from '@theia/ai-chat/lib/common';
 import { GenericCapabilitiesService } from '@theia/ai-chat-ui/lib/browser/generic-capabilities-service';
 import { ChatCapabilitiesService } from '@theia/ai-chat-ui/lib/browser/chat-capabilities-service';
-import { CommandService, DisposableCollection, Emitter, Event, ILogger, MessageService, nls, URI } from '@theia/core';
+import { CommandService, DisposableCollection, Emitter, Event, ILogger, MessageService, nls, PreferenceService, URI } from '@theia/core';
 import { codicon, HoverService, QuickInputService } from '@theia/core/lib/browser';
 import { SelectOption } from '@theia/core/lib/browser/widgets/select-component';
 import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
@@ -54,6 +55,7 @@ import { CollectionCategoryRenderer, AiConfigurationAddDescriptor } from '@theia
 import { AiConfigurationSection } from '@theia/ai-core-ui/lib/browser/ai-configuration/components/ai-configuration-primitives';
 import { AiSettingsRow } from '@theia/ai-core-ui/lib/browser/ai-configuration/components/ai-settings-row';
 import { AiSettingsRowService } from '@theia/ai-core-ui/lib/browser/ai-configuration/components/ai-settings-row-service';
+import { AiConfigurationRowTag } from '@theia/ai-core-ui/lib/browser/ai-configuration/components/ai-configuration-item-row';
 import { PREFERENCE_NAME_AGENT_MODE_ENABLED, PREFERENCE_NAME_ORCHESTRATOR_EXCLUSION_LIST } from '../../../common/ai-ide-preferences.js';
 import { AgentDetailView } from './agent-detail-view.js';
 import { PromptSnippetsConfiguration } from './prompt-snippets-configuration-category.js';
@@ -84,6 +86,12 @@ export class AgentsConfigurationCategory extends CollectionCategoryRenderer impl
 
     @inject(AgentService)
     protected readonly agentService: AgentService;
+
+    @inject(ChatAgentService)
+    protected readonly chatAgentService: ChatAgentService;
+
+    @inject(PreferenceService)
+    protected readonly preferenceService: PreferenceService;
 
     @inject(LanguageModelRegistry)
     protected readonly languageModelRegistry: FrontendLanguageModelRegistry;
@@ -183,6 +191,7 @@ export class AgentsConfigurationCategory extends CollectionCategoryRenderer impl
                 this.fireChange();
             }),
             this.agentService.onDidChangeAgents(() => this.fireChange()),
+            this.chatAgentService.onDefaultAgentChanged(() => this.fireChange()),
             this.promptService.onPromptsChange(() => this.fireChange()),
             this.promptFragmentCustomizationService.onDidChangePromptFragmentCustomization(() => this.fireChange()),
             this.aiSettingsService.onDidChange(() => this.fireChange()),
@@ -204,6 +213,7 @@ export class AgentsConfigurationCategory extends CollectionCategoryRenderer impl
     }
 
     getTreeChildren(): AiConfigurationTreeItem[] {
+        const defaultAgentId = this.getDefaultAgentId();
         return this.agentService.getAllAgents().map(agent => {
             const enabled = this.agentService.isEnabled(agent.id);
             return {
@@ -211,12 +221,39 @@ export class AgentsConfigurationCategory extends CollectionCategoryRenderer impl
                 label: agent.name,
                 iconClass: getAgentIconClass(agent),
                 description: agent.description,
+                tags: this.getAgentTags(agent, defaultAgentId),
                 status: {
                     kind: enabled ? 'on' : 'off',
                     label: enabled ? nls.localizeByDefault('Enabled') : nls.localizeByDefault('Disabled')
                 }
             } satisfies AiConfigurationTreeItem;
         });
+    }
+
+    /**
+     * The agent the chat uses when no agent is mentioned. Resolved like `ChatAgentService.resolveAgent`, but without
+     * `getEffectiveDefaultAgent`, which logs a warning on every call while the configured agent is unavailable.
+     */
+    protected getDefaultAgentId(): string | undefined {
+        const configuredId = this.preferenceService.get<string>(DEFAULT_CHAT_AGENT_PREF, undefined);
+        const agent = (configuredId ? this.chatAgentService.getAgent(configuredId) : undefined)
+            ?? this.chatAgentService.getDefaultAgent()
+            ?? this.chatAgentService.getFallbackAgent();
+        return agent?.id;
+    }
+
+    protected getAgentTags(agent: Agent, defaultAgentId: string | undefined): Array<string | AiConfigurationRowTag> {
+        const tags: Array<string | AiConfigurationRowTag> = [];
+        if (agent.id === defaultAgentId) {
+            tags.push({
+                label: nls.localizeByDefault('Default'),
+                title: nls.localize('theia/ai/ide/agentConfiguration/defaultAgentTag',
+                    'Answers when no agent is mentioned in the chat. Change it with the {0} setting.', DEFAULT_CHAT_AGENT_PREF),
+                showInTree: true
+            });
+        }
+        tags.push(...new Set(agent.tags ?? []));
+        return tags;
     }
 
     protected override renderCategorySettings(ctx: AiConfigurationRenderContext): React.ReactNode {
@@ -301,6 +338,7 @@ export class AgentsConfigurationCategory extends CollectionCategoryRenderer impl
         }
         return <AgentDetailView
             agent={agent}
+            tags={item.tags}
             services={this.detailServices}
             languageModels={this.languageModels}
             languageModelAliases={this.languageModelAliases}
@@ -355,13 +393,15 @@ export class AgentsConfigurationCategory extends CollectionCategoryRenderer impl
             keywords: PREFERENCE_NAME_DEFAULT_NOTIFICATION_TYPE
         }];
         const agentTypeLabel = nls.localizeByDefault('Agent');
+        const defaultAgentId = this.getDefaultAgentId();
         for (const agent of this.agentService.getAllAgents()) {
+            const tagLabels = this.getAgentTags(agent, defaultAgentId).map(tag => typeof tag === 'string' ? tag : tag.label);
             items.push({
                 label: agent.name,
                 typeLabel: agentTypeLabel,
                 categoryId: this.id,
                 target: { categoryId: this.id, itemId: agent.id },
-                keywords: `${agent.id} ${agent.description ?? ''}`
+                keywords: [agent.id, agent.description ?? '', ...tagLabels].join(' ')
             });
         }
         return items;

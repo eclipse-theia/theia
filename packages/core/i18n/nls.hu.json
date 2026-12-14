@@ -2,6 +2,7 @@
   "ai-chat-ui.show-settings": "AI beállítások megjelenítése",
   "ai.executePlanWithCoder": "Jelenlegi terv végrehajtása a Coder segítségével",
   "aiConfiguration:open": "Nyissa meg az AI konfigurációs nézetet",
+  "aiConfiguration:openToSide": "Nyissa meg az AI konfigurációs nézetet az oldalon",
   "aiConfiguration:openTools": "Open AI Tools konfiguráció",
   "aiHistory:clear": "AI előzmények: Előzmények törlése",
   "aiHistory:open": "Nyissa meg az AI történet nézetet",
@@ -210,6 +211,7 @@
           "generic": "Nem sikerült kapcsolatba lépni az AI-szolgáltatóval. Ellenőrizze az internetkapcsolatát, a beállított végpont URL-jét, valamint az esetleges proxy- vagy tűzfalbeállításokat.",
           "refused": "Az AI-szolgáltató végpontja elutasította a kapcsolatot. Ellenőrizze a gazdagépet és a portot, valamint azt, hogy bármely helyi modellszerver (pl. Ollama) fut-e.",
           "reset": "Az AI-szolgáltatóval való kapcsolat visszaállt, mielőtt válasz érkezett volna. Ez gyakran átmeneti jelenség – kérjük, próbálja meg újra.",
+          "responseTimeout": "Az AI-szolgáltató nem válaszolt időben. Helyi modellszerver (pl. Ollama) esetén növelje a kérés időkorlátját a szolgáltató beállításaiban.",
           "timeout": "A kapcsolat az AI-szolgáltatóval időtúllépés miatt megszakadt. Ellenőrizze a hálózati, VPN- vagy proxy-beállításait.",
           "tls": "Az AI-szolgáltató végpontjának TLS-tanúsítványa nem ellenőrizhető. Ha egyéni vagy önaláírt végpontot használ, ellenőrizze annak tanúsítványát vagy proxy-beállításait.",
           "unreachable": "Az AI-szolgáltató gazdagépe nem érhető el. Ellenőrizze a hálózati kapcsolatot, a VPN-t vagy a proxy-beállításokat."
@@ -233,6 +235,7 @@
           "description": "Engedélyezze az ügynök rögzítését, hogy a megemlített csevegő ügynök automatikusan aktív maradjon a promptok között, így csökkentve az ismételt megemlítések szükségességét. Az ügynököket bármikor manuálisan rögzítheti vagy válthatja."
         },
         "revertSuggestion": "Visszavonási javaslat",
+        "saveLeftUnsavedChanges": "{0} mentése nem sikerült: a szerkesztőben még vannak mentetlen módosítások.",
         "sessionStorageScope": {
           "description": "Válassza ki, hogy a csevegési munkameneteket külön munkaterületenkénti tárolókban vagy egyetlen globális tárolóban kívánja-e megőrizni. Ha nincs megnyitott munkaterület, a munkamenetek a globális tárolóba kerülnek.",
           "global": "A csevegési munkamenetek egyetlen tárolóban kerülnek elmentésre, amely minden munkaterületen megosztott.",
@@ -260,6 +263,20 @@
           "denialReason": "A megerősítés időtúllépése {0} másodperc után",
           "description": "Az eszköz megerősítő párbeszédablakok időtúllépése másodpercben. Ha pozitív értékre van beállítva, az eszköz megerősítéseit a megadott időtartam letelte után automatikusan elutasítja a rendszer. A letiltáshoz állítsa 0-ra (alapértelmezett)."
         },
+        "toolLoopGuard": {
+          "enabled": {
+            "description": "Észleli, ha egy csevegő ügynök többször is ugyanazt az eszközt hívja meg ugyanazokkal az argumentumokkal, és ugyanazt a hibát kapja. Ha engedélyezve van, a Theia először kényszeríti a nyomon követett fájl állapotának frissítését a hurok megszakításához, majd megkérdezi, hogy folytatni kívánja-e, végül pedig elutasítja a kérést, ha az azonos hiba továbbra is fennáll."
+          },
+          "failThreshold": {
+            "description": "Az egymást követő azonos eszközhívási hibák száma, amely után a Theia elutasítja a kérést, feltételezve, hogy a hurok frissítéssel sem szakítható meg. Ennek nagyobbnak kell lennie, mint a frissítési küszöbérték. Csak akkor érvényes, ha az eszközhívási hurok védelem engedélyezve van."
+          },
+          "promptThreshold": {
+            "description": "Az egymást követő azonos eszközhívási hibák száma, amely után a Theia megkérdezi, hogy az ügynök folytassa-e az újrapróbálkozást. Választhat, hogy folytatja vagy leállítja a folyamatot, és ezt a döntést a munkamenet hátralévő részére vagy véglegesen megőrizheti. Állítsa 0-ra, ha soha nem szeretne felszólítást kapni. Az értéknek nagyobbnak kell lennie a frissítési küszöbértéknél, és kisebbnek a hiba küszöbértéknél. Csak akkor érvényes, ha az eszközhívási hurok védelme engedélyezve van."
+          },
+          "refreshThreshold": {
+            "description": "Az egymást követő azonos eszközhívási hibák száma, amely után a Theia kényszeríti a nyomon követett fájl állapotának frissítését a hurok megszakítása érdekében. Csak akkor érvényes, ha az eszközhívási hurok védelem engedélyezve van."
+          }
+        },
         "universal": {
           "description": "Ez az ügynök úgy lett kialakítva, hogy segítséget nyújtson a szoftverfejlesztőknek azáltal, hogy tömör és pontos válaszokat ad általános programozási és szoftverfejlesztési kérdésekre. Emellett tartalék megoldásként szolgál minden olyan általános kérdés esetén, amelyet a felhasználó feltehet. Az univerzális ügynök jelenleg alapértelmezés szerint nem rendelkezik kontextussal, azaz nem fér hozzá a jelenlegi felhasználói kontextushoz vagy a munkaterülethez."
         },
@@ -285,8 +302,7 @@
           "ai": "AI",
           "generating": "Létrehozás",
           "noRenderer": "Hiba: Nem található renderelő",
-          "scrollToBottom": "Ugrás a legújabb üzenetre",
-          "you": "Te"
+          "scrollToBottom": "Ugrás a legújabb üzenetre"
         },
         "chatInput": {
           "clearHistory": "Bejegyzések törlése",
@@ -442,7 +458,16 @@
           "deny-with-reason": "Elutasítás indokkal...",
           "denyLatest": "A legújabb eszköz megerősítésének elutasítása",
           "executionDenied": "Eszköz végrehajtása megtagadva",
-          "header": "Eszköz végrehajtásának megerősítése"
+          "header": "Eszköz végrehajtásának megerősítése",
+          "loopguard": {
+            "continue-forever": "Folytatás, többé ne kérdezze",
+            "continue-session": "Folytatás, ne kérdezze meg újra ebben a csevegésben",
+            "header": "Lehetséges hurok észlelve",
+            "message": "Úgy tűnik, hogy az ügynök elakadt, és folyamatosan ugyanazt a sikertelen eszközhívást ismételgeti. Folytatja az újrapróbálkozást?",
+            "messageDetailed": "Az ügynök ugyanazokkal az argumentumokkal hívta meg a „{0}” parancsot, és {1}-szer egymás után ugyanazt a hibát kapta. Folytatja az újrapróbálkozást?",
+            "stop-forever": "Leállítás, soha többé ne kérdezze",
+            "stop-session": "Állj, ne kérdezd meg újra ezt a csevegést"
+          }
         },
         "unableToSummarizeCurrentSession": "A jelenlegi munkamenet összefoglalása nem lehetséges. Kérjük, ellenőrizze, hogy az összefoglaló ügynök nincs-e letiltva.",
         "unknown-part-renderer": {
@@ -455,8 +480,12 @@
         "yourMessage": "Az üzeneted"
       },
       "chatgpt": {
+        "authenticationMode": {
+          "description": "Válassza a hagyományos Codex-hitelesítést vagy a hivatalos OpenAI OSS-token-megosztást. Egyszerre csak egy fiókkal lehet bejelentkezni. A mód váltása kijelentkezést eredményez, törli a függőben lévő bejelentkezést és érvényteleníti a kéréseket; a háttérrendszer összes felhasználói felülete a kiválasztott módot használja."
+        },
+        "callbackPrompt": "Illessze be a böngészőjéből a teljes átirányítási URL-t, beleértve az ügyfél-azonosítót is",
         "category": "ChatGPT",
-        "codePrompt": "Illessze be a böngészőjéből az engedélyezési kódot vagy a teljes átirányítási URL-címet",
+        "codexCallbackPrompt": "Illessze be a böngészőjéből az engedélyezési kódot vagy az átirányítási URL-t",
         "commands": {
           "signIn": "Bejelentkezés",
           "signOut": "Kijelentkezés"
@@ -470,26 +499,31 @@
         "compactionTokenThreshold": {
           "description": "A ChatGPT-modellek szerveroldali tömörítéséhez használt globális bemeneti tokenküszöb felülírása. Ha nincs beállítva, akkor a globális beállítás vagy a szolgáltató alapértelmezett értéke érvényesül. Ha be van állítva, az értéknek legalább 50 000 tokennek kell lennie."
         },
+        "connected": "Csatlakozás a ChatGPT-hez. A lekérdezések a ChatGPT-előfizetésedet használják.",
+        "connectedAs": "{0} néven csatlakozott a ChatGPT-hez. A lekérdezések a ChatGPT-előfizetését használják.",
         "discovery": {
+          "enableSharing": "Csatlakozás a ChatGPT-hez megtörtént, de a tokenmegosztás nincs engedélyezve. Csatlakozzon újra, hogy engedélyezze ezt a fiókhoz.",
           "overridden": "A modellek listája manuálisan konfigurálható. Törölje ki, hogy a ChatGPT-csomagja által engedélyezett modellek jelenjenek meg.",
+          "sharingDisabled": "A tokenek megosztása letiltva",
           "signedOut": "Nincs bejelentkezve a ChatGPT-be. Jelentkezzen be, hogy használhassa a ChatGPT-csomagjához tartozó modelleket."
         },
         "enabled": {
           "mdDescription": "Engedélyezze a ChatGPT szolgáltatót. Engedélyezés után megjelenik egy állapotsor-bejegyzés a hitelesítéshez, és a rendszer felismeri a ChatGPT-előfizetésében elérhető modelleket."
         },
-        "enterCode": "Kód kézi beírása",
+        "enterCallback": "Hívásvisszahívási URL beillesztése",
         "models": {
           "mdDescription": "A ChatGPT-előfizetésén keresztül elérhető modellek. Ezek csak bejelentkezés után érhetők el. Ha ezt a mezőt üresen hagyja, akkor a ChatGPT-csomagja által ténylegesen biztosított modellek lesznek elérhetők, amelyek lekérdezése a bejelentkezés után történik.",
           "signIn": "Jelentkezzen be a ChatGPT-vel"
         },
+        "sharingRequired": "Csatlakozik a ChatGPT-hez, de a tokenmegosztás nincs engedélyezve. Jelentkezzen be újra az engedélyezéshez.",
         "signInFailed": "A ChatGPT-be való bejelentkezés sikertelen volt: {0}",
         "signOutConfirm": "Biztosan ki szeretne jelentkezni a ChatGPT-ből?",
         "signOutTitle": "Jelentkezzen ki a ChatGPT-ből",
-        "signedIn": "Bejelentkeztem a ChatGPT-be.",
-        "signedInAs": "{0} néven jelentkezett be a ChatGPT-be.",
         "statusBar": {
-          "signedIn": "{0} néven jelentkezett be a ChatGPT-be. Kattintson a kijelentkezéshez.",
-          "signedOut": "Nincs bejelentkezve a ChatGPT-be. Kattintson a bejelentkezéshez."
+          "connected": "{0} néven csatlakozott a ChatGPT-hez. A lekérdezések a ChatGPT-előfizetését használják. Kattintson a kijelentkezéshez.",
+          "enableSharing": "{0} néven csatlakozott, de a tokenmegosztás nincs engedélyezve. Kattintson az újracsatlakozáshoz.",
+          "sharingDisabled": "A tokenek megosztása letiltva",
+          "signedOut": "Nincs kapcsolat a ChatGPT-vel. Kattintson a bejelentkezéshez."
         },
         "waiting": "Végezze el a ChatGPT-bejelentkezést a böngészőjében."
       },
@@ -1118,6 +1152,7 @@
             "placeholder": "Válassza ki, hová szeretné létrehozni az agents/<id>/agent.md fájlt",
             "title": "Válassza ki az új egyéni ügynök helyét"
           },
+          "defaultAgentTag": "Válaszok, ha a csevegésben nincs megemlítve ügynök. A {0} beállítással módosítható.",
           "defaultChatAgent": "Alapértelmezett csevegő ügynök",
           "defaultChatAgentNone": "Beépített alapértelmezett",
           "defaultChatAgentNoneDescription": "Nincs kifejezett alapértelmezett beállítás; a Theia az alapértelmezett csevegőügynököt választja.",
@@ -1447,6 +1482,9 @@
           "slashCommandsGroupDescription": "A csevegésben a /name parancs beírásával meghívható parancssori szövegrészletek, amelyek egy vagy több ügynök számára elérhetők.",
           "slashCommandsSectionHeader": "Slash parancsok"
         },
+        "theiaAgent": {
+          "description": "Egy általános célú szerkesztőprogram, amely követi a projekt utasításait, betölti a releváns készségeket, és szükség esetén szakértőkhöz delegálja a feladatokat."
+        },
         "toolConfirmationOverrides": {
           "stripTooltip": "Egy vagy több AI-eszköz parancssori kapcsolók segítségével automatikusan jóváhagyásra kerül ebben a munkamenetben.",
           "title": "Az AI-eszköz által végzett megerősítések felülírása"
@@ -1506,7 +1544,6 @@
         "variableConfiguration": {
           "argCountPlural": "{0} argumentumok",
           "argCountSingular": "1 argumentum",
-          "argEnum": "Az alábbiak közül az egyik: {0}",
           "contextGroup": "Kontextusváltozók",
           "contextGroupDescription": "{0}-névvel hivatkozható egy parancssorban, és csatolható egy kéréshez is kontextusként, amelyet az ügynök és eszközei megvizsgálhatnak.",
           "copyVariableName": "Változónév másolása",
@@ -1520,7 +1557,6 @@
           "required": "kötelező",
           "usedByAgents": "Ügynökök által használt"
         },
-        "waitingForInput": "Várjuk a bevitelét",
         "walkthrough": {
           "aiSupport": {
             "description": "\n{0}\nAI-támogatással rendelkezik: beszélgethet szakértő ügynökökkel a projektjéről, engedélyezheti számukra a kód módosítását és feladatok futtatását, a kód automatikus kiegészítését gépelés közben, valamint segítséget kaphat a terminálban.\n\nEzek a funkciók alapértelmezés szerint letiltva vannak, így saját belátása szerint dönthet azok bekapcsolásáról.\n\nEngedélyezésük után folyamatos kéréseket generálhatnak azokhoz a nyelvi modellekhez, amelyekhez hozzáférést biztosítasz. Ez költségekkel járhat, amelyeket szorosan figyelemmel kell kísérned.\n\n[Olvasd el a dokumentációt]({1}\n).\n\nÖrömmel fogadjuk visszajelzéseidet, hozzájárulásaidat és támogatásodat! Látogass el a [GitHub-projektre]({2}\n), hogy támogasd a folyamatos fejlesztést. Köszönjük, hogy közösségünk tagja vagy!\n\nMindez a Theia AI-n alapul, amely az AI-alapú eszközök és IDE-k keretrendszere, és amely stabil kiadásként jelent meg. [Olvassa el a keretrendszer dokumentációját]({3}\n).\n",
@@ -1547,6 +1583,10 @@
           "goFurther": {
             "description": "A csevegés csak a kezdet. Az AI a gépelés közben is kiegészíti a kódot, és a *Ctrl+I* billentyűkombinációval segítséget nyújt a terminálban.\n\n- [Utasítások és képességek]({0}\n): olvassa el és alakítsa át az ügynökök által használt utasításokat.\n- [MCP-kiszolgálók]({1}\n): adj hozzá olyan eszközöket, amelyek nem szerepelnek a {3}\nalapcsomagjában.\n- [Token-felhasználás]({2}\n): nézd meg, mit fogyasztanak a kéréseid.\n- [Perspektíva váltás]({5}\n) (kísérleti): az *AI First* elrendezés a csevegést a főterületre helyezi, az Explorer és a forráskód-kezelő pedig a jobb oldalon jelenik meg.\n\nAz AI History nézet, amennyiben elérhető, megmutatja, hogy mi került ténylegesen elküldésre a modellnek.\n\nTovábbi információkat találsz [a dokumentációban]({4}\n) – visszajelzéseidet pedig mindig szívesen fogadjuk.\n",
             "title": "További információk"
+          },
+          "modelAliases": {
+            "description": "Az ügynökök szerepkör szerint kérnek modelleket, például *default/code*.\n\n[Nyissa meg a Modellálnevek oldalt]({0}\n), hogy kiválassza, melyik szerepkör melyik modellt használja.\n",
+            "title": "Modell-aliasok beállítása"
           },
           "title": "Az AI használatának megkezdése",
           "toolConfirmation": {
@@ -1798,6 +1838,11 @@
         "stopServerFailed": "Nem sikerült leállítani az „{0}” MCP-kiszolgálót.",
         "typeRemoteOAuth": "Távoli (OAuth)"
       },
+      "ollama": {
+        "requestTimeout": {
+          "description": "Az Ollama-kiszolgálótól érkező adatokra várható maximális idő milliszekundumokban. A letiltáshoz állítsa be 0-ra."
+        }
+      },
       "openai": {
         "allowEnvApiKey": {
           "description": "Engedélyezze a Theia számára a környezetben található OpenAI API-kulcs (`OPENAI_API_KEY`) használatát. A kulcs használata előtt egyszer meg kell erősítenie ezt; a hozzájárulás visszavonásához állítsa vissza `false` értékre."
@@ -1950,18 +1995,20 @@
             }
           }
         },
-        "askAi": "Kérdezze meg az AI-t",
+        "askAiTerminal": "Kérdezze meg az AI-t erről a parancsról",
         "askTerminalCommand": "Kérdezzen egy terminálparancsról...",
+        "generateCommand": "Parancs generálása AI segítségével",
         "hitEnterConfirm": "A megerősítéshez nyomja meg az Enter billentyűt.",
         "howCanIHelp": "Miben segíthetek?",
         "terminalCommandBlockAIVariable": {
           "description": "A végrehajtott terminálparancsot és a hozzá tartozó kimenetet tárolja.",
-          "index": {
-            "description": "A terminál előzményeiben található parancsblokk indexe. Ha nincs megadva, alapértelmezés szerint az utolsó parancs."
-          },
           "quickPick": {
             "placeholder": "Írja be a szűrni kívánt parancsokat",
+            "terminalTitle": "Válasszon ki egy terminált",
             "title": "Válasszon ki egy parancsot és annak kimenetét a terminál előzményeiből"
+          },
+          "reference": {
+            "description": "Egy terminál és parancsblokk hivatkozás (<terminalId>/<blockId>), vagy egy régebbi parancselőzmény-index. Ha nincs megadva, alapértelmezés szerint az utolsó parancsra utal."
           }
         },
         "tryAgain": "Próbáld újra...",
@@ -1973,6 +2020,7 @@
         "failedToGetTokenUsageData": "A tokenhasználati adatok lekérésének sikertelensége: {0}",
         "inputTokens": "Bemeneti tokenek",
         "label": "Token használata",
+        "lastUsed": "Utoljára használt",
         "noData": "Még nem állnak rendelkezésre tokenhasználati adatok.",
         "note": "A tokenek használatát az alkalmazás indításától kezdve nyomon követik, és nem tárolják.",
         "outputTokens": "Kimeneti tokenek",
@@ -2060,8 +2108,7 @@
       },
       "preferences": {
         "linuxEnvHint": "Linux rendszeren győződjön meg arról, hogy a változó a `~/.profile` fájlban van definiálva (nem csak a `~/.bashrc` fájlban), ha az alkalmazást asztali parancsikonról indítja. A részleteket lásd a [dokumentációban](https://theia-ide.org/docs/user_ai/#setting-api-keys)."
-      },
-      "showChat": "Csevegés megjelenítése"
+      }
     },
     "ai-editor": {
       "contextMenu": "Kérdezze meg az AI-t",
@@ -2507,6 +2554,7 @@
         "selectPerspective": "Válasszon egy perspektívát",
         "switchPerspective": "Perspektíva váltás (kísérleti)"
       },
+      "pinnedTabSizing": "A rögzített szerkesztőfülek méretét szabályozza. A rögzített fülek általában addig nem záródnak be, amíg le nem rögzítik őket. A fül rögzítése azt a rögzített csoport végére helyezi a fülsor elején. „Shrink” (összezsugorítás) beállítás esetén a rögzített fülek emellett kompakt, rögzített méretben is megjelennek.",
       "quitMessage": "A nem mentett módosítások nem kerülnek mentésre.",
       "resetWorkbenchLayout": "A munkaasztal elrendezésének visszaállítása",
       "searchbox": {
@@ -2531,6 +2579,7 @@
       "severity": {
         "log": "Napló"
       },
+      "shellEnvironmentResolutionTimeout": "Az alkalmazás indításakor szabályozza azt az időtartamot (másodpercben kifejezve), amely után az alkalmazás feladja a bejelentkezési shell környezetének feloldását. A `PATH` beállítása lehetővé teszi a terminálok, feladatok, hibakereső adapterek és kiterjesztések számára, hogy megtalálják a shell-konfiguráció által biztosított eszközöket. A beállítás az alkalmazás következő indításakor lép hatályba.",
       "silentNotifications": "Szabályozza, hogy el kell-e nyomni az értesítési felugró ablakokat.",
       "tabDefaultSize": "Meghatározza a lapok alapértelmezett méretét.",
       "tabMaximize": "Szabályozza, hogy dupla kattintással maximalizálódjanak-e a lapok.",
@@ -2614,20 +2663,14 @@
       "editor.bracketPairColorization.enabled": "Ellenőrzi, hogy a zárójelek színezése engedélyezve van-e vagy sem. A `#workbench.colorCustomizations#` használatával felülírhatja a zárójelek kiemelésének színeit.",
       "editor.codeActions.triggerOnFocusChange": "Engedélyezze a `#editor.codeActionsOnSave#` kiváltását, ha a `#files.autoSave#` beállítása `afterDelay`. A Code Actions beállítást `always`-ra kell állítani, hogy az ablak és a fókusz változásai esetén is kiváltsa.",
       "editor.detectIndentation": "Ellenőrzi, hogy a `#editor.tabSize#` és a `#editor.insertSpaces#` automatikusan felismerésre kerül-e egy fájl megnyitásakor a fájl tartalma alapján.",
+      "editor.hover.enabled2": "Az egérmutatóval való áthúzás akkor jelenik meg, ha lenyomva tartjuk a `Control` vagy az `Alt` billentyűt (a `#editor.multiCursorModifier#` ellentétes módosítója).",
       "editor.inlayHints.enabled1": "Az inlay tippek alapértelmezés szerint megjelennek, és a Ctrl+Alt billentyűk lenyomva tartásával elrejthetők.",
       "editor.inlayHints.enabled2": "Az inlay tippek alapértelmezés szerint rejtve vannak, és a Ctrl+Alt billentyűk lenyomva tartásával jelennek meg.",
       "editor.inlayHints.fontFamily": "Az editorban az inlay tippek betűtípusát szabályozza. Ha üresre van állítva, akkor a `#editor.fontFamily#` kerül használatra.",
       "editor.inlayHints.fontSize": "Az editorban megjelenő beillesztési tippek betűméretének vezérlése. Alapértelmezés szerint a `#editor.fontSize#` használatos, ha a beállított érték kisebb, mint `5`, vagy nagyobb, mint az editor betűmérete.",
-      "editor.inlineSuggest.edits.experimental.enabled": "Ellenőrzi, hogy engedélyezve legyen-e a kísérleti szerkesztés az inline javaslatokban.",
-      "editor.inlineSuggest.edits.experimental.onlyShowWhenCloseToCursor": "Szabályozza, hogy csak akkor jelenjenek-e meg a beépített javaslatok, ha a kurzor a javaslat közelében van.",
-      "editor.inlineSuggest.edits.experimental.useInterleavedLinesDiff": "Ellenőrzi, hogy engedélyezze-e a kísérleti interleaved lines diff funkciót az inline javaslatokban.",
-      "editor.inlineSuggest.edits.experimental.useMixedLinesDiff": "Ellenőrzi, hogy engedélyezve legyen-e a kísérleti szerkesztés az inline javaslatokban.",
       "editor.insertSpaces": "Szóközök beszúrása a `Tab` billentyű lenyomásával. Ez a beállítás felülírható a fájl tartalma alapján, ha a `#editor.detectIndentation#` be van kapcsolva.",
-      "editor.multiCursorPaste": {
-        "description": "Szabályozza a beillesztést, ha a beillesztett szöveg sorainak száma megegyezik a kurzor pozíciójának számával.",
-        "spread": "Minden kurzormozgatás a szöveg egy sorát illeszti be."
-      },
       "editor.quickSuggestions": "Szabályozza, hogy a javaslatok automatikusan megjelenjenek-e gépelés közben. Ez beállítható megjegyzések, karakterláncok és más kódok gépelése esetén. A gyors javaslatok úgy konfigurálhatók, hogy szellem szövegként vagy a javaslat widget segítségével jelenjenek meg. Ne feledkezzen meg a `#editor.suggestOnTriggerCharacters#` beállításról sem, amely szabályozza, hogy a javaslatok speciális karakterek által aktiválódnak-e.",
+      "editor.suggest.selectionMode": "Meghatározza, hogy egy javaslat kijelölve legyen-e, amikor a widget megjelenik. Ne feledje, hogy ez csak az automatikusan kiváltott javaslatokra vonatkozik (`#editor.quickSuggestions#` és `#editor.suggestOnTriggerCharacters#`), és hogy egy javaslat mindig kijelölve van, ha kifejezetten hívják meg, pl. a `Ctrl+Space` billentyűkombinációval.",
       "editor.suggestFontSize": "A javaslat widget betűméret. Ha `0`-ra van állítva, akkor a `#editor.fontSize#` értéke kerül felhasználásra.",
       "editor.suggestLineHeight": "A javaslat widget sor magassága. Ha `0`-ra van állítva, akkor a `#editor.lineHeight#` értéke kerül felhasználásra. A minimális érték 8.",
       "editor.tabSize": "A tabulátorok számának megfelelő szóközök száma. Ez a beállítás felülírható a fájl tartalma alapján, ha a `#editor.detectIndentation#` be van kapcsolva.",
@@ -2930,6 +2973,8 @@
         "workspace-functions": "Munkaterületi funkciók"
       },
       "hostedPlugin": "Tároló plugin",
+      "restrictedSettings": "A korlátozott módban nem alkalmazott munkaterületi beállítások",
+      "saveFailed": "{0} mentése nem sikerült.",
       "sessionOverride": {
         "suffix": "A munkamenet felülírja",
         "suffixTooltip": "Ennek a beállításnak van egy --session-preference paranccsal beállítható munkamenet-értéke. Ha itt szerkeszted, az a munkamenet hátralévő részére törli a munkamenet-felülírás hatályát."
@@ -2940,7 +2985,8 @@
         "tooltipChangeNote": "Ezek bármelyikének szerkesztése törli a munkamenet felülírását az aktuális futtatás során. Ahhoz, hogy a mentett értékeket a következő indítástól kezdve használhassa, indítsa újra a programot a --session-preference argumentumok nélkül.",
         "tooltipHeader": "Ezek a beállítások ebben a munkamenetben felülíródnak"
       },
-      "toolbar": "Eszköztár"
+      "toolbar": "Eszköztár",
+      "writeFailed": "Nem sikerült a beállításokat a {0} fájlba írni."
     },
     "property-view": {
       "lastModified": "Utolsó módosítás",
@@ -3020,6 +3066,8 @@
         "resetConfirmationTitle": "Tényleg vissza szeretné állítani az egyesítés eredményét ebben a szerkesztőben?"
       },
       "multiDiffEditor": {
+        "goToNextFile": "Tovább a következő fájlhoz",
+        "goToPreviousFile": "Ugrás az előző fájlra",
         "loadFailed": "A diff betöltése nem sikerült: {0}"
       },
       "noChanges": "Nincs módosított fájl.",
@@ -3080,13 +3128,20 @@
       "taskIdLabel": "#{0}",
       "taskRestricted": "A feladat végrehajtása korlátozott módban le van tiltva.",
       "taskTerminatedBySignal": "A „{0}” feladatot a {1} jelzés szakította meg.",
-      "terminalWillBeReusedByTasks": "A terminált a feladatok újra felhasználják."
+      "terminalWillBeReusedByTasks": "A terminált a feladatok újra felhasználják.",
+      "variables": {
+        "defaultBuildTask": {
+          "description": "Az alapértelmezett összeállítási feladat neve"
+        }
+      }
     },
     "telemetry": {
       "filters": "Korlátozza az egyes telemetriai fogadóegységeknek továbbított téma-mintákat. A hiányzó bejegyzések minden fogadóegység érdeklődési körét engedélyezik; az üres tömbök letiltják a fogadóegységet."
     },
     "terminal": {
+      "blockActions": "Terminálblokk-műveletek",
       "defaultProfile": "{0}-en használt alapértelmezett profil",
+      "enableCommandBlockActions": "A parancsblokkok műveleteinek engedélyezése a terminálban. Minden parancsblokkhoz hozzáadódik egy műveletgomb. A gomb menüje lemásolja a parancsot vagy a kimenetet, a blokk tetejére vagy aljára görget, illetve – amennyiben az AI-funkciók engedélyezve vannak – az AI-t kérdezi meg a blokkról. A változások csak azokra a parancsokra vonatkoznak, amelyeket a beállítás módosítása után hajtanak végre. Csak akkor működik, ha a {0} be van kapcsolva.",
       "enableCommandHistory": "A shell-beillesztés segítségével külön kövesse nyomon a terminálparancsokat és azok kimenetét. Ez olyan felhasználási eseteket tesz lehetővé, mint a parancsok vizuális megkülönböztetése a felhasználói felületen, valamint az AI-ügynökök számára strukturáltabb hozzáférés biztosítása a terminálokhoz. A beállítás megváltoztatása nem érinti a már megnyitott terminálokat.\n\n&nbsp;\n\nEzt a funkciót jelenleg csak a bash vagy zsh futtató feladat- és felhasználói terminálok támogatják.",
       "enableCommandSeparator": "Vizuális elválasztó megjelenítése a végrehajtott parancsok és azok kimenete között a terminálban. A változások csak azokra a parancsokra vonatkoznak, amelyeket a beállítás módosítása után hajtanak végre. Csak akkor működik, ha a „{0}” (Vizuális elválasztó a terminálban) beállítás engedélyezve van.",
       "enableCopy": "Engedélyezze a Ctrl-C (macOS esetén Cmd-C) billentyűkombinációt a kijelölt szöveg másolásához.",
@@ -3100,7 +3155,10 @@
       "profiles": "Az új terminál létrehozásakor megjelenítendő profilok. Az elérési út tulajdonságát manuálisan állítsa be opcionális argumentumokkal.\nA profil listából való elrejtéséhez állítsa a meglévő profilt `null` értékre, például: `\"{0}\": null`.",
       "rendererType": "A terminál megjelenítésének vezérlése.",
       "rendererTypeDeprecationMessage": "A renderelő típus már nem támogatott opcióként.",
+      "scrollBlockBottom": "Görgessen a blokk aljára",
+      "scrollBlockTop": "Görgessen a blokk tetejére",
       "selectProfile": "Válasszon profilt az új terminálhoz",
+      "selectSplitProfile": "Válasszon ki egy profilt az osztott terminálhoz",
       "shell.deprecated": "Ez elavult, az alapértelmezett shell konfigurálásának új, ajánlott módja az, hogy létrehoz egy terminálprofilt a „terminal.integrated.profiles.{0}” fájlban, és a profil nevét alapértelmezettként beállítja a „terminal.integrated.defaultProfile.{0}” fájlban.",
       "shellArgsLinux": "A Linux terminálon használható parancssori argumentumok.",
       "shellArgsOsx": "A macOS terminálon használható parancssori argumentumok.",
@@ -3121,7 +3179,6 @@
       "deleteGroup": "Csoport törlése",
       "deletePage": "Oldal törlése",
       "deleteTerminal": "Terminál törlése",
-      "label": "Terminálok",
       "maximizeBottomPanel": "Alsó panel maximalizálása",
       "minimizeBottomPanel": "Alsó panel minimalizálása",
       "openTerminalManager": "Nyissa meg a Terminálkezelőt",
@@ -3171,7 +3228,7 @@
       "confirmDialogMessage": "A „{0}” kiterjesztés nem ellenőrzött, és biztonsági kockázatot jelenthet.",
       "confirmDialogTitle": "Biztosan folytatni szeretné a telepítést?",
       "downloadCount": "Letöltések száma: {0}",
-      "duplicateVSIX": "{0} telepítése a VSIX-ből nem sikerült. A kiterjesztés már telepítve van. A VSIX-ből származó új verzió telepítése előtt távolítsa el a meglévő kiterjesztést.",
+      "duplicateVSIX": "{0} telepítése a VSIX-ből nem sikerült. {1}",
       "errorFetching": "Hiba a kiterjesztések letöltésekor.",
       "errorFetchingConfigurationHint": "Ez hálózati konfigurációs problémák miatt lehet.",
       "failedInstallingVSIX": "{0} telepítése VSIX-ből sikertelen.",
@@ -3185,6 +3242,10 @@
       "onlyShowVerifiedExtensionsDescription": "Ez lehetővé teszi, hogy az {0} csak ellenőrzött kiterjesztéseket jelenítsen meg.",
       "onlyShowVerifiedExtensionsTitle": "Csak ellenőrzött kiterjesztések megjelenítése",
       "recommendedExtensions": "A munkaterületen való használatra ajánlott kiterjesztések neveinek listája.",
+      "replaceBuiltInVSIXMessage": "A „{0}” kiterjesztés {1}-es verziója be van építve. Szeretné a beépített {1}-es verziót felváltani a jelen VSIX-fájlban található {2}-es verzióval?",
+      "replaceVSIXMessage": "A „{0}” kiterjesztés {1}-es verziója már telepítve van. Szeretné ezt felváltani a VSIX-fájlban található {2}-es verzióval?",
+      "replaceVSIXTitle": "A kiterjesztés már telepítve van",
+      "replacedVSIX": "A „{0}” kiterjesztést a {1} verzióra cseréltük. Az ablak újratöltése szükséges a használatához.",
       "restrictedModeInstallWarning": "A „{0}” kiterjesztés letiltható, ha nem támogatja a korlátozott módban való futtatást. Bízzon meg ebben a munkaterületben, hogy a kiterjesztés a várt módon működjön.",
       "searchPlaceholder": "Keresés a nyitott VSX-nyilvántartásban",
       "showInstalled": "Telepített kiterjesztések megjelenítése",

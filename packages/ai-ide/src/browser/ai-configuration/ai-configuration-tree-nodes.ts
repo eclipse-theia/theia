@@ -18,6 +18,7 @@ import { nls } from '@theia/core';
 import { CompositeTreeNode, TreeNode } from '@theia/core/lib/browser/tree/tree';
 import { SelectableTreeNode } from '@theia/core/lib/browser/tree/tree-selection';
 import { AiConfigurationCategory, AiConfigurationItemStatus, AiConfigurationTreeItem } from '@theia/ai-core-ui/lib/browser/ai-configuration/ai-configuration-category';
+import { AiConfigurationRowTag } from '@theia/ai-core-ui/lib/browser/ai-configuration/components/ai-configuration-item-row';
 
 /**
  * Top-level node representing a single {@link AiConfigurationCategory}.
@@ -47,6 +48,8 @@ export interface AiConfigurationItemNode extends SelectableTreeNode {
     readonly iconClass: string;
     /** The item's state, as the tree shows it: a dot next to the label (e.g. an MCP server that is running). */
     readonly status?: AiConfigurationItemStatus;
+    /** The item's tags marked {@link AiConfigurationRowTag.showInTree}. */
+    readonly tags?: AiConfigurationRowTag[];
     selected: boolean;
 }
 export namespace AiConfigurationItemNode {
@@ -151,9 +154,15 @@ export namespace AiConfigurationTree {
             // (e.g. individual agents), otherwise the category's icon as a uniform fallback.
             iconClass: item.iconClass ?? category.iconClass,
             status: item.status,
+            tags: treeTags(item),
             parent: undefined,
             selected: false
         };
+    }
+
+    function treeTags(item: AiConfigurationTreeItem): AiConfigurationRowTag[] | undefined {
+        const tags = (item.tags ?? []).filter((tag): tag is AiConfigurationRowTag => typeof tag !== 'string' && !!tag.showInTree);
+        return tags.length > 0 ? tags : undefined;
     }
 
     function createSeparatorNode(): AiConfigurationSeparatorNode {

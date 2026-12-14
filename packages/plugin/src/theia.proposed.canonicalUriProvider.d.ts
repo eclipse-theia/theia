@@ -18,7 +18,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-// code copied and modified from https://github.com/microsoft/vscode/blob/1.79.0/src/vscode-dts/vscode.proposed.canonicalUriProvider.d.ts
+// code copied and modified from https://github.com/microsoft/vscode/blob/1.146.0/src/vscode-dts/vscode.proposed.canonicalUriProvider.d.ts
 
 export module '@theia/plugin' {
 
@@ -58,6 +58,9 @@ export module '@theia/plugin' {
         /**
          *
          * The desired scheme of the canonical URI.
+         * Workspace Trust requests `vscode-vfs` for virtual resources with encoded metadata.
+         * Return the actual source repository's URI, preserving its host identity and the resource's
+         * repository-relative path, or undefined if its identity cannot be verified.
          */
         targetScheme: string;
     }

@@ -107,7 +107,15 @@ export class MergeEditorFactory {
         if (!editor) {
             throw new Error('The merge editor only supports Monaco editors as its parts');
         }
-        const options: MonacoEditor.IOptions = { glyphMargin: false, folding: false, codeLens: false, stickyScroll: { enabled: false }, minimap: { enabled: false } };
+        const options: MonacoEditor.IOptions = {
+            wordWrap: 'off',
+            wordWrapOverride2: 'off', // prevents scroll-sync jump in the merge editor when word wrap is toggled
+            glyphMargin: false,
+            folding: false,
+            codeLens: false,
+            stickyScroll: { enabled: false },
+            minimap: { enabled: false }
+        };
         editor.getControl().updateOptions(options);
         editor.getControl().onDidChangeConfiguration(() => editor.getControl().updateOptions(options));
         editor.setShouldDisplayDirtyDiff(false);

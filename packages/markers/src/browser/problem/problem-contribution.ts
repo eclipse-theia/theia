@@ -37,6 +37,7 @@ import { ProblemSelection } from './problem-selection.js';
 import { nls } from '@theia/core/lib/common/nls';
 import { FileDialogService } from '@theia/filesystem/lib/browser';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
+import { Diagnostic } from '@theia/core/shared/vscode-languageserver-protocol';
 
 export const PROBLEMS_CONTEXT_MENU: MenuPath = [PROBLEM_KIND];
 
@@ -355,7 +356,7 @@ export class ProblemContribution extends AbstractViewContribution<ProblemWidget>
         const selectionsArray = Array.isArray(selections) ? selections : [selections];
         const messages = selectionsArray.map(selection => {
             const marker = selection.marker as ProblemMarker;
-            return marker.data.message;
+            return Diagnostic.getMessageString(marker.data);
         });
         this.addToClipboard(messages.join('\n'));
     }
@@ -366,7 +367,7 @@ export class ProblemContribution extends AbstractViewContribution<ProblemWidget>
             owner: marker.owner,
             code: marker.data.code,
             severity: marker.data.severity,
-            message: marker.data.message,
+            message: Diagnostic.getMessageString(marker.data),
             source: marker.data.source,
             startLineNumber: marker.data.range.start.line,
             startColumn: marker.data.range.start.character,

@@ -47,13 +47,16 @@ The CLI is not bundled because it is a large platform-specific binary under a pr
 application cannot execute a binary from inside its own archive. An application that wants to ship it has to install it
 next to itself and make sure it stays extracted.
 
-Only the CLI has to be installed. It ships the Copilot SDK next to its executable, and that is the copy this integration
-loads, so `@github/copilot-sdk` does not have to be installed separately. Should a CLI distribution ever ship without that
-copy, an installed `@github/copilot-sdk` is used as a fallback:
+Only the CLI has to be installed. It carries the Copilot SDK that matches it, and that is the copy this integration loads,
+so `@github/copilot-sdk` does not have to be installed separately. Up to version 1.0.84 the SDK lies next to the executable.
+Since version 1.0.85 the CLI is a single executable that unpacks its package, including the SDK, into its package cache
+(`~/.cache/copilot/pkg` on Linux, `~/Library/Caches/copilot/pkg` on macOS, `%LOCALAPPDATA%\copilot\pkg` on Windows).
+This integration runs `copilot --no-auto-update --version` to have it do so, and to learn which version to load. Like the
+SDK when it starts the CLI, it disables the self-update of the CLI there, so that the SDK of the installed version is
+loaded rather than the one of a newer version the CLI may have updated itself to.
 
-```sh
-npm install -g @github/copilot-sdk
-```
+A separately installed `@github/copilot-sdk` is only used by an application that depends on the package itself, and only
+when the CLI carries no SDK. The SDK and the CLI negotiate a protocol version, so such an SDK has to match the CLI in use.
 
 ### Why the Copilot CLI
 

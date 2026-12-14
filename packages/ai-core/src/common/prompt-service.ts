@@ -477,9 +477,11 @@ export interface PromptService {
     /**
      * Gets a prompt fragment by command name (for slash commands)
      * @param commandName The command name to search for
+     * @param agentId Optional agent ID. If set, the lookup uses the same rule as {@link getCommands}: only commands
+     * for this agent apply, and a command for this agent takes precedence over a command with the same name for all agents.
      * @returns The fragment with the matching command name or undefined if not found
      */
-    getPromptFragmentByCommandName(commandName: string): PromptFragment | undefined;
+    getPromptFragmentByCommandName(commandName: string, agentId?: string): PromptFragment | undefined;
 
     /**
      * Checks whether `/name` can be resolved as a slash command.
@@ -767,7 +769,13 @@ export class PromptServiceImpl implements PromptService {
         };
     }
 
-    getPromptFragmentByCommandName(commandName: string): PromptFragment | undefined {
+    getPromptFragmentByCommandName(commandName: string, agentId?: string): PromptFragment | undefined {
+        if (agentId) {
+            const matches = this.getCommands(agentId).filter(fragment => fragment.commandName === commandName);
+            // As below, a customized fragment takes precedence over a built-in fragment
+            const customizedIds = new Set(this.customizationService?.getCustomizedPromptFragmentIds() ?? []);
+            return matches.find(fragment => customizedIds.has(fragment.id)) ?? matches[0];
+        }
         // First check customized fragments
         if (this.customizationService) {
             const customizedIds = this.customizationService.getCustomizedPromptFragmentIds();
@@ -1194,11 +1202,11 @@ export class PromptServiceImpl implements PromptService {
             const commandName = promptFragment.commandName;
             const duplicates = this._builtInFragments.filter(
                 f => f.isCommand && f.commandName === commandName && (
-                    // undefined commandAgents means applicable to all agents
-                    f.commandAgents === undefined ||
-                    promptFragment.commandAgents === undefined ||
-                    // Check for overlapping command agents
-                    f.commandAgents.some(agent => promptFragment.commandAgents!.includes(agent))
+                    // undefined commandAgents means applicable to all agents; an agent-specific command takes precedence over such a command (see getCommands)
+                    f.commandAgents === undefined || promptFragment.commandAgents === undefined
+                        ? f.commandAgents === promptFragment.commandAgents
+                        // Check for overlapping command agents
+                        : f.commandAgents.some(agent => promptFragment.commandAgents!.includes(agent))
                 )
             );
             if (duplicates.length > 0) {
@@ -1363,6 +1371,9 @@ export class PromptServiceImpl implements PromptService {
             return allCommands;
         }
 
-        return allCommands.filter(fragment => !fragment.commandAgents || fragment.commandAgents.includes(agentId));
+        const agentCommands = allCommands.filter(fragment => !fragment.commandAgents || fragment.commandAgents.includes(agentId));
+        // A command for this agent takes precedence over a command with the same name for all agents
+        const agentSpecificNames = new Set(agentCommands.filter(fragment => fragment.commandAgents).map(fragment => fragment.commandName));
+        return agentCommands.filter(fragment => fragment.commandAgents || !agentSpecificNames.has(fragment.commandName));
     }
 }

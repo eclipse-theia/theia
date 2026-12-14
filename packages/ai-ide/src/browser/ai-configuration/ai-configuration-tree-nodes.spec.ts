@@ -87,6 +87,18 @@ describe('AiConfigurationTree.buildRoot', () => {
         expect(children[1].status?.tooltip).to.equal('spawn failed');
     });
 
+    it('carries only the tags marked for the tree onto the item nodes', () => {
+        const items: AiConfigurationTreeItem[] = [
+            { id: 'coder', label: 'Coder', tags: [{ label: 'Default', showInTree: true }, 'Chat', { label: 'Alpha' }] },
+            { id: 'other', label: 'Other', tags: ['Chat'] }
+        ];
+        const root = AiConfigurationTree.buildRoot([category('agents', 'collection', { items })]);
+        const children = (root.children[0] as AiConfigurationCategoryNode).children as AiConfigurationItemNode[];
+
+        expect(children[0].tags?.map(tag => tag.label)).to.deep.equal(['Default']);
+        expect(children[1].tags).to.equal(undefined);
+    });
+
     it('keeps the first of two items claiming the same id, since a node is addressed by its id', () => {
         const items: AiConfigurationTreeItem[] = [
             { id: 'code-reviewer', label: 'Code Reviewer' },

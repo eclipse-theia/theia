@@ -263,6 +263,34 @@ describe('OpenAiModelUtils - processMessages', () => {
         });
     });
 
+    describe('tool result images', () => {
+        it('should append tool result images after the tool message', () => {
+            const messages: LanguageModelMessage[] = [{
+                actor: 'user',
+                type: 'tool_result',
+                name: 'getImage',
+                tool_use_id: 'call_image',
+                content: {
+                    content: [
+                        { type: 'text', text: 'generated image' },
+                        { type: 'image', base64data: 'aGVsbG8=', mimeType: 'image/png' }
+                    ]
+                }
+            }];
+
+            expect(utils.processMessages(messages, 'developer', 'gpt-4')).to.deep.equal([
+                { role: 'tool', tool_call_id: 'call_image', content: 'generated image\n[image attached]' },
+                {
+                    role: 'user',
+                    content: [{
+                        type: 'image_url',
+                        image_url: { url: 'data:image/png;base64,aGVsbG8=' }
+                    }]
+                }
+            ]);
+        });
+    });
+
     describe('compaction messages', () => {
         it('drops a CompactionMessage without throwing', () => {
             const messages: LanguageModelMessage[] = [
@@ -449,6 +477,31 @@ describe('OpenAiModelUtils - processMessagesForResponseApi', () => {
                     output: '{"result":"success","data":[1,2,3]}'
                 }
             ]);
+        });
+
+        it('should preserve image tool results as multimodal function output', () => {
+            const messages: LanguageModelMessage[] = [{
+                actor: 'user',
+                type: 'tool_result',
+                name: 'getImage',
+                tool_use_id: 'call_image',
+                content: {
+                    content: [
+                        { type: 'text', text: 'generated image' },
+                        { type: 'image', base64data: 'aGVsbG8=', mimeType: 'image/png' }
+                    ]
+                }
+            }];
+
+            const result = responseUtils.processMessages(messages, 'developer', 'gpt-4');
+            expect(result.input).to.deep.equal([{
+                type: 'function_call_output',
+                call_id: 'call_image',
+                output: [
+                    { type: 'input_text', text: 'generated image\n[image attached]' },
+                    { type: 'input_image', image_url: 'data:image/png;base64,aGVsbG8=' }
+                ]
+            }]);
         });
     });
 

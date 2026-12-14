@@ -163,16 +163,35 @@ export class CopilotSdkClientProvider {
      * and declares the tools of each request, so none of that applies, and `empty` mode additionally
      * keeps the runtime away from the system keychain. Its two requirements are met here, a persistence
      * location ({@link getCopilotHome}) and an explicit tool list per session.
+     *
+     * The SDK comes with the CLI, and its options changed shape with the CLI versions: newer SDKs group
+     * them and expect the environment and the Copilot home on the connection, older ones take them as a
+     * flat object. The shape is chosen by the stdio factory the SDK provides.
      */
     protected createClientOptions(sdk: CopilotSdkApi, credentials: CopilotCredentials, cliPath: string, baseDirectory: string): CopilotClientOptions {
+        const env = this.createRuntimeEnv(credentials);
+        // The factories are called on the SDK's `RuntimeConnection`, in case an SDK implements them with `this`.
+        const connections = sdk.RuntimeConnection;
+        if (connections.forSpawnedStdio) {
+            return {
+                runtime: connections.forSpawnedStdio({ path: cliPath, env, baseDirectory }),
+                mode: 'empty',
+                github: { token: credentials.token, useLoggedInUser: false },
+                observability: { logLevel: 'error' }
+            };
+        }
+        if (!connections.forStdio) {
+            // The loader only accepts an SDK that has one of the two factories.
+            throw new Error('The Copilot SDK provides no stdio connection.');
+        }
         return {
-            connection: sdk.RuntimeConnection.forStdio({ path: cliPath }),
+            connection: connections.forStdio({ path: cliPath }),
             mode: 'empty',
             baseDirectory,
             gitHubToken: credentials.token,
             useLoggedInUser: false,
             logLevel: 'error',
-            env: this.createRuntimeEnv(credentials)
+            env
         };
     }
 

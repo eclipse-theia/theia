@@ -734,10 +734,18 @@
   min-width: 0;
 }
 
-.ai-configuration-item-row-tags {
+.ai-configuration-tags {
   display: inline-flex;
   align-items: center;
   gap: calc(var(--theia-ui-padding) / 2);
+}
+
+/* `widget.border` is barely visible in dark themes. */
+.ai-configuration-tags .ai-configuration-kind-badge-outline {
+  border-color: var(--theia-contrastBorder, var(--theia-badge-background));
+}
+
+.ai-configuration-item-row-tags {
   /* Never squeezed: a long name ellipsizes instead of pushing the badge out of the row. */
   flex: none;
 }

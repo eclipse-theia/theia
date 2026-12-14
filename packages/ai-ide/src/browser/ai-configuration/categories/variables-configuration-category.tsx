@@ -303,7 +303,7 @@ const VariableArgs: React.FC<{ variable: AIVariable }> = ({ variable }) => {
                 <div className='ai-variable-arg-description'>
                     {VariablesConfigurationCategory.normalizeDescription(arg.description)}
                     {arg.enum && arg.enum.length > 0 && <span className='ai-variable-arg-enum'>
-                        {nls.localize('theia/ai/ide/variableConfiguration/argEnum', 'One of: {0}', arg.enum.join(', '))}
+                        {nls.localizeByDefault('One of: {0}', arg.enum.join(', '))}
                     </span>}
                 </div>
             </div>)}

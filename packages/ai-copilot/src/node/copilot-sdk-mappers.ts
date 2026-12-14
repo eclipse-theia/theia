@@ -14,7 +14,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { Base64ImageContent, ImageContent, ImageMessage, LanguageModelMessage } from '@theia/ai-core';
+import { Base64ImageContent, formatToolCallContentForModel, getToolCallImageResults, ImageContent, ImageMessage, LanguageModelMessage } from '@theia/ai-core';
 import type { BlobMessageAttachment, ModelInfo, SystemMessageConfig } from './copilot-sdk-types.js';
 
 /**
@@ -90,7 +90,7 @@ function messageToText(message: LanguageModelMessage): string {
     if (LanguageModelMessage.isToolResultMessage(message)) {
         const content = message.content === undefined
             ? ''
-            : (typeof message.content === 'string' ? message.content : JSON.stringify(message.content));
+            : formatToolCallContentForModel(message.content);
         return `[tool result: ${content}]`;
     }
     if (LanguageModelMessage.isImageMessage(message)) {
@@ -125,6 +125,11 @@ export function buildSdkPrompt(messages: LanguageModelMessage[]): SdkPrompt {
             continue;
         } else if (isAttachableImageMessage(message)) {
             attachments.push({ type: 'blob', data: message.image.base64data, mimeType: message.image.mimeType });
+        } else if (LanguageModelMessage.isToolResultMessage(message)) {
+            for (const image of getToolCallImageResults(message.content)) {
+                attachments.push({ type: 'blob', data: image.base64data, mimeType: image.mimeType });
+            }
+            conversation.push(message);
         } else {
             conversation.push(message);
         }

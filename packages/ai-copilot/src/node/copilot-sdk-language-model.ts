@@ -16,15 +16,18 @@
 
 import {
     formatToolCallContentForModel,
+    getToolCallImageResults,
+    hasToolCallError,
     LanguageModel,
     LanguageModelResponse,
     LanguageModelStatus,
     LanguageModelStreamResponsePart,
+    ToolCallResult,
     ToolRequest,
     UserRequest
 } from '@theia/ai-core';
 import { CancellationToken, ILogger } from '@theia/core';
-import type { BlobMessageAttachment, CopilotClient, CopilotSession, PermissionHandler, Tool } from './copilot-sdk-types.js';
+import type { BlobMessageAttachment, CopilotClient, CopilotSession, PermissionHandler, Tool, ToolResult } from './copilot-sdk-types.js';
 import { buildSdkPrompt, buildSdkSystemMessage } from './copilot-sdk-mappers.js';
 
 /**
@@ -209,7 +212,7 @@ export class CopilotSdkLanguageModel implements LanguageModel {
                     sink.push({
                         tool_calls: [{ id: invocation.toolCallId, function: { name: tool.name, arguments: argumentsString }, finished: true, result }]
                     });
-                    return formatToolCallContentForModel(result);
+                    return toCopilotToolResult(result);
                 } catch (error) {
                     const message = error instanceof Error ? error.message : String(error);
                     sink.push({
@@ -327,4 +330,16 @@ export class CopilotSdkLanguageModel implements LanguageModel {
             this.logger.warn(`Copilot SDK: failed to delete session ${session.sessionId}:`, error);
         }
     }
+}
+
+function toCopilotToolResult(result: ToolCallResult): ToolResult {
+    const images = getToolCallImageResults(result);
+    if (images.length === 0) {
+        return formatToolCallContentForModel(result);
+    }
+    return {
+        textResultForLlm: formatToolCallContentForModel(result),
+        binaryResultsForLlm: images.map(image => ({ type: 'image', data: image.base64data, mimeType: image.mimeType })),
+        resultType: hasToolCallError(result) ? 'failure' : 'success'
+    };
 }

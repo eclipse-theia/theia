@@ -100,8 +100,6 @@ export interface PluginLifecycle {
     stopMethod: string;
     /** Frontend module name; the frontend plugin should expose this name. */
     frontendModuleName?: string;
-    /** Script run before the frontend plugin is loaded. */
-    frontendInitPath?: string;
     /** Script run before the backend plugin is loaded. */
     backendInitPath?: string;
 }
@@ -114,6 +112,11 @@ export interface PluginMetadata {
     outOfSync: boolean;
     /** Set when the plugin is loaded from a development workspace (e.g. plugin-dev). */
     isUnderDevelopment?: boolean;
+    /**
+     * The plugin's `package.json`, localized with its default `package.nls.json`. Set by the
+     * browser-only build so the web worker doesn't have to fetch each one at startup.
+     */
+    manifest?: PluginManifest;
 }
 
 /**

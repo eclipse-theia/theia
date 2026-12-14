@@ -25,6 +25,7 @@ import { DirtyDiffWidget } from '@theia/scm/lib/browser/dirty-diff/dirty-diff-wi
 import { Change, LineRange } from '@theia/scm/lib/browser/dirty-diff/diff-computer';
 import { IChange } from '@theia/monaco-editor-core/esm/vs/editor/common/diff/legacyLinesDiffComputer.js';
 import { TimelineItem } from '@theia/timeline/lib/common/timeline-model';
+import { TimelineWidget } from '@theia/timeline/lib/browser/timeline-widget';
 import { ScmCommandArg, ScmHistoryItemCommandArg, TimelineCommandArg, TreeViewItemReference } from '../../../common/index.js';
 import { TestItemReference, TestMessageArg } from '../../../common/test-types.js';
 import { PluginScmProvider, PluginScmResource, PluginScmResourceGroup } from '../scm-main.js';
@@ -80,6 +81,7 @@ export class PluginMenuCommandAdapter {
             ['testing/profiles/context', noArgs],
             ['scm/change/title', (...args) => this.toScmChangeArgs(...args)],
             ['timeline/item/context', (...args) => this.toTimelineArgs(...args)],
+            ['timeline/title', widget => [this.toTimelineTitleArg(widget)]],
             ['view/item/context', (...args) => this.toTreeArgs(...args)],
             ['view/title', noArgs],
             ['webview/context', firstArgOnly],
@@ -138,6 +140,14 @@ export class PluginMenuCommandAdapter {
             commentThreadHandle: arg.thread.commentThreadHandle,
             commentUniqueId: arg.commentUniqueId
         }];
+    }
+
+    /**
+     * The URI of the shown timeline, `undefined` for the workspace timeline.
+     */
+    protected toTimelineTitleArg(widget: unknown): CodeUri | undefined {
+        const uri = widget instanceof TimelineWidget ? widget.shownUri : undefined;
+        return uri ? CodeUri.parse(uri.toString()) : undefined;
     }
 
     protected toScmArgs(...args: any[]): any[] {
@@ -221,7 +231,7 @@ export class PluginMenuCommandAdapter {
         const timelineArgs: any[] = [];
         const arg = args[0];
         timelineArgs.push(this.toTimelineArg(arg));
-        timelineArgs.push(CodeUri.parse(arg.uri));
+        timelineArgs.push(arg.uri ? CodeUri.parse(arg.uri) : undefined);
         timelineArgs.push(arg.source ?? '');
         return timelineArgs;
     }

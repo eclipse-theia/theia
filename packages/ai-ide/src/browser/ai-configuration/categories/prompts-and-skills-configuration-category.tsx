@@ -259,7 +259,7 @@ export class PromptsAndSkillsConfigurationCategory extends SinglePageCategoryRen
                     {metadata.map(([key, value]) => <AiConfigurationValueRow key={key} label={key} value={value} onCopy={this.copyValue} />)}
                 </div>}
                 <div className='ai-variable-section'>
-                    <div className='ai-variable-section-label'>{nls.localizeByDefault('Allowed tools')}</div>
+                    <div className='ai-variable-section-label'>{nls.localizeByDefault('Allowed Tools')}</div>
                     {tools.length === 0
                         ? <div className='ai-variable-section-note'>
                             {nls.localize('theia/ai/ide/skillsConfiguration/noAllowedTools',

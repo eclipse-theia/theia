@@ -114,7 +114,9 @@ import type {
     InternalTimelineOptions,
     Timeline,
     TimelineChangeEvent,
-    TimelineProviderDescriptor
+    TimelineOptions,
+    TimelineProviderDescriptor,
+    WorkspaceTimelineProviderDescriptor
 } from '@theia/timeline/lib/common/timeline-model';
 import { SerializableEnvironmentVariableCollection } from '@theia/terminal/lib/common/shell-terminal-protocol';
 import { ThemeType } from '@theia/core/lib/common/theme';
@@ -820,13 +822,16 @@ export interface WorkspaceExt {
 }
 
 export interface TimelineExt {
-    $getTimeline(source: string, uri: UriComponents, options: theia.TimelineOptions, internalOptions?: InternalTimelineOptions): Promise<Timeline | undefined>;
+    $getTimeline(source: string, uri: UriComponents, options: TimelineOptions, internalOptions?: InternalTimelineOptions): Promise<Timeline | undefined>;
+    $getWorkspaceTimeline(source: string, options: TimelineOptions, internalOptions?: InternalTimelineOptions): Promise<Timeline | undefined>;
 }
 
 export interface TimelineMain {
     $registerTimelineProvider(provider: TimelineProviderDescriptor): Promise<void>;
+    $registerWorkspaceTimelineProvider(provider: WorkspaceTimelineProviderDescriptor): Promise<void>;
     $fireTimelineChanged(e: TimelineChangeEvent): Promise<void>;
     $unregisterTimelineProvider(source: string): Promise<void>;
+    $unregisterWorkspaceTimelineProvider(source: string): Promise<void>;
 }
 
 export interface ThemingExt {
@@ -1016,7 +1021,7 @@ export namespace TimelineCommandArg {
 export interface TimelineCommandArg {
     timelineHandle: string;
     source: string;
-    uri: string;
+    uri?: string;
 }
 
 export interface DecorationRequest {

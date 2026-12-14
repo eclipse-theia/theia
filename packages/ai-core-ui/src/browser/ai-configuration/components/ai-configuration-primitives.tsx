@@ -19,6 +19,7 @@ import { codicon } from '@theia/core/lib/browser';
 import * as React from '@theia/core/shared/react';
 import { AiConfigurationItemStatus } from '../ai-configuration-category.js';
 import { AiConfigurationOrigin, AiConfigurationOriginBadges } from './ai-configuration-origin-badge.js';
+import type { AiConfigurationRowTag } from './ai-configuration-item-row.js';
 
 /**
  * Presentational, DI-free display primitives shared across the AI configuration pages: badges, the
@@ -74,6 +75,23 @@ export const AiConfigurationKindBadge: React.FC<AiConfigurationKindBadgeProps> =
         <span className='ai-configuration-kind-badge-label'>{label}</span>
     </span>
 );
+
+export interface AiConfigurationTagsProps {
+    readonly tags?: ReadonlyArray<string | AiConfigurationRowTag>;
+    readonly className?: string;
+}
+
+/** An item's tags (e.g. "Default", "Alpha") as outline {@link AiConfigurationKindBadge}s. */
+export const AiConfigurationTags: React.FC<AiConfigurationTagsProps> = ({ tags, className }) => {
+    if (!tags || tags.length === 0) {
+        return <></>;
+    }
+    return <span className={`ai-configuration-tags${className ? ` ${className}` : ''}`}>
+        {tags.map(tag => typeof tag === 'string'
+            ? <AiConfigurationKindBadge key={tag} label={tag} variant='outline' />
+            : <AiConfigurationKindBadge key={tag.label} label={tag.label} title={tag.title} variant='outline' />)}
+    </span>;
+};
 
 export interface AiConfigurationSectionProps {
     /** Group title. Omit for an untitled group of rows. */
@@ -383,6 +401,8 @@ export interface AiConfigurationItemDetailHeaderProps {
     readonly subtitle?: string;
     /** Status badge shown next to the title. */
     readonly status?: AiConfigurationItemStatus;
+    /** Badges shown after the title, as on the overview. */
+    readonly tags?: ReadonlyArray<string | AiConfigurationRowTag>;
     /**
      * Where the item came from, shown right after the title - the same badges the overview list shows,
      * so provenance does not get a second look on the detail page.
@@ -396,7 +416,7 @@ export interface AiConfigurationItemDetailHeaderProps {
 
 /** Header of a collection item's detail page: icon, title, subtitle, status badge and an actions slot. */
 export const AiConfigurationItemDetailHeader: React.FC<AiConfigurationItemDetailHeaderProps> = ({
-    title, iconClass, subtitle, status, origins, titleSuffix, actions
+    title, iconClass, subtitle, status, tags, origins, titleSuffix, actions
 }) => (
     <div className='ai-configuration-item-detail-header'>
         <div className='ai-configuration-item-detail-header-heading'>
@@ -404,6 +424,7 @@ export const AiConfigurationItemDetailHeader: React.FC<AiConfigurationItemDetail
             <div className='ai-configuration-item-detail-header-titles'>
                 <span className='ai-configuration-item-detail-header-title-row'>
                     <span className='ai-configuration-item-detail-header-title'>{title}</span>
+                    <AiConfigurationTags tags={tags} />
                     <AiConfigurationOriginBadges origins={origins} />
                     {titleSuffix}
                 </span>

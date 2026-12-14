@@ -87,7 +87,7 @@ class TestableCopilotSdkLanguageModel extends CopilotSdkLanguageModel {
     }
 }
 
-function toolRequest(name: string, handler: (args: string, ctx?: { toolCallId?: string }) => Promise<string>): ToolRequest {
+function toolRequest(name: string, handler: ToolRequest['handler']): ToolRequest {
     return {
         id: name,
         name,
@@ -166,6 +166,27 @@ describe('CopilotSdkLanguageModel - createTools', () => {
         expect(toolCalls(parts[0])[0]).to.deep.include({ id: 'call_1', finished: false });
         expect(toolCalls(parts[0])[0].function).to.deep.equal({ name: 'readFile', arguments: JSON.stringify({ path: 'a.ts' }) });
         expect(toolCalls(parts[1])[0]).to.deep.include({ id: 'call_1', finished: true, result: 'content' });
+    });
+
+    it('should return image content as a structured Copilot SDK tool result', async () => {
+        const sink = new CopilotStreamSink();
+        const imageResult = {
+            content: [
+                { type: 'text' as const, text: 'generated image' },
+                { type: 'image' as const, base64data: 'aGVsbG8=', mimeType: 'image/png' }
+            ]
+        };
+        const tools = model.callCreateTools([toolRequest('getImage', async () => imageResult)], sink);
+
+        const { result, parts } = await invokeWhileConsuming(sink, () =>
+            tools[0].handler!({}, { sessionId: 's', toolCallId: 'call_1', toolName: 'getImage', arguments: {} }));
+
+        expect(result).to.deep.equal({
+            textResultForLlm: 'generated image\n[image attached]',
+            binaryResultsForLlm: [{ type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' }],
+            resultType: 'success'
+        });
+        expect(toolCalls(parts[1])[0]).to.deep.include({ id: 'call_1', finished: true, result: imageResult });
     });
 
     it('should report a failing tool to the stream and to the agent instead of throwing', async () => {

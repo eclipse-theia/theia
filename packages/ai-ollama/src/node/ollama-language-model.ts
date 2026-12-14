@@ -33,6 +33,7 @@ import {
     ToolRequestParametersProperties,
     ImageContent,
     formatToolCallContentForModel,
+    getToolCallImageResults,
     LanguageModelRequest,
     LanguageModelStatus,
     LanguageModelTextResponse,
@@ -52,6 +53,11 @@ export interface OllamaModelParams {
     status: LanguageModelStatus;
     host: () => string | undefined;
     proxy?: string;
+    /**
+     * The undici request timeout in milliseconds applied to the Ollama client's fetch. `0` disables
+     * the timeout; `undefined` keeps undici's defaults. See {@link createProxyFetch}.
+     */
+    requestTimeout?: number;
     reasoningSupport?: ReasoningSupport;
 }
 
@@ -77,7 +83,17 @@ export class OllamaModel implements LanguageModel {
     status: LanguageModelStatus;
     protected host: () => string | undefined;
     proxy?: string;
+    requestTimeout?: number;
     reasoningSupport?: ReasoningSupport;
+
+    /**
+     * Cached fetch returned by {@link createProxyFetch}. Recreated only when the proxy or request
+     * timeout change, so that the underlying undici connection pool is reused across requests
+     * instead of a fresh {@link undici.Agent} being created per request. The {@link Ollama} client
+     * itself is cheap and is created per request around this cached fetch.
+     */
+    protected proxyFetch?: typeof fetch;
+    protected proxyFetchConfig?: { proxy?: string; requestTimeout?: number };
 
     @inject(OllamaModelParams)
     protected readonly params: OllamaModelParams;
@@ -96,6 +112,7 @@ export class OllamaModel implements LanguageModel {
         this.status = params.status;
         this.host = params.host;
         this.proxy = params.proxy;
+        this.requestTimeout = params.requestTimeout;
         this.reasoningSupport = params.reasoningSupport;
     }
 
@@ -416,11 +433,13 @@ export class OllamaModel implements LanguageModel {
             const outcome = results[index];
             const funcResult = outcome.notFound
                 ? 'error: Tool not found'
-                : typeof outcome.result === 'string' ? outcome.result : JSON.stringify(outcome.result);
+                : formatToolCallContentForModel(outcome.result);
+            const images = getToolCallImageResults(outcome.result);
 
             chatRequest.messages.push({
                 role: 'tool',
                 content: `Tool call ${call.function!.name} returned: ${String(funcResult)}`,
+                images: images.length > 0 ? images.map(image => image.base64data) : undefined
             });
 
             // update tool call message
@@ -438,7 +457,13 @@ export class OllamaModel implements LanguageModel {
         if (!host) {
             throw new Error('Please provide OLLAMA_HOST in preferences or via environment variable');
         }
-        return new Ollama({ host: host, fetch: createProxyFetch(this.proxy) });
+        if (!this.proxyFetch
+            || this.proxyFetchConfig?.proxy !== this.proxy
+            || this.proxyFetchConfig?.requestTimeout !== this.requestTimeout) {
+            this.proxyFetch = createProxyFetch(this.proxy, this.requestTimeout);
+            this.proxyFetchConfig = { proxy: this.proxy, requestTimeout: this.requestTimeout };
+        }
+        return new Ollama({ host, fetch: this.proxyFetch });
     }
 
     protected toOllamaTool(tool: ToolRequest): ToolWithHandler {
@@ -515,6 +540,10 @@ export class OllamaModel implements LanguageModel {
             result.tool_calls = [{ function: { name: message.name, arguments: message.input as Record<string, unknown> } }];
         } else if (LanguageModelMessage.isToolResultMessage(message)) {
             result.content = `Tool call ${message.name} returned: ${formatToolCallContentForModel(message.content)}`;
+            const images = getToolCallImageResults(message.content);
+            if (images.length > 0) {
+                result.images = images.map(image => image.base64data);
+            }
         } else if (LanguageModelMessage.isThinkingMessage(message)) {
             result.thinking = message.thinking;
         } else if (LanguageModelMessage.isImageMessage(message) && ImageContent.isBase64(message.image)) {

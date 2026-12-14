@@ -89,6 +89,39 @@ describe('MCPFrontendServiceImpl', () => {
         };
     });
 
+    describe('sanitizeMCPName', () => {
+        it('keeps valid names', () => {
+            expect(service['sanitizeMCPName']('my_server-123')).to.equal('my_server-123');
+        });
+
+        it('trims the name and replaces invalid characters with underscores', () => {
+            expect(service['sanitizeMCPName'](' My Server! ')).to.equal('My_Server_');
+        });
+    });
+
+    it('uses the sanitized server name for tool IDs, provider and prompt fragment', async () => {
+        const toolCalls: string[] = [];
+        const serverManager = (service as unknown as { mcpServerManager: Partial<MCPServerManager> }).mcpServerManager;
+        serverManager.callTool = async (serverName: string, toolName: string) => {
+            toolCalls.push(`${serverName}:${toolName}`);
+            return { content: [] };
+        };
+
+        await service.registerTools('My Server');
+
+        expect(toolRegistry.unregisteredProviders).to.deep.equal(['mcp_My_Server']);
+        expect(promptService.removed).to.deep.equal(['mcp_My_Server_tools']);
+        expect(toolRegistry.registered.map(tool => ({ id: tool.id, name: tool.name, providerName: tool.providerName }))).to.deep.equal([{
+            id: 'mcp_My_Server_create_project_confirm',
+            name: 'mcp_My_Server_create_project_confirm',
+            providerName: 'mcp_My_Server'
+        }]);
+        expect(promptService.added).to.deep.equal(['mcp_My_Server_tools']);
+
+        await toolRegistry.registered[0].handler('{}');
+        expect(toolCalls).to.deep.equal(['My Server:create_project_confirm']);
+    });
+
     it('starts the server and registers tools', async () => {
         await service.startServer('asana');
 

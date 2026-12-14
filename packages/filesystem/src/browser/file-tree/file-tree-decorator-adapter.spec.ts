@@ -20,10 +20,11 @@ let disableJSDOM = enableJSDOM();
 import { ColorRegistry } from '@theia/core/lib/browser/color-registry';
 import { Decoration, DecorationsProvider, DecorationsService, DecorationsServiceImpl } from '@theia/core/lib/browser/decorations-service';
 import { CompositeTreeNode, Tree } from '@theia/core/lib/browser/tree';
-import { CancellationToken, Emitter, Event } from '@theia/core/lib/common';
+import { CancellationToken, Disposable, Emitter, Event } from '@theia/core/lib/common';
 import URI from '@theia/core/lib/common/uri';
 import { Container } from '@theia/core/shared/inversify';
 import { expect } from 'chai';
+import * as sinon from 'sinon';
 import { FileTreeDecoratorAdapter } from './file-tree-decorator-adapter.js';
 
 disableJSDOM();
@@ -33,6 +34,7 @@ class TestDecorationsProvider implements DecorationsProvider {
     protected readonly onDidChangeEmitter = new Emitter<URI[] | undefined>();
     readonly decorations = new Map<string, Decoration>();
     readonly queried: string[] = [];
+    readonly failOnce = new Set<string>();
 
     get onDidChange(): Event<URI[] | undefined> {
         return this.onDidChangeEmitter.event;
@@ -43,8 +45,12 @@ class TestDecorationsProvider implements DecorationsProvider {
     }
 
     provideDecorations(uri: URI, token: CancellationToken): Promise<Decoration | undefined> {
-        this.queried.push(uri.toString());
-        return Promise.resolve(this.decorations.get(uri.toString()));
+        const key = uri.toString();
+        this.queried.push(key);
+        if (this.failOnce.delete(key)) {
+            return Promise.reject(new Error('Decoration request failed'));
+        }
+        return Promise.resolve(this.decorations.get(key));
     }
 }
 
@@ -66,7 +72,24 @@ function createTree(uris: string[]): Tree {
     return { root } as unknown as Tree;
 }
 
-const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+/** Records the resources queried from the decorations service from now on. */
+function recordServiceQueries(service: DecorationsService): string[] {
+    const queried: string[] = [];
+    const getDecoration = service.getDecoration.bind(service);
+    service.getDecoration = (uri, includeChildren) => {
+        queried.push(uri.toString());
+        return getDecoration(uri, includeChildren);
+    };
+    return queried;
+}
+
+function createAdapter(service: DecorationsService): FileTreeDecoratorAdapter {
+    const container = new Container();
+    container.bind(DecorationsService).toConstantValue(service);
+    container.bind(ColorRegistry).toSelf().inSingletonScope();
+    container.bind(FileTreeDecoratorAdapter).toSelf().inSingletonScope();
+    return container.get(FileTreeDecoratorAdapter);
+}
 
 describe('FileTreeDecoratorAdapter', () => {
 
@@ -84,23 +107,27 @@ describe('FileTreeDecoratorAdapter', () => {
     let provider: TestDecorationsProvider;
     let adapter: FileTreeDecoratorAdapter;
     let tree: Tree;
+    let clock: sinon.SinonFakeTimers;
 
-    beforeEach(() => {
+    const elapse = () => clock.tickAsync(20);
+
+    beforeEach(async () => {
+        clock = sinon.useFakeTimers();
         service = new DecorationsServiceImpl();
         provider = new TestDecorationsProvider();
         service.registerDecorationsProvider(provider);
 
-        const container = new Container();
-        container.bind(DecorationsService).toConstantValue(service);
-        container.bind(ColorRegistry).toSelf().inSingletonScope();
-        container.bind(FileTreeDecoratorAdapter).toSelf().inSingletonScope();
-        adapter = container.get(FileTreeDecoratorAdapter);
+        adapter = createAdapter(service);
+
+        // registering a provider announces an unspecified change; let it settle
+        await elapse();
 
         tree = createTree(fileUris);
     });
 
     afterEach(() => {
         service.dispose();
+        clock.restore();
     });
 
     it('fetches decorations on demand for resources never mentioned in a change event', async () => {
@@ -110,7 +137,7 @@ describe('FileTreeDecoratorAdapter', () => {
 
         // simulates a render: nothing decorated yet, but fetches are triggered
         expect(await adapter.decorations(tree)).to.have.lengthOf(0);
-        await sleep(20);
+        await elapse();
 
         const decorations = await adapter.decorations(tree);
         for (const uri of fileUris) {
@@ -120,38 +147,167 @@ describe('FileTreeDecoratorAdapter', () => {
 
     it('does not re-query the provider for undecorated resources on repeated renders', async () => {
         await adapter.decorations(tree);
-        await sleep(20);
+        await elapse();
         const queriesAfterFirstRender = provider.queried.length;
 
         await adapter.decorations(tree);
         await adapter.decorations(tree);
-        await sleep(20);
+        await elapse();
 
         expect(provider.queried.length).to.equal(queriesAfterFirstRender);
     });
 
     it('does not query the decorations service for undecorated resources on repeated renders', async () => {
-        const originalGetDecoration = service.getDecoration.bind(service);
-        let queries = 0;
-        service.getDecoration = (uri, includeChildren) => {
-            queries++;
-            return originalGetDecoration(uri, includeChildren);
-        };
+        const queried = recordServiceQueries(service);
         await adapter.decorations(tree);
-        await sleep(20);
-        const queriesAfterFirstRender = queries;
+        await elapse();
+        const queriesAfterFirstRender = queried.length;
 
         await adapter.decorations(tree);
         await adapter.decorations(tree);
 
-        expect(queries).to.equal(queriesAfterFirstRender);
+        expect(queried.length).to.equal(queriesAfterFirstRender);
+    });
+
+    it('does not re-query undecorated resources on a selective change event', async () => {
+        const [decorated] = fileUris;
+        provider.decorations.set(decorated, { letter: 'M' });
+        await adapter.decorations(tree);
+        await elapse();
+        await adapter.decorations(tree);
+
+        const queried = recordServiceQueries(service);
+        provider.decorations.set(decorated, { letter: 'D' });
+        provider.fireDidChange([new URI(decorated)]);
+        await elapse();
+        // the event enumerates what changed, so only that resource is re-queried ...
+        expect(queried).to.deep.equal([decorated]);
+
+        // ... and the render it triggers serves the other resources from the memo
+        await adapter.decorations(tree);
+        expect(queried).to.deep.equal([decorated]);
+
+        queried.length = 0;
+        provider.decorations.delete(decorated);
+        provider.fireDidChange([new URI(decorated)]);
+        await elapse();
+        expect((await adapter.decorations(tree)).has(decorated)).to.equal(false);
+        expect(queried).to.deep.equal([decorated]);
+    });
+
+    it('treats a plain Map from an older decoration service as an unspecified change', async () => {
+        const emitter = new Emitter<Map<string, Decoration>>();
+        let decorations: Decoration[] = [];
+        const legacyAdapter = createAdapter({
+            onDidChangeDecorations: emitter.event,
+            registerDecorationsProvider: () => Disposable.NULL,
+            getDecoration: () => decorations
+        });
+        expect(await legacyAdapter.decorations(tree)).to.have.lengthOf(0);
+
+        decorations = [{ letter: 'A' }];
+        emitter.fire(new Map());
+        expect(await legacyAdapter.decorations(tree)).to.have.lengthOf(fileUris.length);
+        emitter.dispose();
+    });
+
+    it('retries failed lookups on the next change without re-querying other cached misses', async () => {
+        const [failed, changed] = fileUris;
+        const invalidated = sinon.spy();
+        adapter.onDidChangeDecorations(invalidated);
+        provider.failOnce.add(failed);
+        provider.decorations.set(failed, { letter: 'A' });
+        await adapter.decorations(tree);
+        await elapse();
+        expect(invalidated.called).to.equal(false);
+        expect(await adapter.decorations(tree)).to.have.lengthOf(0);
+
+        const queried = recordServiceQueries(service);
+        provider.decorations.set(changed, { letter: 'M' });
+        provider.fireDidChange([new URI(changed)]);
+        await elapse();
+        await adapter.decorations(tree);
+        expect(queried).to.deep.equal([changed, failed]);
+        await elapse();
+        expect((await adapter.decorations(tree)).has(failed)).to.equal(true);
+    });
+
+    it('does not memoize a lookup that throws synchronously', async () => {
+        const [failed, changed] = fileUris;
+        const provide = provider.provideDecorations.bind(provider);
+        const request = sinon.stub(provider, 'provideDecorations').callsFake(provide);
+        request.onFirstCall().throws(new Error('Decoration request failed'));
+        expect(() => adapter.decorations(tree)).to.throw('Decoration request failed');
+
+        provider.decorations.set(failed, { letter: 'A' });
+        provider.decorations.set(changed, { letter: 'M' });
+        provider.fireDidChange([new URI(changed)]);
+        await elapse();
+        await adapter.decorations(tree);
+        await elapse();
+        expect((await adapter.decorations(tree)).has(failed)).to.equal(true);
+    });
+
+    it('shows a bubbled badge for an unloaded child updated during provider registration', async () => {
+        const folder = 'file:///project/folder';
+        const child = new URI(`${folder}/child.ts`);
+        const collapsedTree = createTree([folder]);
+        expect(await adapter.decorations(collapsedTree)).to.have.lengthOf(0);
+        await elapse();
+
+        provider.decorations.set(child.toString(), { letter: 'M', bubble: true });
+        provider.fireDidChange([child]);
+        service.registerDecorationsProvider(new TestDecorationsProvider());
+        await elapse();
+
+        expect((await adapter.decorations(collapsedTree)).get(folder)?.tailDecorations?.[0]).to.deep.include({ icon: 'circle' });
+    });
+
+    it('re-queries undecorated resources on a flush event', async () => {
+        await adapter.decorations(tree);
+        await elapse();
+        await adapter.decorations(tree);
+
+        const queried = recordServiceQueries(service);
+        provider.fireDidChange(undefined);
+        await elapse();
+
+        // a flush does not enumerate what changed, so the memo of undecorated
+        // resources is dropped and the next render queries all of them again
+        await adapter.decorations(tree);
+        expect(queried).to.have.members(fileUris);
+    });
+
+    it('re-queries undecorated resources when a provider is registered', async () => {
+        await adapter.decorations(tree);
+        await elapse();
+        await adapter.decorations(tree);
+
+        const queried = recordServiceQueries(service);
+        const late = new TestDecorationsProvider();
+        late.decorations.set(fileUris[0], { letter: 'L' });
+        const registration = service.registerDecorationsProvider(late);
+        await elapse();
+
+        // the registration flushes, so the memo of undecorated resources is dropped ...
+        await adapter.decorations(tree);
+        expect(queried).to.have.members(fileUris);
+
+        // ... and the decoration of the new provider becomes visible
+        await elapse();
+        const decorations = await adapter.decorations(tree);
+        expect(decorations.has(fileUris[0])).to.equal(true);
+
+        registration.dispose();
+        await elapse();
+        expect((await adapter.decorations(tree)).has(fileUris[0])).to.equal(false);
     });
 
     it('recovers decorations of resources cached as undecorated after a flush event', async () => {
         // resources are queried before the provider has any data, e.g. before
         // the initial git status is computed
         await adapter.decorations(tree);
-        await sleep(20);
+        await elapse();
         expect(await adapter.decorations(tree)).to.have.lengthOf(0);
 
         // data becomes available, but the change event exceeds the plugin-ext
@@ -164,12 +320,12 @@ describe('FileTreeDecoratorAdapter', () => {
             treeInvalidated = true;
         });
         provider.fireDidChange(undefined);
-        await sleep(20);
+        await elapse();
         expect(treeInvalidated, 'flush must invalidate the tree decorations').to.equal(true);
 
         // the invalidation makes the tree render, which re-fetches on demand ...
         await adapter.decorations(tree);
-        await sleep(20);
+        await elapse();
 
         // ... and the next render shows every decoration
         const decorations = await adapter.decorations(tree);

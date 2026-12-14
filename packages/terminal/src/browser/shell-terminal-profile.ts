@@ -28,8 +28,13 @@ export class ShellTerminalProfile implements TerminalProfile {
     constructor(protected readonly terminalService: TerminalService, protected readonly options: TerminalWidgetOptions, readonly label?: string) { }
 
     async start(options?: TerminalProfileStartOptions): Promise<TerminalWidget> {
-        const widget = await this.terminalService.newTerminal({ ...this.options, ...options });
-        widget.start();
+        const { startWhenShown, ...widgetOptions } = options ?? {};
+        const widget = await this.terminalService.newTerminal({ ...this.options, ...widgetOptions });
+        if (startWhenShown) {
+            widget.startWhenShown();
+        } else {
+            widget.start();
+        }
         return widget;
     }
 

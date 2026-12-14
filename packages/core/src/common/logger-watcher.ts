@@ -34,15 +34,25 @@ export class LoggerWatcher {
         };
     }
 
-    protected onLogLevelChangedEmitter = new Emitter<ILogLevelChangedEvent>();
+    protected onLogLevelChangedEmitter = this.createLoggerEmitter<ILogLevelChangedEvent>();
 
     get onLogLevelChanged(): Event<ILogLevelChangedEvent> {
         return this.onLogLevelChangedEmitter.event;
     }
 
-    protected onLogConfigChangedEmitter = new Emitter<void>();
+    protected onLogConfigChangedEmitter = this.createLoggerEmitter<void>();
 
     get onLogConfigChanged(): Event<void> {
         return this.onLogConfigChangedEmitter.event;
+    }
+
+    /**
+     * Every logger listens to the watcher events for the lifetime of the application, one logger per name.
+     * The listener count grows with the number of named loggers rather than over time, so the leak warning is disabled.
+     */
+    protected createLoggerEmitter<T>(): Emitter<T> {
+        const emitter = new Emitter<T>();
+        Event.setMaxListeners(emitter.event, 0);
+        return emitter;
     }
 }

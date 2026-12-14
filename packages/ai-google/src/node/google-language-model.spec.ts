@@ -20,7 +20,7 @@ import { ILogger } from '@theia/core';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { LanguageModelRequest, LanguageModelTextResponse, ReasoningApi, ReasoningSupport, ToolCallExecutor, ToolCallExecutorImpl } from '@theia/ai-core';
 import type { GoogleGenAI } from '@google/genai';
-import { GoogleModel, GoogleModelParams } from './google-language-model.js';
+import { GoogleModel, GoogleModelParams, transformToGeminiMessages } from './google-language-model.js';
 
 const GEMINI_REASONING_SUPPORT: ReasoningSupport = {
     supportedLevels: ['off', 'minimal', 'low', 'medium', 'high', 'auto'],
@@ -154,5 +154,33 @@ describe('GoogleModel non-streaming requests', () => {
             agentId: 'test', sessionId: 'session', requestId: 'req'
         });
         expect((response as LanguageModelTextResponse).text).to.equal('Answer');
+    });
+});
+
+describe('GoogleModel tool result images', () => {
+    it('should attach image data to the function response', () => {
+        const { contents } = transformToGeminiMessages([{
+            actor: 'user',
+            type: 'tool_result',
+            tool_use_id: 'call_image',
+            name: 'getImage',
+            content: {
+                content: [
+                    { type: 'text', text: 'generated image' },
+                    { type: 'image', base64data: 'aGVsbG8=', mimeType: 'image/png' }
+                ]
+            }
+        }]);
+
+        expect(contents).to.deep.equal([{
+            role: 'user',
+            parts: [{
+                functionResponse: {
+                    name: 'getImage',
+                    response: { result: 'generated image\n[image attached]' },
+                    parts: [{ inlineData: { data: 'aGVsbG8=', mimeType: 'image/png' } }]
+                }
+            }]
+        }]);
     });
 });

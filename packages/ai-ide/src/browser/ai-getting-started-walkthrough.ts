@@ -27,7 +27,7 @@ import { WalkthroughDefinition, WalkthroughStepDefinition } from '@theia/getting
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { WorkspaceCommands } from '@theia/workspace/lib/browser/workspace-commands';
 import { AI_SET_DEFAULT_CHAT_AGENT } from './ai-getting-started-commands.js';
-import { OPEN_AI_CONFIG_VIEW, OPEN_AI_CONFIG_VIEW_TOOLS } from './ai-configuration/ai-configuration-view-contribution.js';
+import { OPEN_AI_CONFIG_VIEW_TO_SIDE } from './ai-configuration/ai-configuration-view-contribution.js';
 import {
     AI_CHAT_USED_CONTEXT_KEY,
     AI_DEFAULT_AGENT_CONTEXT_KEY,
@@ -67,9 +67,9 @@ export class AiGettingStartedWalkthroughProvider implements WalkthroughProvider 
         return FrontendApplicationConfigProvider.get().applicationName;
     }
 
-    /** Deep-links into the AI Configuration view, which takes a category id or an `ai-features.*` preference id. */
+    /** Deep-links into the AI Configuration view beside the walkthrough; takes a category id or an `ai-features.*` preference id. */
     protected aiConfiguration(target?: string): string {
-        return `command:${OPEN_AI_CONFIG_VIEW.id}${target ? `?${target}` : ''}`;
+        return `command:${OPEN_AI_CONFIG_VIEW_TO_SIDE.id}${target ? `?${target}` : ''}`;
     }
 
     protected createWalkthrough(): WalkthroughDefinition {
@@ -82,6 +82,7 @@ export class AiGettingStartedWalkthroughProvider implements WalkthroughProvider 
                 this.createAiSupportStep(),
                 this.createEnableStep(),
                 this.createModelStep(),
+                this.createModelAliasesStep(),
                 this.createAgentStep(),
                 this.createFirstQuestionStep(),
                 this.createToolConfirmationStep(),
@@ -151,6 +152,20 @@ Some agents bring their own model, for example Claude Code, and work without a p
         };
     }
 
+    protected createModelAliasesStep(): WalkthroughStepDefinition {
+        const modelsUrl = this.aiConfiguration(AiConfigurationCategoryId.MODEL_ALIASES);
+        return {
+            id: 'model-aliases',
+            title: nls.localize('theia/ai/ide/walkthrough/modelAliases/title', 'Set up model aliases'),
+            description: nls.localize('theia/ai/ide/walkthrough/modelAliases/description', `
+Agents request models by role, for example *default/code*.
+
+[Open the Model Aliases page]({0}) to choose which model each role uses.
+`, modelsUrl).trim(),
+            completionEvents: [`onLink:${modelsUrl}`]
+        };
+    }
+
     protected createAgentStep(): WalkthroughStepDefinition {
         const intro = nls.localize('theia/ai/ide/walkthrough/chooseAgent/intro', `
 Every chat request goes to an agent, and one of them answers whenever you do not name one yourself.
@@ -206,6 +221,7 @@ The chat remembers your sessions, so you can pick a conversation up later.
     }
 
     protected createToolConfirmationStep(): WalkthroughStepDefinition {
+        const toolsUrl = this.aiConfiguration(AiConfigurationCategoryId.TOOLS);
         return {
             id: 'tool-confirmation',
             title: nls.localize('theia/ai/ide/walkthrough/toolConfirmation/title', 'Stay in control of what agents do'),
@@ -215,10 +231,10 @@ Agents act on your workspace through tools: they read files, run terminal comman
 Every tool call asks for your confirmation first. In the [Tools]({0}) page you can change that default or pre-approve the tools you trust.
 
 AI features stay off entirely while a workspace is not trusted. [Manage workspace trust]({1}) to decide per project.
-`, `command:${OPEN_AI_CONFIG_VIEW_TOOLS.id}`, `command:${WorkspaceCommands.MANAGE_WORKSPACE_TRUST.id}`).trim(),
+`, toolsUrl, `command:${WorkspaceCommands.MANAGE_WORKSPACE_TRUST.id}`).trim(),
             completionEvents: [
                 `onContext:${AI_TOOL_CONFIRMATION_CONFIGURED_CONTEXT_KEY}`,
-                `onLink:command:${OPEN_AI_CONFIG_VIEW_TOOLS.id}`
+                `onLink:${toolsUrl}`
             ]
         };
     }

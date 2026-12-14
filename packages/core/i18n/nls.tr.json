@@ -2,6 +2,7 @@
   "ai-chat-ui.show-settings": "AI Ayarlarını Göster",
   "ai.executePlanWithCoder": "Coder ile Mevcut Planı Yürüt",
   "aiConfiguration:open": "AI Yapılandırması görünümünü aç",
+  "aiConfiguration:openToSide": "Yan taraftaki AI Yapılandırma görünümünü açın",
   "aiConfiguration:openTools": "AI Araçları Yapılandırmasını Aç",
   "aiHistory:clear": "AI Geçmişi: Geçmişi Temizle",
   "aiHistory:open": "Açık AI Geçmişi görünümü",
@@ -210,6 +211,7 @@
           "generic": "AI sağlayıcısına ulaşılamadı. İnternet bağlantınızı, yapılandırılmış uç nokta URL'sini ve proxy veya güvenlik duvarı ayarlarınızı kontrol edin.",
           "refused": "AI sağlayıcı uç noktası tarafından bağlantı reddedildi. Ana bilgisayarı ve bağlantı noktasını kontrol edin ve herhangi bir yerel model sunucusunun (örn. Ollama) çalışır durumda olup olmadığını doğrulayın.",
           "reset": "AI sağlayıcısına olan bağlantı, yanıt alınmadan önce sıfırlandı. Bu durum genellikle geçicidir — lütfen tekrar deneyin.",
+          "responseTimeout": "AI sağlayıcısı zamanında yanıt vermedi. Yerel bir model sunucusu (örn. Ollama) için, sağlayıcı ayarlarından istek zaman aşımını artırın.",
           "timeout": "AI sağlayıcısına bağlantı zaman aşımına uğradı. Ağ, VPN veya proxy ayarlarınızı kontrol edin.",
           "tls": "AI sağlayıcısının uç noktasının TLS sertifikası doğrulanamadı. Özel veya kendi kendine imzalanmış bir uç nokta kullanıyorsanız, sertifikasını veya proxy yapılandırmasını kontrol edin.",
           "unreachable": "AI sağlayıcısının ana bilgisayarına erişilemiyor. Ağ bağlantınızı, VPN veya proxy ayarlarınızı kontrol edin."
@@ -233,6 +235,7 @@
           "description": "Ajan sabitlemeyi etkinleştirerek, belirtilen sohbet ajanını istemlerde otomatik olarak aktif tutun ve tekrar tekrar belirtme ihtiyacını azaltın. Ajanları istediğiniz zaman manuel olarak sabitleyebilir veya değiştirebilirsiniz."
         },
         "revertSuggestion": "Öneriyi geri al",
+        "saveLeftUnsavedChanges": "{0} kaydedilemedi: düzenleyicide hâlâ kaydedilmemiş değişiklikler var.",
         "sessionStorageScope": {
           "description": "Sohbet oturumlarını ayrı çalışma alanı depolarında mı yoksa tek bir genel depoda mı saklayacağınızı seçin. Açık bir çalışma alanı yoksa, oturumlar genel depolamaya geri döner.",
           "global": "Sohbet oturumlarını, tüm çalışma alanlarında paylaşılan tek bir depoda saklayın.",
@@ -260,6 +263,20 @@
           "denialReason": "{0} saniye sonra onay zaman aşımına uğradı",
           "description": "Araç onay iletişim kutuları için saniye cinsinden zaman aşımı süresi. Pozitif bir değere ayarlandığında, araç onayları belirtilen süre sonunda otomatik olarak reddedilir. Devre dışı bırakmak için 0 olarak ayarlayın (varsayılan)."
         },
+        "toolLoopGuard": {
+          "enabled": {
+            "description": "Bir sohbet temsilcisinin aynı argümanlarla aynı aracı tekrar tekrar çağırıp aynı hatayı aldığını algılar. Etkinleştirildiğinde, Theia önce döngüyü kırmak için izlenen dosya durumunun yenilenmesini zorlar, ardından devam etmek isteyip istemediğinizi sorar ve son olarak aynı hata hala devam ediyorsa isteği başarısız olarak değerlendirir."
+          },
+          "failThreshold": {
+            "description": "Yenileme işlemiyle döngünün kırılamayacağı varsayımıyla, Theia'nın isteği reddetmesine neden olan ardışık aynı araç çağrısı hatalarının sayısı. Yenileme eşiğinden büyük olmalıdır. Yalnızca araç çağrısı döngü koruması etkinleştirildiğinde geçerlidir."
+          },
+          "promptThreshold": {
+            "description": "Theia'nın, ajanın denemeye devam edip etmemesi gerektiğini size sormasından önce arka arkaya meydana gelen aynı araç çağrısı hatalarının sayısı. Devam etmeyi veya durdurmayı seçebilir ve bu kararı oturumun geri kalanı boyunca veya kalıcı olarak kaydedebilirsiniz. Asla uyarı gösterilmemesi için 0 olarak ayarlayın. Yenileme eşiğinden büyük ve hata eşiğinden küçük olmalıdır. Yalnızca araç çağrısı döngü koruması etkinleştirildiğinde geçerlidir."
+          },
+          "refreshThreshold": {
+            "description": "Theia'nın döngüyü kırmak için izlenen dosya durumunun yenilenmesini zorladığı, ardışık olarak meydana gelen aynı araç çağrısı hatalarının sayısı. Yalnızca araç çağrısı döngü koruması etkinleştirildiğinde geçerlidir."
+          }
+        },
         "universal": {
           "description": "Bu ajan, genel programlama ve yazılım geliştirme sorularına kısa ve doğru cevaplar vererek yazılım geliştiricilere yardımcı olmak için tasarlanmıştır. Ayrıca, kullanıcının sorabileceği genel sorular için de yedek çözümdür. Evrensel ajan şu anda varsayılan olarak herhangi bir bağlama sahip değildir, yani mevcut kullanıcı bağlamına veya çalışma alanına erişemez."
         },
@@ -285,8 +302,7 @@
           "ai": "AI",
           "generating": "Oluşturma",
           "noRenderer": "Hata: Renderer bulunamadı",
-          "scrollToBottom": "En son mesaja atla",
-          "you": "Siz"
+          "scrollToBottom": "En son mesaja atla"
         },
         "chatInput": {
           "clearHistory": "Giriş İstem Geçmişini Temizle",
@@ -442,7 +458,16 @@
           "deny-with-reason": "Sebep göstererek reddet...",
           "denyLatest": "En Son Araç Onayını Reddet",
           "executionDenied": "Araç yürütme reddedildi",
-          "header": "Aracın Çalıştırılmasını Onayla"
+          "header": "Aracın Çalıştırılmasını Onayla",
+          "loopguard": {
+            "continue-forever": "Devam et, bir daha sorma",
+            "continue-session": "Devam et, bu sohbette bir daha sorma",
+            "header": "Olası döngü tespit edildi",
+            "message": "Aracı, aynı başarısız araç çağrısını tekrar edip duruyor gibi görünüyor. Denemeye devam etmek istiyor musunuz?",
+            "messageDetailed": "Aracı, aynı argümanlarla \"{0}\" işlevini çağırdı ve {1} kez üst üste aynı hatayı aldı. Denemeye devam etmek ister misiniz?",
+            "stop-forever": "Durdur, bir daha sorma",
+            "stop-session": "Dur, bu sohbeti bir daha sorma"
+          }
         },
         "unableToSummarizeCurrentSession": "Mevcut oturumu özetleyemiyorum. Özetleme aracısının devre dışı bırakılmadığını lütfen kontrol edin.",
         "unknown-part-renderer": {
@@ -455,8 +480,12 @@
         "yourMessage": "Mesajınız"
       },
       "chatgpt": {
+        "authenticationMode": {
+          "description": "Eski Codex kimlik doğrulamasını veya resmi OpenAI OSS jeton paylaşımını seçin. Aynı anda yalnızca bir hesap oturum açabilir. Mod değiştirildiğinde oturum kapatılır, bekleyen oturum açma işlemleri iptal edilir ve istekler geçersiz hale gelir; arka uçtaki tüm ön uçlar seçilen modu paylaşır."
+        },
+        "callbackPrompt": "Tarayıcınızdan, istemci kimliği de dahil olmak üzere tam yönlendirme URL'sini yapıştırın",
         "category": "ChatGPT",
-        "codePrompt": "Tarayıcınızdan yetkilendirme kodunu veya tam yönlendirme URL'sini yapıştırın",
+        "codexCallbackPrompt": "Tarayıcınızdan yetkilendirme kodunu veya yönlendirme URL'sini yapıştırın",
         "commands": {
           "signIn": "Giriş yap",
           "signOut": "Oturumu kapat"
@@ -470,26 +499,31 @@
         "compactionTokenThreshold": {
           "description": "ChatGPT modelleri için sunucu tarafı sıkıştırma işlemine ilişkin genel giriş belirteci eşiğini geçersiz kılın. Ayar yapılmadığında, genel ayar veya sağlayıcının varsayılan ayarı geçerlidir. Ayar yapıldığında, değer en az 50.000 belirteç olmalıdır."
         },
+        "connected": "ChatGPT'ye bağlıdır. İstekler, ChatGPT aboneliğinizi kullanır.",
+        "connectedAs": "{0} olarak ChatGPT'ye bağlandınız. İstekler, ChatGPT aboneliğinizi kullanır.",
         "discovery": {
+          "enableSharing": "ChatGPT'ye bağlısınız, ancak jeton paylaşımı etkinleştirilmemiştir. Bu hesap için etkinleştirmek üzere yeniden bağlanın.",
           "overridden": "Model listesi manuel olarak yapılandırılır. ChatGPT planınızın izin verdiği modelleri sunmak için listeyi temizleyin.",
+          "sharingDisabled": "Jeton paylaşımı devre dışı",
           "signedOut": "ChatGPT'ye giriş yapılmadı. ChatGPT planınızın modellerini kullanmak için giriş yapın."
         },
         "enabled": {
           "mdDescription": "ChatGPT sağlayıcısını etkinleştirin. Etkinleştirildiğinde, kimlik doğrulama için bir durum çubuğu girişi görünür ve ChatGPT aboneliğinizden kullanılabilir modeller tespit edilir."
         },
-        "enterCode": "Kodu manuel olarak girin",
+        "enterCallback": "Geri arama URL'sini yapıştır",
         "models": {
           "mdDescription": "ChatGPT aboneliğiniz aracılığıyla sunulacak modeller. Bu modeller yalnızca oturum açtığınızda kullanılabilir. ChatGPT planınızın gerçekten sağladığı modelleri sunmak için bu alanı boş bırakın; bu modeller, oturum açtığınızda sorgulanır.",
           "signIn": "ChatGPT ile oturum açın"
         },
+        "sharingRequired": "ChatGPT'ye bağlı, ancak jeton paylaşımı etkinleştirilmemiştir. Etkinleştirmek için tekrar oturum açın.",
         "signInFailed": "ChatGPT oturum açma işlemi başarısız oldu: {0}",
         "signOutConfirm": "ChatGPT'den çıkış yapmak istediğinizden emin misiniz?",
         "signOutTitle": "ChatGPT'den çıkış yap",
-        "signedIn": "ChatGPT'ye giriş yapıldı.",
-        "signedInAs": "{0} olarak ChatGPT'ye giriş yapıldı.",
         "statusBar": {
-          "signedIn": "{0} olarak ChatGPT'ye giriş yaptınız. Çıkmak için tıklayın.",
-          "signedOut": "ChatGPT'ye giriş yapılmadı. Giriş yapmak için tıklayın."
+          "connected": "{0} olarak ChatGPT'ye bağlandınız. İstekler, ChatGPT aboneliğinizi kullanır. Çıkmak için tıklayın.",
+          "enableSharing": "{0} olarak bağlandınız, ancak jeton paylaşımı etkin değil. Yeniden bağlanmak için tıklayın.",
+          "sharingDisabled": "Jeton paylaşımı devre dışı",
+          "signedOut": "ChatGPT'ye bağlı değil. Oturum açmak için tıklayın."
         },
         "waiting": "Tarayıcınızda ChatGPT oturum açma işlemini tamamlayın."
       },
@@ -1118,6 +1152,7 @@
             "placeholder": "agents/<id>/agent.md dosyasının oluşturulacağı konumu seçin",
             "title": "Yeni özel ajanın konumunu seçin"
           },
+          "defaultAgentTag": "Sohbette herhangi bir temsilci belirtilmediğinde verilen yanıtlar. Bunu {0} ayarıyla değiştirebilirsiniz.",
           "defaultChatAgent": "Varsayılan Sohbet Temsilcisi",
           "defaultChatAgentNone": "Yerleşik varsayılan",
           "defaultChatAgentNoneDescription": "Belirli bir varsayılan ayar yoktur; Theia, varsayılan Sohbet Aracısını seçer.",
@@ -1447,6 +1482,9 @@
           "slashCommandsGroupDescription": "Sohbet penceresinde /name yazarak çağırabileceğiniz ve bir veya daha fazla temsilci tarafından kullanılabilen komut istemi parçaları.",
           "slashCommandsSectionHeader": "Slash Komutları"
         },
+        "theiaAgent": {
+          "description": "Proje talimatlarını izleyen, ilgili becerileri yükleyen ve gerektiğinde uzmanlara görevleri devreden genel amaçlı bir düzenleme aracısı."
+        },
         "toolConfirmationOverrides": {
           "stripTooltip": "Bu oturum için bir veya daha fazla AI aracı, komut satırı bayrakları aracılığıyla otomatik olarak onaylanmıştır.",
           "title": "AI Aracı Onay Geçersiz Kılmaları"
@@ -1506,7 +1544,6 @@
         "variableConfiguration": {
           "argCountPlural": "{0} argümanlar",
           "argCountSingular": "1 argüman",
-          "argEnum": "Aşağıdakilerden biri: {0}",
           "contextGroup": "Bağlam Değişkenleri",
           "contextGroupDescription": "Komut isteminde {0} adıyla referans verilir ve ayrıca ajanın ve araçlarının inceleyebileceği bir bağlam olarak bir isteğe eklenebilir.",
           "copyVariableName": "Değişken adını kopyala",
@@ -1520,7 +1557,6 @@
           "required": "gerekli",
           "usedByAgents": "Ajanlar tarafından kullanılır."
         },
-        "waitingForInput": "Girişinizi bekliyoruz",
         "walkthrough": {
           "aiSupport": {
             "description": "\n{0}\nAI desteği ile birlikte gelir: projeniz hakkında uzman temsilcilerle sohbet edin, kodları değiştirmelerine ve görevleri yürütmelerine izin verin, yazarken kod tamamlama özelliğinden yararlanın ve terminalde yardım alın.\n\nBu özellikler varsayılan olarak devre dışıdır; böylece kendi takdirinize göre bu özellikleri etkinleştirebilirsiniz.\n\nEtkinleştirildikten sonra, erişim izni verdiğiniz dil modellerine sürekli istekler gönderebilirler. Bu durum, yakından takip etmeniz gereken maliyetlere yol açabilir.\n\n[Belgeleri okuyun]({1}\n).\n\nGeri bildirimlerinizi, katkılarınızı ve sponsorluklarınızı bekliyoruz! Devam eden geliştirme çalışmalarını desteklemek için [GitHub projesini]({2}\n) ziyaret edin. Topluluğumuzun bir parçası olduğunuz için teşekkür ederiz!\n\nTüm bunlar, yapay zeka destekli araçlar ve IDE'ler için bir çerçeve olan ve kararlı bir sürüm olarak yayınlanan Theia AI üzerine inşa edilmiştir. [Çerçeve belgelerini okuyun]({3}\n).\n",
@@ -1547,6 +1583,10 @@
           "goFurther": {
             "description": "Sohbet sadece başlangıç. AI ayrıca yazarken kod tamamlama özelliği sunar ve *Ctrl+I* tuşuyla terminalde size yardımcı olur.\n\n- [Komut istemleri ve beceriler]({0}\n): ajanların çalıştığı talimatları okuyun ve uyarlayın.\n- [MCP sunucuları]({1}\n): {3}\nile birlikte gelen araçların ötesinde araçlar ekleyin.\n- [Token kullanımı]({2}\n): isteklerinizin ne kadar token tükettiğini görün.\n- [Perspektif Değiştir]({5}\n) (deneysel): *AI First* düzeni, sohbeti ana alana taşır; gezgin ve kaynak kontrolü ise sağ tarafta yer alır.\n\nMevcut olduğu durumlarda, AI Geçmişi görünümü modele gerçekte neyin gönderildiğini gösterir.\n\n[Belgelerde]({4}\n) daha fazla bilgi bulabilirsiniz; geri bildirimlerinizi her zaman memnuniyetle bekliyoruz.\n",
             "title": "Daha fazlasını öğrenin"
+          },
+          "modelAliases": {
+            "description": "Ajanlar, rollere göre modeller talep eder; örneğin *default/code*.\n\n[Model Takma Adları sayfasını açın]({0}\n) ve her rolün hangi modeli kullanacağını seçin.\n",
+            "title": "Model takma adlarını ayarlama"
           },
           "title": "AI ile ilk adımlar",
           "toolConfirmation": {
@@ -1798,6 +1838,11 @@
         "stopServerFailed": "\"{0}\" adlı MCP sunucusu durdurulamadı.",
         "typeRemoteOAuth": "Uzak (OAuth)"
       },
+      "ollama": {
+        "requestTimeout": {
+          "description": "Ollama sunucusundan veri gelmesini beklemek için maksimum süre (milisaniye cinsinden). Devre dışı bırakmak için 0 olarak ayarlayın."
+        }
+      },
       "openai": {
         "allowEnvApiKey": {
           "description": "Theia'nın ortamda bulunan bir OpenAI API anahtarını (`OPENAI_API_KEY`) kullanmasına izin verin. Anahtar kullanılmadan önce bunu bir kez onaylamanız istenir; izni iptal etmek için değeri tekrar `false` olarak ayarlayın."
@@ -1950,18 +1995,20 @@
             }
           }
         },
-        "askAi": "AI'ya sor",
+        "askAiTerminal": "Bu komut hakkında AI'ya sorun",
         "askTerminalCommand": "Terminal komutu hakkında soru sor...",
+        "generateCommand": "AI ile Komut Oluştur",
         "hitEnterConfirm": "Onaylamak için Enter tuşuna basın.",
         "howCanIHelp": "Nasıl yardımcı olabilirim?",
         "terminalCommandBlockAIVariable": {
           "description": "Yürütülen bir terminal komutunu ve buna karşılık gelen çıktıyı depolar.",
-          "index": {
-            "description": "Terminal geçmişindeki komut bloğunun dizini. Belirtilmezse varsayılan olarak son komut kullanılır."
-          },
           "quickPick": {
             "placeholder": "Komutları filtrelemek için yazın",
+            "terminalTitle": "Bir terminal seçin",
             "title": "Terminal geçmişinden bir komut ve çıktısını seçin"
+          },
+          "reference": {
+            "description": "Bir terminal ve komut bloğu referansı (<terminalId>/<blockId>) veya eski bir komut geçmişi dizini. Belirtilmezse varsayılan olarak son komut kullanılır."
           }
         },
         "tryAgain": "Tekrar deneyin...",
@@ -1973,6 +2020,7 @@
         "failedToGetTokenUsageData": "Token kullanım verilerini almada hata oluştu: {0}",
         "inputTokens": "Giriş Belirteçleri",
         "label": "Token Kullanımı",
+        "lastUsed": "Son Kullanım",
         "noData": "Henüz token kullanım verisi mevcut değildir.",
         "note": "Token kullanımı, uygulamanın başlangıcından itibaren izlenir ve kalıcı değildir.",
         "outputTokens": "Çıktı Belirteçleri",
@@ -2060,8 +2108,7 @@
       },
       "preferences": {
         "linuxEnvHint": "Linux'ta, uygulamayı masaüstü kısayolundan başlatıyorsanız, değişkenin `~/.profile` dosyasında (sadece `~/.bashrc` dosyasında değil) tanımlandığından emin olun. Ayrıntılar için [belgelere](https://theia-ide.org/docs/user_ai/#setting-api-keys) bakın."
-      },
-      "showChat": "Sohbeti Göster"
+      }
     },
     "ai-editor": {
       "contextMenu": "AI'ya sor",
@@ -2507,6 +2554,7 @@
         "selectPerspective": "Bir perspektif seçin",
         "switchPerspective": "Perspektif Değiştir (Deneysel)"
       },
+      "pinnedTabSizing": "Sabitlenmiş düzenleyici sekmelerinin boyutunu kontrol eder. Sabitlenmiş sekmeler, genellikle sabitleme kaldırılana kadar kapanmaz. Bir sekmeyi sabitlemek, onu sekme çubuğunun başındaki sabitlenmiş grubun sonuna taşır. \"Küçült\" olarak ayarlandığında, sabitlenmiş sekmeler ayrıca kompakt ve sabit bir boyutta gösterilir.",
       "quitMessage": "Kaydedilmemiş değişiklikler kaydedilmeyecektir.",
       "resetWorkbenchLayout": "Çalışma Alanı Düzenini Sıfırla",
       "searchbox": {
@@ -2531,6 +2579,7 @@
       "severity": {
         "log": "Günlük"
       },
+      "shellEnvironmentResolutionTimeout": "Uygulama başlatıldığında, oturum açma kabuğunuzun ortamını çözümlemeyi bırakmadan önce geçecek zaman aşımını saniye cinsinden kontrol eder. `PATH` özelliği, terminallerin, görevlerin, hata ayıklama adaptörlerinin ve uzantıların kabuk yapılandırmanızın sağladığı araçları bulmasını sağlar. Uygulamanın bir sonraki başlatılışında yürürlüğe girer.",
       "silentNotifications": "Bildirim açılır pencerelerinin gösterilip gösterilmeyeceğini kontrol eder.",
       "tabDefaultSize": "Sekmelerin varsayılan boyutunu belirtir.",
       "tabMaximize": "Çift tıklamada sekmeleri maksimize edip etmemeyi kontrol eder.",
@@ -2614,20 +2663,14 @@
       "editor.bracketPairColorization.enabled": "Köşeli parantez çiftlerinin renklendirilmesinin etkin olup olmadığını kontrol eder. Köşeli parantezlerin vurgu renklerini geçersiz kılmak için `#workbench.colorCustomizations#` kullanın.",
       "editor.codeActions.triggerOnFocusChange": "`#files.autoSave#` `afterDelay` olarak ayarlandığında `#editor.codeActionsOnSave#` tetiklemesini etkinleştirin. Pencere ve odak değişiklikleri için tetiklenebilmesi için Code Actions `always` olarak ayarlanmalıdır.",
       "editor.detectIndentation": "Bir dosya açıldığında, dosya içeriğine göre `#editor.tabSize#` ve `#editor.insertSpaces#` özelliklerinin otomatik olarak algılanıp algılanmayacağını kontrol eder.",
+      "editor.hover.enabled2": "`Control` veya `Alt` tuşuna basılı tutulduğunda (bu, `#editor.multiCursorModifier#`'ın zıt değiştirici tuşudur) fare imlecini üzerine getirdiğinizde bilgi balonu görüntülenir.",
       "editor.inlayHints.enabled1": "Inlay ipuçları varsayılan olarak gösterilir ve Ctrl+Alt tuşları basılı tutulduğunda gizlenir.",
       "editor.inlayHints.enabled2": "Inlay ipuçları varsayılan olarak gizlidir ve Ctrl+Alt tuşları basılı tutulduğunda gösterilir.",
       "editor.inlayHints.fontFamily": "Editördeki inlay ipuçlarının yazı tipi ailesini kontrol eder. Boş olarak ayarlandığında, `#editor.fontFamily#` kullanılır.",
       "editor.inlayHints.fontSize": "Editördeki içme ipuçlarının yazı tipi boyutunu kontrol eder. Varsayılan olarak, yapılandırılan değer `5`'ten küçük veya editör yazı tipi boyutundan büyük olduğunda `#editor.fontSize#` kullanılır.",
-      "editor.inlineSuggest.edits.experimental.enabled": "Satır içi önerilerde deneysel düzenlemelerin etkinleştirilip etkinleştirilmeyeceğini kontrol eder.",
-      "editor.inlineSuggest.edits.experimental.onlyShowWhenCloseToCursor": "İmleç önerinin yakınına geldiğinde yalnızca satır içi önerileri gösterip göstermeyeceğini kontrol eder.",
-      "editor.inlineSuggest.edits.experimental.useInterleavedLinesDiff": "Satır içi önerilerde deneysel interleaved lines diff özelliğinin etkinleştirilip etkinleştirilmeyeceğini kontrol eder.",
-      "editor.inlineSuggest.edits.experimental.useMixedLinesDiff": "Satır içi önerilerde deneysel düzenlemelerin etkinleştirilip etkinleştirilmeyeceğini kontrol eder.",
       "editor.insertSpaces": "Tab tuşuna basıldığında boşluk ekleyin. Bu ayar, #editor.detectIndentation# açık olduğunda dosya içeriğine göre geçersiz kılınır.",
-      "editor.multiCursorPaste": {
-        "description": "Yapıştırılan metnin satır sayısı imlecin konumundaki satır sayısıyla eşleştiğinde yapıştırma işlemini kontrol eder.",
-        "spread": "Her imleç hareketi, metnin tek bir satırını yapıştırır."
-      },
       "editor.quickSuggestions": "Yazarken önerilerin otomatik olarak gösterilip gösterilmeyeceğini kontrol eder. Bu, yorumlar, dizeler ve diğer kodlar yazarken kontrol edilebilir. Hızlı öneri, hayalet metin olarak veya öneri widget'ı ile gösterilecek şekilde yapılandırılabilir. Ayrıca, önerilerin özel karakterlerle tetiklenip tetiklenmeyeceğini kontrol eden `#editor.suggestOnTriggerCharacters#` ayarını da unutmayın.",
+      "editor.suggest.selectionMode": "Widget görüntülendiğinde bir önerinin seçili olup olmayacağını kontrol eder. Bunun yalnızca otomatik olarak tetiklenen öneriler için (`#editor.quickSuggestions#` ve `#editor.suggestOnTriggerCharacters#`) geçerli olduğunu ve örneğin `Ctrl+Space` tuşlarıyla açıkça çağrıldığında bir önerinin her zaman seçili olacağını unutmayın.",
       "editor.suggestFontSize": "Öneri widget'ı için yazı tipi boyutu. `0` olarak ayarlandığında, `#editor.fontSize#` değeri kullanılır.",
       "editor.suggestLineHeight": "Öneri widget'ının satır yüksekliği. `0` olarak ayarlandığında, `#editor.lineHeight#` değeri kullanılır. Minimum değer 8'dir.",
       "editor.tabSize": "Bir sekmenin eşdeğer olduğu boşluk sayısı. Bu ayar, `#editor.detectIndentation#` açık olduğunda dosya içeriğine göre geçersiz kılınır.",
@@ -2930,6 +2973,8 @@
         "workspace-functions": "Çalışma Alanı İşlevleri"
       },
       "hostedPlugin": "Barındırılan Eklenti",
+      "restrictedSettings": "Kısıtlı Mod'da uygulanmayan çalışma alanı ayarları",
+      "saveFailed": "{0} kaydedilemedi.",
       "sessionOverride": {
         "suffix": "Oturum tarafından geçersiz kılınır",
         "suffixTooltip": "Bu tercihin, --session-preference komutuyla ayarlanan bir oturum değeri vardır. Burada düzenleme yapıldığında, bu oturumun geri kalanı için oturum geçersiz kılma ayarı silinir."
@@ -2940,7 +2985,8 @@
         "tooltipChangeNote": "Bunlardan herhangi birini düzenlemek, bu çalıştırma için oturum geçersiz kılma ayarını siler. Bir sonraki başlatmadan itibaren kaydedilen değerleri kullanmak için, --session-preference argümanları olmadan yeniden başlatın.",
         "tooltipHeader": "Bu ayarlar bu oturum için geçersiz kılınmıştır"
       },
-      "toolbar": "Araç çubuğu"
+      "toolbar": "Araç çubuğu",
+      "writeFailed": "{0} dosyasına ayarlar yazılmadı."
     },
     "property-view": {
       "lastModified": "Son değiştirilme tarihi",
@@ -3020,6 +3066,8 @@
         "resetConfirmationTitle": "Bu düzenleyicide birleştirme sonucunu gerçekten sıfırlamak istiyor musunuz?"
       },
       "multiDiffEditor": {
+        "goToNextFile": "Sonraki Dosyaya Git",
+        "goToPreviousFile": "Önceki Dosyaya Git",
         "loadFailed": "Fark yükleme başarısız: {0}"
       },
       "noChanges": "Değiştirilen dosya yok.",
@@ -3080,13 +3128,20 @@
       "taskIdLabel": "#{0}",
       "taskRestricted": "Kısıtlı Modda görev yürütme devre dışıdır.",
       "taskTerminatedBySignal": "\"{0}\" görevi, {1} sinyaliyle sonlandırıldı.",
-      "terminalWillBeReusedByTasks": "Terminal, görevler tarafından yeniden kullanılacaktır."
+      "terminalWillBeReusedByTasks": "Terminal, görevler tarafından yeniden kullanılacaktır.",
+      "variables": {
+        "defaultBuildTask": {
+          "description": "Varsayılan derleme görevinin adı"
+        }
+      }
     },
     "telemetry": {
       "filters": "Her bir telemetri alıcısına gönderilen konu kalıplarını sınırlayın. Girişlerin eksik bırakılması, alıcının tüm ilgi alanlarına izin verir; boş diziler ise bir alıcıyı devre dışı bırakır."
     },
     "terminal": {
+      "blockActions": "Terminal Bloğu İşlemleri",
       "defaultProfile": "{0}'da kullanılan varsayılan profil",
+      "enableCommandBlockActions": "Terminalde komut bloğu eylemlerini etkinleştirin. Her komut bloğuna bir eylem düğmesi eklenir. Bu düğmenin menüsü, komutu veya çıktıyı kopyalar, bloğun en üstüne veya en altına kaydırır ya da AI özellikleri etkinse blok hakkında AI'ya soru sorar. Değişiklikler, yalnızca bu ayar değiştirildikten sonra yürütülen komutlar için geçerlidir. Yalnızca {0} etkinleştirildiğinde çalışır.",
       "enableCommandHistory": "Shell enjeksiyonunu kullanarak terminal komutlarını ve çıktılarını ayrı ayrı izleyin. Bu, kullanıcı arayüzünde komutları görsel olarak ayırt etme ve AI ajanlarına terminallere daha yapılandırılmış erişim sağlama gibi kullanım senaryolarını mümkün kılar. Bu ayarın değiştirilmesi, halihazırda açık olan terminalleri etkilemez.\n\n&nbsp;\n\nBu özellik şu anda yalnızca bash veya zsh çalıştıran görev terminalleri ve kullanıcı terminalleri tarafından desteklenmektedir.",
       "enableCommandSeparator": "Terminalde yürütülen komutlar ile bunların çıktıları arasında görsel bir ayırıcı etkinleştirin. Değişiklikler, yalnızca bu ayar değiştirildikten sonra yürütülen komutlar için geçerlidir. Yalnızc{0}i etkinleştirildiğinde çalışır.",
       "enableCopy": "Seçili metni kopyalamak için ctrl-c (macOS'ta cmd-c) tuşlarını etkinleştirin.",
@@ -3100,7 +3155,10 @@
       "profiles": "Yeni bir terminal oluştururken sunulacak profiller. İsteğe bağlı argümanlarla yol özelliğini manuel olarak ayarlayın.\nProfili listeden gizlemek için mevcut profili `null` olarak ayarlayın, örneğin: `\"{0}\": null`.",
       "rendererType": "Terminalin nasıl görüntüleneceğini kontrol eder.",
       "rendererTypeDeprecationMessage": "Renderer türü artık bir seçenek olarak desteklenmemektedir.",
+      "scrollBlockBottom": "Bloğun en altına kaydırın",
+      "scrollBlockTop": "Bloğun Başına Git",
       "selectProfile": "Yeni terminal için bir profil seçin",
+      "selectSplitProfile": "Bölünmüş terminal için bir profil seçin",
       "shell.deprecated": "Bu yöntem artık kullanılmamaktadır. Varsayılan kabuğunuzu yapılandırmak için önerilen yeni yöntem, 'terminal.integrated.profiles.{0}' içinde bir terminal profili oluşturmak ve profil adını 'terminal.integrated.defaultProfile.{0}' içinde varsayılan olarak ayarlamaktır.",
       "shellArgsLinux": "Linux terminalinde kullanılacak komut satırı argümanları.",
       "shellArgsOsx": "macOS terminalinde kullanılacak komut satırı argümanları.",
@@ -3121,7 +3179,6 @@
       "deleteGroup": "Grubu Sil",
       "deletePage": "Sayfayı Sil",
       "deleteTerminal": "Terminali Sil",
-      "label": "Terminaller",
       "maximizeBottomPanel": "Alt Paneli Maksimize Et",
       "minimizeBottomPanel": "Alt Paneli Küçült",
       "openTerminalManager": "Terminal Yöneticisini Aç",
@@ -3171,7 +3228,7 @@
       "confirmDialogMessage": "\"{0}\" uzantısı doğrulanmamıştır ve güvenlik riski oluşturabilir.",
       "confirmDialogTitle": "Yüklemeye devam etmek istediğinizden emin misiniz?",
       "downloadCount": "İndirme sayısı: {0}",
-      "duplicateVSIX": "{0}'i VSIX'ten yükleyemedi. Uzantı zaten yüklü. VSIX'ten yeni bir sürümü yüklemeden önce mevcut uzantıyı kaldırın.",
+      "duplicateVSIX": "{0}'i VSIX'ten yükleyemedi. {1}",
       "errorFetching": "Uzantıları almada hata oluştu.",
       "errorFetchingConfigurationHint": "Bu durum, ağ yapılandırma sorunlarından kaynaklanıyor olabilir.",
       "failedInstallingVSIX": "VSIX'ten {0}'ın yüklenmesi başarısız oldu.",
@@ -3185,6 +3242,10 @@
       "onlyShowVerifiedExtensionsDescription": "Bu, {0}'un yalnızca doğrulanmış uzantıları göstermesini sağlar.",
       "onlyShowVerifiedExtensionsTitle": "Yalnızca Doğrulanmış Uzantıları Göster",
       "recommendedExtensions": "Bu çalışma alanında kullanılması önerilen uzantıların adlarının listesi.",
+      "replaceBuiltInVSIXMessage": "\"{0}\" uzantısının {1} sürümü yerleşik olarak bulunmaktadır. Yerleşik {1} sürümünü bu VSIX dosyasındaki {2} sürümüyle değiştirmek ister misiniz?",
+      "replaceVSIXMessage": "\"{0}\" uzantısının {1} sürümü zaten yüklü. Bu VSIX dosyasındaki {2} sürümüyle değiştirmek istiyor musunuz?",
+      "replaceVSIXTitle": "Uzantı Zaten Yüklü",
+      "replacedVSIX": "\"{0}\" uzantısı, {1} sürümüyle değiştirildi. Kullanmak için pencereyi yeniden yükleyin.",
       "restrictedModeInstallWarning": "\"{0}\" uzantısı, Kısıtlı Modda çalışmayı desteklemiyorsa devre dışı bırakılabilir. Uzantının beklendiği gibi çalışmasını sağlamak için bu çalışma alanına güvenin.",
       "searchPlaceholder": "VSX Kayıt Defteri'ni Ara",
       "showInstalled": "Yüklü Uzantıları Göster",

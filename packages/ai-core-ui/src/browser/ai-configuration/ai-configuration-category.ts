@@ -17,6 +17,7 @@
 import { Event } from '@theia/core';
 // Type-only, so this contribution point stays free of a runtime dependency on the rendering component.
 import type { AiConfigurationOrigin } from './components/ai-configuration-origin-badge.js';
+import type { AiConfigurationRowTag } from './components/ai-configuration-item-row.js';
 
 /**
  * Contribution point for a category shown in the AI Configuration view.
@@ -183,7 +184,7 @@ export interface AiConfigurationTreeItem {
      * (which is {@link status}). Use {@link origins} for where the item came from, which is a badge of its
      * own kind: it carries an icon and leads somewhere.
      */
-    readonly tags?: string[];
+    readonly tags?: ReadonlyArray<string | AiConfigurationRowTag>;
     /**
      * Where the item came from, when that is not the user - an AI registry entry, an Agent Plugin. Shown
      * next to the item's name on the overview and, unchanged, on the item's detail header, so that

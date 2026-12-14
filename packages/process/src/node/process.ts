@@ -64,6 +64,7 @@ export abstract class Process implements ManagedProcess {
     protected readonly closeEmitter: Emitter<IProcessExitEvent> = new Emitter<IProcessExitEvent>();
     protected readonly errorEmitter: Emitter<ProcessErrorEvent> = new Emitter<ProcessErrorEvent>();
     protected _killed = false;
+    protected _closed = false;
 
     /**
      * The OS process id.
@@ -99,6 +100,14 @@ export abstract class Process implements ManagedProcess {
 
     get killed(): boolean {
         return this._killed;
+    }
+
+    /**
+     * Whether the process has fully closed, i.e. it has exited and all its streams
+     * are closed (unlike {@link killed}).
+     */
+    get closed(): boolean {
+        return this._closed;
     }
 
     get onStart(): Event<IProcessStartEvent> {
@@ -142,6 +151,7 @@ export abstract class Process implements ManagedProcess {
      * should be defined.
      */
     protected emitOnClose(code?: number, signal?: string): void {
+        this._closed = true;
         this.closeEmitter.fire({ code, signal });
     }
 

@@ -269,6 +269,19 @@ describe('formatProviderError network errors', () => {
         expect(result.message).to.match(/timed out/i);
     });
 
+    it('should explain a response headers timeout (UND_ERR_HEADERS_TIMEOUT)', () => {
+        const raw = 'fetch failed | Headers Timeout Error: UND_ERR_HEADERS_TIMEOUT';
+        const result = formatProviderError(raw);
+        expect(result.message).to.match(/did not respond in time/i);
+        expect(result.message).to.match(/request timeout/i);
+        expect(result.details).to.equal(raw);
+    });
+
+    it('should explain a response body timeout (UND_ERR_BODY_TIMEOUT)', () => {
+        const result = formatProviderError('terminated | Body Timeout Error: UND_ERR_BODY_TIMEOUT');
+        expect(result.message).to.match(/did not respond in time/i);
+    });
+
     it('should recognize DEPTH_ZERO_SELF_SIGNED_CERT', () => {
         const result = formatProviderError('fetch failed | DEPTH_ZERO_SELF_SIGNED_CERT');
         expect(result.message).to.match(/certificate/i);

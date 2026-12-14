@@ -125,6 +125,11 @@ function formatNetworkError(trimmed: string, safeRaw: string): FormattedProvider
             'theia/ai/chat/networkError/refused',
             'Connection refused by the AI provider endpoint. Verify the host and port, and that any local model server (e.g. Ollama) is running.'
         );
+    } else if (/und_err_headers_timeout|und_err_body_timeout/i.test(trimmed)) {
+        message = nls.localize(
+            'theia/ai/chat/networkError/responseTimeout',
+            'The AI provider did not respond in time. For a local model server (e.g. Ollama), increase the request timeout in its provider settings.'
+        );
     } else if (/\betimedout\b/i.test(trimmed) || /und_err_connect_timeout/i.test(trimmed)) {
         message = nls.localize(
             'theia/ai/chat/networkError/timeout',

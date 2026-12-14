@@ -37,6 +37,7 @@ import {
 } from '@theia/ai-core';
 import { ChatCompletionStreamingAsyncIterator, ChatCompletionToolLoopOptions } from './openai-chat-completion-stream.js';
 import { OpenAiStreamingRetry } from './openai-streaming-retry.js';
+import { OpenAiModelUtils } from './openai-model-utils.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -149,6 +150,7 @@ function makeIterator(
     container.bind(ToolCallExecutor).toConstantValue(toolCallExecutor);
     container.bind(ChatCompletionToolLoopOptions).toConstantValue(options);
     container.bind(OpenAiStreamingRetry).toSelf();
+    container.bind(OpenAiModelUtils).toSelf();
     container.bind(ChatCompletionStreamingAsyncIterator).toSelf();
     return container.get(ChatCompletionStreamingAsyncIterator);
 }

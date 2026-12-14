@@ -332,6 +332,34 @@ describe('AnthropicModel', () => {
         });
     });
 
+    describe('transformToAnthropicParams tool result images', () => {
+        it('sends tool result images as image blocks instead of base64 text', () => {
+            const messages: LanguageModelMessage[] = [{
+                actor: 'user',
+                type: 'tool_result',
+                tool_use_id: 'call_image',
+                name: 'getImage',
+                content: {
+                    content: [
+                        { type: 'text', text: 'generated image' },
+                        { type: 'image', base64data: 'aGVsbG8=', mimeType: 'image/png' }
+                    ]
+                }
+            }];
+
+            const { messages: result } = transformToAnthropicParams(messages, false);
+
+            expect(result[0].content).to.deep.equal([{
+                type: 'tool_result',
+                tool_use_id: 'call_image',
+                content: [
+                    { type: 'text', text: 'generated image\n[image attached]' },
+                    { type: 'image', source: { type: 'base64', data: 'aGVsbG8=', media_type: 'image/png' } }
+                ]
+            }]);
+        });
+    });
+
     describe('transformToAnthropicParams thinking blocks', () => {
         function thinkingMessage(thinking: string, signature: string): LanguageModelMessage {
             return { actor: 'ai', type: 'thinking', thinking, signature };

@@ -14,11 +14,16 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { DecorationsService, DecorationsServiceImpl } from '@theia/core/lib/browser/decorations-service';
 import { Emitter } from '@theia/core/lib/common/event';
+import CoreURI from '@theia/core/lib/common/uri';
+import { Container } from '@theia/core/shared/inversify';
 import * as chai from 'chai';
 import * as theia from '@theia/plugin';
-import { PLUGIN_RPC_CONTEXT } from '../common/plugin-api-rpc.js';
+import * as sinon from 'sinon';
+import { MAIN_RPC_CONTEXT, PLUGIN_RPC_CONTEXT } from '../common/plugin-api-rpc.js';
 import { ProxyIdentifier, RPCProtocol } from '../common/rpc-protocol.js';
+import { DecorationsMainImpl } from '../main/browser/decorations/decorations-main.js';
 import { DecorationsExtImpl } from './decorations.js';
 import { URI } from './types-impl.js';
 
@@ -29,21 +34,38 @@ describe('DecorationsExtImpl', () => {
     let onDidChangeCalls: (URI[] | null)[];
     let decorationsExt: DecorationsExtImpl;
     let onDidChangeFileDecorationsEmitter: Emitter<theia.Uri | theia.Uri[] | undefined>;
+    let decorations: Map<string, theia.FileDecoration>;
+    let service: DecorationsServiceImpl;
+    let decorationsMain: DecorationsMainImpl;
+    let clock: sinon.SinonFakeTimers;
 
     beforeEach(() => {
+        clock = sinon.useFakeTimers();
         onDidChangeCalls = [];
+        decorations = new Map();
+        service = new DecorationsServiceImpl();
+        const container = new Container();
+        container.bind(DecorationsService).toConstantValue(service);
         const decorationsMainMock = {
-            $registerDecorationProvider: async () => undefined,
-            $unregisterDecorationProvider: () => undefined,
+            $registerDecorationProvider: (handle: number) => decorationsMain.$registerDecorationProvider(handle),
+            $unregisterDecorationProvider: (handle: number) => decorationsMain.$unregisterDecorationProvider(handle),
             $onDidChange: (handle: number, resources: URI[] | null) => {
                 onDidChangeCalls.push(resources);
+                decorationsMain.$onDidChange(handle, resources);
             }
+        };
+        const decorationsExtMock = {
+            $provideDecorations: (...args: Parameters<DecorationsExtImpl['$provideDecorations']>) => decorationsExt.$provideDecorations(...args)
         };
         const rpcMock = {
             getProxy<T>(proxyId: ProxyIdentifier<T>): T {
-                return (proxyId.id === PLUGIN_RPC_CONTEXT.DECORATIONS_MAIN.id
-                    ? decorationsMainMock
-                    : new Proxy({}, { get: () => () => undefined })) as unknown as T;
+                if (proxyId.id === PLUGIN_RPC_CONTEXT.DECORATIONS_MAIN.id) {
+                    return decorationsMainMock as unknown as T;
+                }
+                if (proxyId.id === MAIN_RPC_CONTEXT.DECORATIONS_EXT.id) {
+                    return decorationsExtMock as unknown as T;
+                }
+                return new Proxy({}, { get: () => () => undefined }) as T;
             },
             set<T, R extends T>(_identifier: ProxyIdentifier<T>, instance: R): R {
                 return instance;
@@ -51,12 +73,20 @@ describe('DecorationsExtImpl', () => {
             dispose(): void { }
         } as RPCProtocol;
 
+        decorationsMain = new DecorationsMainImpl(rpcMock, container);
         decorationsExt = new DecorationsExtImpl(rpcMock);
         onDidChangeFileDecorationsEmitter = new Emitter<theia.Uri | theia.Uri[] | undefined>();
         decorationsExt.registerFileDecorationProvider({
             onDidChangeFileDecorations: onDidChangeFileDecorationsEmitter.event,
-            provideFileDecoration: () => undefined
+            provideFileDecoration: uri => decorations.get(uri.toString())
         }, { id: 'test.plugin', name: 'test' });
+    });
+
+    afterEach(() => {
+        onDidChangeFileDecorationsEmitter.dispose();
+        decorationsMain.dispose();
+        service.dispose();
+        clock.restore();
     });
 
     it('forwards small change events unchanged', () => {
@@ -73,15 +103,35 @@ describe('DecorationsExtImpl', () => {
         expect(onDidChangeCalls[0]).to.equal(null);
     });
 
-    it('sends a flush instead of truncating events exceeding the max event size', () => {
-        const uris = [];
-        for (let i = 0; i < 300; i++) {
-            uris.push(URI.parse(`file:///project/folder${i % 30}/f${i}.ts`));
-        }
-        onDidChangeFileDecorationsEmitter.fire(uris);
-        expect(onDidChangeCalls).to.have.lengthOf(1);
+    it('flushes at 251 resources and refreshes cached badges on demand', async () => {
+        const resources = Array.from({ length: 251 }, (_, i) => URI.parse(`file:///project/f${i}.ts`));
+        const removed = new CoreURI(resources[0].toString());
+        const added = new CoreURI(resources[250].toString());
+        const getBadge = (uri: CoreURI) => service.getDecoration(uri, false)[0]?.letter;
+        decorations.set(removed.toString(), { badge: 'M' });
+        onDidChangeFileDecorationsEmitter.fire(resources.slice(0, 250));
+        expect(onDidChangeCalls[0]).to.have.lengthOf(250);
+        getBadge(added);
+        await clock.tickAsync(20);
+        expect(getBadge(removed)).to.equal('M');
+        expect(getBadge(added)).to.equal(undefined);
+
+        const events: (boolean | undefined)[] = [];
+        service.onDidChangeDecorations(event => events.push(event.flushed));
+        decorations.delete(removed.toString());
+        decorations.set(added.toString(), { badge: 'A' });
+        onDidChangeFileDecorationsEmitter.fire(resources);
+        expect(onDidChangeCalls).to.have.lengthOf(2);
         // eslint-disable-next-line no-null/no-null
-        expect(onDidChangeCalls[0]).to.equal(null);
+        expect(onDidChangeCalls[1]).to.equal(null);
+        await clock.tickAsync(20);
+        expect(events).to.deep.equal([true]);
+        expect(getBadge(removed)).to.equal('M');
+        expect(getBadge(added)).to.equal(undefined);
+
+        await clock.tickAsync(20);
+        expect(getBadge(removed)).to.equal(undefined);
+        expect(getBadge(added)).to.equal('A');
     });
 
 });

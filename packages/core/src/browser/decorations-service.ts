@@ -50,20 +50,34 @@ export interface Decoration {
 export interface ResourceDecorationChangeEvent {
     affectsResource(uri: URI): boolean;
 }
+/**
+ * The payload of {@link DecorationsService.onDidChangeDecorations}: the string representation of
+ * the affected resource URIs mapped to their new decoration.
+ */
+export interface DecorationsChangeEvent extends Map<string, Decoration> {
+    /** If not explicitly `false`, resources beyond the map keys may have changed. */
+    readonly flushed?: boolean;
+    /** Known changes bundled with a flush. Re-query these URIs even if they are not displayed. */
+    readonly changedUris?: readonly string[];
+    /** Resources whose failed lookups may be retried on the next render. */
+    readonly retryUris?: ReadonlySet<string>;
+}
+
 export const DecorationsService = Symbol('DecorationsService');
 export interface DecorationsService {
 
     /**
      * Fired when decorations changed. The payload maps the string representation of the
      * affected resource URIs to their new decoration. Removals are never part of the
-     * payload: resources whose decoration was removed are simply absent, and an empty
-     * map signals that an unspecified set of decorations changed (e.g. a provider fired
-     * a flush event). Clients must therefore track the resources they display and
-     * re-query them on every event rather than react to the payload keys alone. Change
-     * notifications caused by asynchronously resolving decoration requests are batched:
+     * payload: resources whose decoration was removed are simply absent. Clients should re-query
+     * previously decorated resources as well as the payload keys. Unless
+     * {@link DecorationsChangeEvent.flushed} is explicitly `false`, clients must also re-query
+     * displayed resources cached as undecorated. The map is empty on a flush, but
+     * {@link DecorationsChangeEvent.changedUris} may list additional resources to re-query.
+     * Change notifications caused by asynchronously resolving decoration requests are batched:
      * many resolutions result in a single event.
      */
-    readonly onDidChangeDecorations: Event<Map<string, Decoration>>;
+    readonly onDidChangeDecorations: Event<DecorationsChangeEvent>;
 
     registerDecorationsProvider(provider: DecorationsProvider): Disposable;
 
@@ -124,7 +138,8 @@ class DecorationProviderWrapper {
         /** Reports a changed decoration, or `undefined` when the decoration was removed. */
         private readonly notifyDecorationChange: (uri: URI, decoration: Decoration | undefined) => void,
         /** Reports that all decorations of this provider may have changed. */
-        private readonly notifyFlush: () => void
+        private readonly notifyFlush: () => void,
+        private readonly markForRetry: (uri: URI) => void
     ) {
 
         this.data = TernarySearchTree.forUris<DecorationEntry>(true);
@@ -226,6 +241,7 @@ class DecorationProviderWrapper {
             }).catch(err => {
                 if (!(err instanceof Error && err.name === 'Canceled' && err.message === 'Canceled') && this.data.get(uri) === request) {
                     this.data.delete(uri);
+                    this.markForRetry(uri);
                 }
             }), previous);
 
@@ -249,11 +265,17 @@ class DecorationProviderWrapper {
     }
 }
 
+class DecorationsChangeEventImpl extends Map<string, Decoration> implements DecorationsChangeEvent {
+    constructor(readonly flushed: boolean, readonly changedUris?: readonly string[], readonly retryUris?: ReadonlySet<string>) {
+        super();
+    }
+}
+
 @injectable()
 export class DecorationsServiceImpl implements DecorationsService {
 
     private readonly data: DecorationProviderWrapper[] = [];
-    private readonly onDidChangeDecorationsEmitter = new Emitter<Map<string, Decoration>>();
+    private readonly onDidChangeDecorationsEmitter = new Emitter<DecorationsChangeEvent>();
 
     /**
      * Accumulates decoration changes until the batched {@link onDidChangeDecorations}
@@ -261,6 +283,7 @@ export class DecorationsServiceImpl implements DecorationsService {
      */
     private readonly pendingChanges = new Map<string, Decoration | undefined>();
     private pendingFlush = false;
+    private retryUris: Set<string> | undefined;
 
     readonly onDidChangeDecorations = this.onDidChangeDecorationsEmitter.event;
 
@@ -277,9 +300,13 @@ export class DecorationsServiceImpl implements DecorationsService {
         const wrapper = new DecorationProviderWrapper(
             provider,
             (uri, decoration) => this.notifyDecorationChange(uri, decoration),
-            () => this.notifyFlush()
+            () => this.notifyFlush(),
+            uri => (this.retryUris ??= new Set()).add(uri.toString())
         );
         this.data.push(wrapper);
+        // the new provider may decorate resources that are already displayed and that
+        // consumers have cached as undecorated, so announce an unspecified change.
+        this.notifyFlush();
 
         return Disposable.create(() => {
             // dispose and remove the provider, then signal that
@@ -315,7 +342,9 @@ export class DecorationsServiceImpl implements DecorationsService {
     }
 
     protected fireChangeEvent(): void {
-        const event = new Map<string, Decoration>();
+        // Piggyback retries on the next real change so a failing provider can't cause a render loop.
+        const changedUris = this.pendingFlush && this.pendingChanges.size ? [...this.pendingChanges.keys()] : undefined;
+        const event = new DecorationsChangeEventImpl(this.pendingFlush, changedUris, this.retryUris);
         if (!this.pendingFlush) {
             for (const [uri, decoration] of this.pendingChanges) {
                 if (decoration) {
@@ -324,6 +353,7 @@ export class DecorationsServiceImpl implements DecorationsService {
             }
         }
         this.pendingFlush = false;
+        this.retryUris = undefined;
         this.pendingChanges.clear();
         this.onDidChangeDecorationsEmitter.fire(event);
     }

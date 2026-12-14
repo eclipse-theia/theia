@@ -17,6 +17,7 @@
 import { injectable } from 'inversify';
 import { Disposable, DisposableCollection } from '../disposable.js';
 import { Emitter, Event } from '../event.js';
+import { Deferred } from '../promise-util.js';
 import { ReadBuffer, WriteBuffer } from './message-buffer.js';
 
 /**
@@ -154,8 +155,15 @@ export enum MessageTypes {
  * messages and always in one go.
  */
 export class ChannelMultiplexer implements Disposable {
-    private pendingOpen: Map<string, { resolve: (channel: ForwardingChannel) => void, reject: (err: Error) => void }> = new Map();
+    private pendingOpen: Map<string, Deferred<Channel>> = new Map();
     protected openChannels: Map<string, ForwardingChannel> = new Map();
+
+    /**
+     * Pending deliveries of the Data and Close messages that arrived for a channel in
+     * the same transport batch as AckOpen, keyed by channel id.
+     * See {@link completePendingOpen} for details.
+     */
+    private pendingDeliveries: Map<string, Array<() => void>> = new Map();
 
     protected readonly onOpenChannelEmitter = new Emitter<{ id: string, channel: Channel }>();
     get onDidOpenChannel(): Event<{ id: string, channel: Channel }> {
@@ -216,13 +224,11 @@ export class ChannelMultiplexer implements Disposable {
     }
 
     protected handleAckOpen(id: string): void {
-        // edge case: both sides try to open a channel at the same time.
         const pending = this.pendingOpen.get(id);
         if (pending) {
             const channel = this.createChannel(id);
-            this.pendingOpen.delete(id);
             this.openChannels.set(id, channel);
-            pending.resolve(channel);
+            this.completePendingOpen(id, pending, channel);
             this.onOpenChannelEmitter.fire({ id, channel });
         } else {
             console.error(`not expecting ack-open on for ${id}`);
@@ -236,7 +242,7 @@ export class ChannelMultiplexer implements Disposable {
             const pending = this.pendingOpen.get(id);
             if (pending) {
                 // edge case: both sides try to open a channel at the same time.
-                pending.resolve(channel);
+                this.completePendingOpen(id, pending, channel);
             }
             this.underlyingChannel.getWriteBuffer().writeUint8(MessageTypes.AckOpen).writeString(id).commit();
             this.onOpenChannelEmitter.fire({ id, channel });
@@ -246,6 +252,21 @@ export class ChannelMultiplexer implements Disposable {
     }
 
     protected handleClose(id: string): void {
+        this.processDelivery(id, () => this.deliverClose(id));
+    }
+
+    protected handleData(id: string, data: ReadBuffer): void {
+        this.processDelivery(id, () => this.deliverData(id, data));
+    }
+
+    protected deliverData(id: string, data: ReadBuffer): void {
+        const channel = this.openChannels.get(id);
+        if (channel) {
+            channel.onMessageEmitter.fire(() => data.sliceAtReadPosition());
+        }
+    }
+
+    protected deliverClose(id: string): void {
         const channel = this.openChannels.get(id);
         if (channel) {
             channel.onCloseEmitter.fire({ reason: 'Channel has been closed from the remote side' });
@@ -253,10 +274,45 @@ export class ChannelMultiplexer implements Disposable {
         }
     }
 
-    protected handleData(id: string, data: ReadBuffer): void {
-        const channel = this.openChannels.get(id);
-        if (channel) {
-            channel.onMessageEmitter.fire(() => data.sliceAtReadPosition());
+    /**
+     * Resolves a pending promise for {@link open()} and defers delivery of the channel's Data and Close
+     * messages that have arrived in the same transport batch as AckOpen. They are delivered once all
+     * resolution callbacks attached to the pending promise before this method call have run. This allows
+     * the channel handler to install its listeners on the channel before any messages are delivered.
+     */
+    protected completePendingOpen(id: string, pending: Deferred<Channel>, channel: Channel): void {
+        this.pendingOpen.delete(id);
+        this.pendingDeliveries.set(id, []);
+        pending.promise.then(
+            () => this.deliverAllPending(id),
+            () => this.pendingDeliveries.delete(id)
+        );
+        pending.resolve(channel);
+    }
+
+    /**
+     * Defers the given delivery until {@link deliverAllPending} is called if the channel messages
+     * are being held by {@link completePendingOpen}. Otherwise, delivers immediately.
+     */
+    protected processDelivery(id: string, deliver: () => void): void {
+        const pending = this.pendingDeliveries.get(id);
+        if (pending) {
+            pending.push(deliver);
+        } else {
+            deliver();
+        }
+    }
+
+    /**
+     * Delivers all pending messages for the given channel id.
+     */
+    protected deliverAllPending(id: string): void {
+        const pending = this.pendingDeliveries.get(id);
+        if (pending) {
+            this.pendingDeliveries.delete(id);
+            for (const deliver of pending) {
+                deliver();
+            }
         }
     }
 
@@ -286,11 +342,10 @@ export class ChannelMultiplexer implements Disposable {
         if (this.openChannels.has(id) || this.pendingOpen.has(id)) {
             throw new Error(`Another channel with the id '${id}' is already open.`);
         }
-        const result = new Promise<Channel>((resolve, reject) => {
-            this.pendingOpen.set(id, { resolve, reject });
-        });
+        const pending = new Deferred<Channel>();
+        this.pendingOpen.set(id, pending);
         this.underlyingChannel.getWriteBuffer().writeUint8(MessageTypes.Open).writeString(id).commit();
-        return result;
+        return pending.promise;
     }
 
     getOpenChannel(id: string): Channel | undefined {

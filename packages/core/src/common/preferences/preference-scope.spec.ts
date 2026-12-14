@@ -31,6 +31,10 @@ describe('PreferenceScope', () => {
         expect(PreferenceScope.getScopeNames(PreferenceScope.Workspace)).deep.equal(['Default', 'User', 'Workspace']);
     });
 
+    it('getScopeNames() should return the name of the default scope for the default scope', () => {
+        expect(PreferenceScope.getScopeNames(PreferenceScope.Default)).deep.equal(['Default']);
+    });
+
     it('is() returns whether a value is a preference scope', () => {
         expect(PreferenceScope.is(PreferenceScope.Default)).to.be.true;
         expect(PreferenceScope.is(PreferenceScope.User)).to.be.true;

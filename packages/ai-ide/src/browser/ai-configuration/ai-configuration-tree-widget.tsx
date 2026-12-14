@@ -30,6 +30,7 @@ import {
     AiConfigurationCategoryId,
     AiConfigurationSelection
 } from '@theia/ai-core-ui/lib/browser/ai-configuration/ai-configuration-category';
+import { AiConfigurationTags } from '@theia/ai-core-ui/lib/browser/ai-configuration/components/ai-configuration-primitives';
 import { AiConfigurationTreeModel } from './ai-configuration-tree-model.js';
 import { AiConfigurationCategoryNode, AiConfigurationItemNode, AiConfigurationSeparatorNode, AiConfigurationTree } from './ai-configuration-tree-nodes.js';
 import { AiConfigurationSearch } from './ai-configuration-search.js';
@@ -384,6 +385,27 @@ export class AiConfigurationTreeWidget extends TreeWidget {
             return false;
         }
         return AiConfigurationSearch.matchesTerms(label.toLowerCase(), this.filterTerms);
+    }
+
+    /** Lays out a caption with tags as a flex row, so the badges are centered vertically. */
+    protected override getCaptionAttributes(node: TreeNode, props: NodeProps): React.Attributes & React.HTMLAttributes<HTMLElement> {
+        const attrs = super.getCaptionAttributes(node, props);
+        if (AiConfigurationItemNode.is(node) && node.tags) {
+            return { ...attrs, className: `${attrs.className ?? ''} flex` };
+        }
+        return attrs;
+    }
+
+    /** Shows an item's tree tags after its name. */
+    protected override getCaptionChildren(node: TreeNode, props: NodeProps): React.ReactNode {
+        const caption = super.getCaptionChildren(node, props);
+        if (AiConfigurationItemNode.is(node) && node.tags) {
+            return <>
+                <span className='ai-configuration-tree-node-label'>{caption}</span>
+                <AiConfigurationTags tags={node.tags} className='ai-configuration-tree-node-tags' />
+            </>;
+        }
+        return caption;
     }
 
     protected override renderIcon(node: TreeNode, props: NodeProps): React.ReactNode {

@@ -100,3 +100,26 @@
 .ai-terminal-chat-result p.command {
   font-family: "Droid Sans Mono", "monospace", monospace;
 }
+
+.ai-terminal-ask-overlay {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: 500px;
+  padding: 10px;
+  box-sizing: border-box;
+  background: var(--theia-menu-background);
+  color: var(--theia-menu-foreground);
+  margin-bottom: 12px;
+  border: var(--theia-border-width) solid var(--theia-dropdown-border);
+  border-radius: 4px;
+  z-index: 15;
+}
+
+.ai-terminal-ask-overlay .theia-ChatInput,
+#theia-bottom-content-panel .ai-terminal-ask-overlay .theia-ChatInput {
+  margin-top: 0;
+  border: none;
+}
