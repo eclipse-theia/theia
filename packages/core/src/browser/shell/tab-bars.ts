@@ -649,14 +649,15 @@ export class TabBarRenderer extends TabBar.Renderer {
     }
 
     protected handleMouseEnterEvent = (event: MouseEvent) => {
-        if (!this.tabBar || !this.hoverService || !(event.currentTarget instanceof HTMLElement)) { return; }
-        const id = event.currentTarget.id;
+        const tabNode = event.currentTarget ?? undefined;
+        if (!this.tabBar || !this.hoverService || !isHTMLElement(tabNode)) { return; }
+        const id = tabNode.id;
         const title = this.tabBar.titles.find(t => this.createTabId(t) === id);
         if (!title) { return; }
         if (this.tabBar.orientation === 'horizontal' && this.corePreferences?.['window.tabbar.enhancedPreview'] !== 'classic') {
             this.hoverService.requestHover({
                 content: this.renderEnhancedPreview(title),
-                target: event.currentTarget,
+                target: tabNode,
                 position: 'bottom',
                 cssClasses: ['extended-tab-preview'],
                 visualPreview: this.corePreferences?.['window.tabbar.enhancedPreview'] === 'visual' && PreviewableWidget.is(title.owner)
@@ -670,7 +671,7 @@ export class TabBarRenderer extends TabBar.Renderer {
             const preservedTooltip = tooltip.replace(/ {2,}/g, match => '\u00A0'.repeat(match.length));
             this.hoverService.requestHover({
                 content: preservedTooltip,
-                target: event.currentTarget,
+                target: tabNode,
                 position
             });
         }
@@ -709,8 +710,9 @@ export class TabBarRenderer extends TabBar.Renderer {
     };
 
     protected handleCloseClickEvent = (event: MouseEvent) => {
-        if (this.tabBar && event.currentTarget instanceof HTMLElement) {
-            const id = event.currentTarget.parentElement!.id;
+        const tabNode = event.currentTarget ?? undefined;
+        if (this.tabBar && isHTMLElement(tabNode)) {
+            const id = tabNode.parentElement!.id;
             const title = this.tabBar.titles.find(t => this.createTabId(t) === id);
             if (title && isPinned(title) && this.commandService) {
                 this.commandService.executeCommand('workbench.action.unpinEditor', event);
@@ -722,8 +724,9 @@ export class TabBarRenderer extends TabBar.Renderer {
         if (!this.corePreferences?.get('workbench.tab.maximize')) {
             return;
         }
-        if (this.tabBar && event.currentTarget instanceof HTMLElement) {
-            const id = event.currentTarget.id;
+        const tabNode = event.currentTarget ?? undefined;
+        if (this.tabBar && isHTMLElement(tabNode)) {
+            const id = tabNode.id;
             const title = this.tabBar.titles.find(t => this.createTabId(t) === id);
             const area = title?.owner.parent;
             if (area instanceof TheiaDockPanel && (area.id === BOTTOM_AREA_ID || area.id === MAIN_AREA_ID)) {
