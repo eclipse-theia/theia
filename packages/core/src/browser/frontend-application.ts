@@ -14,7 +14,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable, named } from 'inversify';
+import { inject, injectable, named, optional } from 'inversify';
 import { ContributionProvider, CommandRegistry, MenuModelRegistry, isOSX, BackendStopwatch, LogLevel, MeasurementContext, Stopwatch } from '../common/index.js';
 import { MaybePromise } from '../common/types.js';
 import { KeybindingRegistry } from './keybinding.js';
@@ -28,6 +28,7 @@ import { WindowService } from './window/window-service.js';
 import { TooltipService } from './tooltip-service.js';
 import { FrontendApplicationContribution } from './frontend-application-contribution.js';
 import { ILogger } from '../common/logger.js';
+import { BackendEndpointResolver } from './backend-endpoint-resolver.js';
 
 const TIMER_WARNING_THRESHOLD = 100;
 
@@ -52,6 +53,9 @@ export class FrontendApplication {
     @inject(ILogger) @named('core:FrontendApplication')
     protected readonly logger: ILogger;
 
+    @inject(BackendEndpointResolver) @optional()
+    protected readonly backendEndpointResolver: BackendEndpointResolver | undefined;
+
     private settlementContext?: MeasurementContext<FrontendApplicationContribution>;
 
     constructor(
@@ -73,7 +77,7 @@ export class FrontendApplication {
      * Start the frontend application.
      *
      * Start up consists of the following steps:
-     * - start frontend contributions
+     * - start frontend contributions, once the frontend knows where the backend is
      * - attach the application shell to the host element
      * - initialize the application shell layout
      * - reveal the application shell if it was hidden by a startup indicator
@@ -265,9 +269,12 @@ export class FrontendApplication {
     }
 
     /**
-     * Initialize and start the frontend application contributions.
+     * Initialize and start the frontend application contributions, once the {@link BackendEndpointResolver}
+     * has made the address of the backend known, if one is bound.
      */
     protected async startContributions(): Promise<void> {
+        await this.backendEndpointResolver?.resolve();
+
         for (const contribution of this.contributions.getContributions()) {
             if (contribution.initialize) {
                 try {

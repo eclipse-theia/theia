@@ -41,6 +41,10 @@ interface UploadFilesParams {
     onDidUpload?: (uri: string) => void,
 }
 
+/**
+ * @deprecated The URL is computed when this module is evaluated, which can be before the frontend knows the
+ * port of the backend. Use `FileUploadServiceImpl.getUploadUrl()`, which computes it when it is used.
+ */
 export const HTTP_UPLOAD_URL: string = new Endpoint({ path: HTTP_FILE_UPLOAD_PATH }).getRestUrl().toString(true);
 
 @injectable()
@@ -134,7 +138,7 @@ export class FileUploadServiceImpl implements FileUploadService {
     }
 
     protected getUploadUrl(): string {
-        return HTTP_UPLOAD_URL;
+        return new Endpoint({ path: HTTP_FILE_UPLOAD_PATH }).getRestUrl().toString(true);
     }
 
     protected async uploadAll(targetUri: URI, params: UploadFilesParams): Promise<FileUploadService.UploadResult> {

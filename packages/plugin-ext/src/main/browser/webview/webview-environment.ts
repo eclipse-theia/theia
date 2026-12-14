@@ -14,8 +14,9 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
+import { injectable, inject, optional, postConstruct } from '@theia/core/shared/inversify';
 import { Endpoint } from '@theia/core/lib/browser/endpoint';
+import { BackendEndpointResolver } from '@theia/core/lib/browser/backend-endpoint-resolver';
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
 import URI from '@theia/core/lib/common/uri';
@@ -33,6 +34,9 @@ export class WebviewEnvironment {
     @inject(EnvVariablesServer)
     protected readonly environments: EnvVariablesServer;
 
+    @inject(BackendEndpointResolver) @optional()
+    protected readonly backendEndpointResolver: BackendEndpointResolver | undefined;
+
     @postConstruct()
     protected init(): void {
         this.doInit();
@@ -42,6 +46,8 @@ export class WebviewEnvironment {
         this._hostPatternPromise = this.getHostPattern();
         try {
             const endpointPattern = await this.hostPatternPromise;
+            // This can be created before the frontend knows the address of the backend, which is part of the host in Electron.
+            await this.backendEndpointResolver?.resolve();
             const { host } = new Endpoint();
             this.externalEndpointHost.resolve(endpointPattern.replace('{{hostname}}', host));
         } catch (e) {

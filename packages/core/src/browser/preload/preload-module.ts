@@ -25,7 +25,7 @@ import { ServiceConnectionProvider } from '../messaging/service-connection-provi
 import { OSBackendProvider, OSBackendProviderPath } from '../../common/os.js';
 import { TextReplacementContribution } from './text-replacement-contribution.js';
 
-export default new ContainerModule(bind => {
+export default new ContainerModule((bind, _unbind, isBound) => {
     bind(Preloader).toSelf().inSingletonScope();
     bindRootContributionProvider(bind, PreloadContribution);
     bindRootContributionProvider(bind, TextReplacementContribution);
@@ -34,9 +34,12 @@ export default new ContainerModule(bind => {
         ServiceConnectionProvider.createProxy<LocalizationServer>(ctx.container, LocalizationServerPath)
     ).inSingletonScope();
 
-    bind(OSBackendProvider).toDynamicValue(ctx =>
-        ServiceConnectionProvider.createProxy<OSBackendProvider>(ctx.container, OSBackendProviderPath)
-    ).inSingletonScope();
+    // The Electron frontend binds its own in the messaging module, which is loaded before this one.
+    if (!isBound(OSBackendProvider)) {
+        bind(OSBackendProvider).toDynamicValue(ctx =>
+            ServiceConnectionProvider.createProxy<OSBackendProvider>(ctx.container, OSBackendProviderPath)
+        ).inSingletonScope();
+    }
 
     bind(I18nPreloadContribution).toSelf().inSingletonScope();
     bind(PreloadContribution).toService(I18nPreloadContribution);

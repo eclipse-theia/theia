@@ -20,7 +20,10 @@ import { ElectronWebSocketConnectionSource } from './electron-ws-connection-sour
 import { ElectronIpcConnectionSource, ElectronMainConnectionProvider } from './electron-ipc-connection-source.js';
 import { ElectronLocalWebSocketConnectionSource, getLocalPort } from './electron-local-ws-connection-source.js';
 import { ElectronFrontendIdProvider } from './electron-frontend-id-provider.js';
+import { BackendEndpointResolver } from '../../browser/backend-endpoint-resolver.js';
 import { ElectronBackendPortResolver, ElectronBackendPortResolverImpl } from './electron-backend-port-resolver.js';
+import { ElectronOSBackendProvider } from './electron-os-backend-provider.js';
+import { OSBackendProvider } from '../../common/os.js';
 import { FrontendIdProvider } from '../../browser/messaging/frontend-id-provider.js';
 import { ConnectionSource } from '../../browser/messaging/connection-source.js';
 import { LocalConnectionProvider, RemoteConnectionProvider, ServiceConnectionProvider } from '../../browser/messaging/service-connection-provider.js';
@@ -43,6 +46,10 @@ export const messagingFrontendModule = new ContainerModule(bind => {
     bind(ElectronLocalWebSocketConnectionSource).toSelf().inSingletonScope();
     bind(ElectronBackendPortResolverImpl).toSelf().inSingletonScope();
     bind(ElectronBackendPortResolver).toService(ElectronBackendPortResolverImpl);
+    bind(BackendEndpointResolver).toService(ElectronBackendPortResolver);
+    // Bound before the `frontendPreload` modules are loaded, which keep it, so that the preload phase does not wait for a local backend.
+    bind(ElectronOSBackendProvider).toSelf().inSingletonScope();
+    bind(OSBackendProvider).toService(ElectronOSBackendProvider);
     bind(backendServiceProvider).toDynamicValue(ctx => {
         const container = ctx.container.createChild();
         container.bind(ServiceConnectionProvider).toSelf().inSingletonScope();

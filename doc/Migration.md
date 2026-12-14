@@ -169,6 +169,18 @@ Use `BundledResourceProvider.resolveExternalPath(path)` for any other bundled fi
 
 If you worked around the ripgrep problem by overriding the `@vscode/ripgrep` replacement in your own esbuild configuration, that override is no longer needed.
 
+### v1.79.0
+
+#### Electron: the frontend loads while the backend starts [#18564](https://github.com/eclipse-theia/theia/issues/18564)
+
+The generated `index.js` no longer waits for the port of the backend before it runs the preload contributions and loads the frontend modules. It starts the resolution of the port once the `frontendPreload` modules are loaded, and the frontend modules are evaluated in the meantime. This replaces the behaviour described for v1.78.0, where the port was in the URL before the `Preloader` made the first connection.
+
+- `ElectronWebSocketConnectionSource` opens its socket once the port is resolved, and `FrontendApplication` awaits the new optional `BackendEndpointResolver` at the start of `startContributions()`. Contributions, and services that connect to the backend, find the address of the backend as before. If you rebind `WebSocketConnectionSource` in Electron to a class that does not extend `ElectronWebSocketConnectionSource`, open its socket once `ElectronBackendPortResolver.resolve()` has resolved.
+- The preload phase only waits for the backend if a preload contribution requests something from it, as the `I18nPreloadContribution` does for a locale other than the default. The new `ElectronOSBackendProvider` answers the `OSPreloadContribution` without a request for the local backend, and `preload-module` only binds the `OSBackendProvider` if the Electron messaging module has not. A `frontendPreload` contribution of your own that requests something from the backend makes the frontend modules wait for the backend again. If the port cannot be resolved, the preload phase stops as before.
+- Code that reads the address of the backend when its module is evaluated, for example a module-level `new Endpoint(...).getRestUrl()`, gets the default port 3000 in Electron. So does a service that reads it when it is created, e.g. in its `@postConstruct()`, if it is created before the frontend contributions start, as the services that the `FileService` or the `PreferenceService` depend on are. Compute such URLs when they are used, or wait for `BackendEndpointResolver.resolve()` before you read the port.
+- `HTTP_UPLOAD_URL` of `@theia/filesystem` is deprecated for this reason. `FileUploadServiceImpl.getUploadUrl()` computes the upload URL when it is used; subclasses that override it are unaffected.
+- `ElectronBackendPortResolver.resolve()` returns the same promise to every caller. A `frontendPreload` module that rebinds the resolver should do the same.
+
 ### v1.78.0
 
 #### LSP upgraded to `vscode-languageserver-protocol` 3.18.7
