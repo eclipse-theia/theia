@@ -22,9 +22,11 @@ FrontendApplicationConfigProvider.set({});
 import { URI } from '@theia/core';
 import { Resource } from '@theia/core/lib/common/resource';
 import { MonacoCodeActionService } from '@theia/monaco/lib/browser';
+import { MonacoEditSource } from '@theia/monaco/lib/browser/monaco-edit-source';
 import { MonacoEditorModel } from '@theia/monaco/lib/browser/monaco-editor-model';
 import { MonacoTextModelService } from '@theia/monaco/lib/browser/monaco-text-model-service';
 import { MonacoToProtocolConverter } from '@theia/monaco/lib/browser/monaco-to-protocol-converter';
+import { MonacoWorkspace } from '@theia/monaco/lib/browser/monaco-workspace';
 import { ProtocolToMonacoConverter } from '@theia/monaco/lib/browser/protocol-to-monaco-converter';
 import { StandaloneServices } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneServices.js';
 import { IInstantiationService } from '@theia/monaco-editor-core/esm/vs/platform/instantiation/common/instantiation.js';
@@ -64,6 +66,7 @@ class TestChangeSetFileElement extends ChangeSetFileElement {
     releasedReference = false;
     closedDiff = false;
     recordedRead = false;
+    readonly editSources: (MonacoEditSource | undefined)[] = [];
 
     protected override readonly codeActionService = {
         applyOnSaveCodeActions: async () => undefined,
@@ -71,7 +74,16 @@ class TestChangeSetFileElement extends ChangeSetFileElement {
 
     protected override readonly changeSetFileService = {
         closeDiff: () => { this.closedDiff = true; },
+        write: async (_uri: URI, _text: string, source?: MonacoEditSource) => { this.editSources.push(source); },
     } as unknown as ChangeSetFileService;
+
+    protected override readonly monacoWorkspace = {
+        applyBackgroundEdit: async (model: MonacoEditorModel, edits: Parameters<MonacoWorkspace['applyBackgroundEdit']>[1],
+            _shouldSave: unknown, source?: MonacoEditSource) => {
+            this.editSources.push(source);
+            model.textEditorModel.pushEditOperations([], edits, () => []);
+        },
+    } as unknown as MonacoWorkspace;
 
     protected override readonly fileReadTracker = {
         recordRead: async () => { this.recordedRead = true; },
@@ -86,6 +98,7 @@ class TestChangeSetFileElement extends ChangeSetFileElement {
             state: 'pending',
             type: 'modify',
             targetState: 'updated',
+            originalState: 'original',
         };
         this.monacoTextModelService = {
             createModelReference: async () => ({ object: model, dispose: () => { this.releasedReference = true; } }),
@@ -121,15 +134,17 @@ describe('ChangeSetFileElement', () => {
         disableJSDOM();
     });
 
-    async function createFixture(failWrite: boolean): Promise<{
+    async function createFixture(failWrite: boolean, suggestionInEditor = true): Promise<{
         resource: TestResource, model: MonacoEditorModel, element: TestChangeSetFileElement
     }> {
         const resource = new TestResource(failWrite);
         const model = new MonacoEditorModel(resource, new MonacoToProtocolConverter(), new ProtocolToMonacoConverter());
         await model.load();
         const element = new TestChangeSetFileElement(resource, model);
-        // The suggested text is present in the editor, but not yet on disk.
-        model.textEditorModel.applyEdits([{ range: model.textEditorModel.getFullModelRange(), text: element.targetState }]);
+        if (suggestionInEditor) {
+            // The suggested text is present in the editor, but not yet on disk.
+            model.textEditorModel.applyEdits([{ range: model.textEditorModel.getFullModelRange(), text: element.targetState }]);
+        }
         return { resource, model, element };
     }
 
@@ -187,6 +202,30 @@ describe('ChangeSetFileElement', () => {
             expect(element.releasedReference).to.be.true;
             expect(element.closedDiff).to.be.true;
             expect(element.recordedRead).to.be.true;
+        } finally {
+            element.dispose();
+            model.dispose();
+        }
+    });
+
+    it('tags the edits that apply changes with the chat session and request', async () => {
+        const { resource, model, element } = await createFixture(false, false);
+        try {
+            await element.apply();
+            expect(resource.content).to.equal('updated');
+            expect(element.editSources).to.deep.equal([{ kind: 'chatApplyEdits', sessionId: 'session', requestId: 'request' }]);
+        } finally {
+            element.dispose();
+            model.dispose();
+        }
+    });
+
+    it('tags the edits that revert changes as chat undo edits', async () => {
+        const { model, element } = await createFixture(false);
+        try {
+            element.init();
+            await element.revert();
+            expect(element.editSources).to.deep.equal([{ kind: 'chatUndoEdits' }]);
         } finally {
             element.dispose();
             model.dispose();

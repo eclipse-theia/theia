@@ -26,6 +26,7 @@ import { EditorManager } from '@theia/editor/lib/browser';
 import { MonacoTextModelService } from './monaco-text-model-service.js';
 import { MonacoEditorModel, MonacoModelContentChangedEvent } from './monaco-editor-model.js';
 import { MonacoEditor } from './monaco-editor.js';
+import { MonacoEditSource } from './monaco-edit-source.js';
 import { ProblemManager } from '@theia/markers/lib/browser';
 import { ArrayUtils } from '@theia/core/lib/common/types';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
@@ -39,6 +40,8 @@ import {
 import { IEditorWorkerService } from '@theia/monaco-editor-core/esm/vs/editor/common/services/editorWorker.js';
 import { StandaloneServices } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneServices.js';
 import { EndOfLineSequence } from '@theia/monaco-editor-core/esm/vs/editor/common/model.js';
+import { Selection } from '@theia/monaco-editor-core/esm/vs/editor/common/core/selection.js';
+import { EditSources, TextModelEditSource } from '@theia/monaco-editor-core/esm/vs/editor/common/textModelEditSource.js';
 import { SnippetParser } from '@theia/monaco-editor-core/esm/vs/editor/contrib/snippet/browser/snippetParser.js';
 import { TextEdit } from '@theia/monaco-editor-core/esm/vs/editor/common/languages.js';
 import { SnippetController2 } from '@theia/monaco-editor-core/esm/vs/editor/contrib/snippet/browser/snippetController2.js';
@@ -217,20 +220,43 @@ export class MonacoWorkspace {
     /**
      * Applies given edits to the given model.
      * The model is saved if no editors is opened for it.
+     * @param source where the edits come from; it is reported with the content change events of the model.
      */
     applyBackgroundEdit(model: MonacoEditorModel, editOperations: monaco.editor.IIdentifiedSingleEditOperation[],
-        shouldSave?: boolean | ((openEditor: MonacoEditor | undefined, wasDirty: boolean) => boolean)): Promise<void> {
+        shouldSave?: boolean | ((openEditor: MonacoEditor | undefined, wasDirty: boolean) => boolean), source?: MonacoEditSource): Promise<void> {
         return this.suppressOpenIfDirty(model, async () => {
             const editor = MonacoEditor.findByDocument(this.editorManager, model)[0];
             const wasDirty = !!editor?.document.dirty;
-            const cursorState = editor && editor.getControl().getSelections() || [];
+            // The internal Monaco API is needed to pass the edit source.
+            const cursorState = (editor && editor.getControl().getSelections() || []) as unknown as Selection[];
+            const reason = source && this.toTextModelEditSource(source, model);
             model.textEditorModel.pushStackElement();
-            model.textEditorModel.pushEditOperations(cursorState, editOperations, () => cursorState);
+            model.textEditorModel.pushEditOperations(cursorState, editOperations, () => cursorState, undefined, reason);
             model.textEditorModel.pushStackElement();
             if ((typeof shouldSave === 'function' && shouldSave(editor, wasDirty)) || (!editor && shouldSave)) {
                 await model.save();
             }
         });
+    }
+
+    /** Converts the source of an edit to the edit source reported by Monaco text models. */
+    protected toTextModelEditSource(source: MonacoEditSource, model: MonacoEditorModel): TextModelEditSource {
+        switch (source.kind) {
+            case 'chatApplyEdits':
+                return EditSources.chatApplyEdits({
+                    modelId: source.modelId,
+                    sessionId: source.sessionId,
+                    requestId: source.requestId,
+                    languageId: model.languageId,
+                    mode: undefined,
+                    extensionId: undefined,
+                    codeBlockSuggestionId: undefined
+                });
+            case 'chatUndoEdits':
+                return EditSources.chatUndoEdits();
+            default:
+                return EditSources.unknown({ name: source.name });
+        }
     }
 
     async applyBulkEdit(edits: ResourceEdit[], options?: IBulkEditOptions): Promise<IBulkEditResult> {
