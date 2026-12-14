@@ -911,7 +911,7 @@ describe('FileService applies files.watcherExclude changes to active watchers', 
     let watcherExclude: { [pattern: string]: boolean } | undefined;
     let onPreferenceChanged: Emitter<{ preferenceName: string }>;
 
-    const flush = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+    const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 
     /** Change `files.watcherExclude` and fire the change event, like the preference service does. */
     function setWatcherExclude(value: { [pattern: string]: boolean } | undefined): void {
