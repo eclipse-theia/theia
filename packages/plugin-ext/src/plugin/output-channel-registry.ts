@@ -33,10 +33,10 @@ export class OutputChannelRegistryExtImpl implements OutputChannelRegistryExt {
     proxy: OutputChannelRegistryMain;
 
     /**
-     * The log channels by name. Each `createOutputChannel` call returns its own channel object,
-     * so that disposing one does not close the others of the same name.
+     * The channels by name, log channels and others. Each `createOutputChannel` call returns its own channel object, while the
+     * main side has one channel per name, which is disposed with the last channel object of that name.
      */
-    protected readonly logChannels = new Map<string, Set<LogOutputChannelImpl>>();
+    protected readonly channels = new Map<string, Set<OutputChannelImpl>>();
 
     /**
      * The own log levels of the log channels by name. A channel without one follows the global log level.
@@ -70,27 +70,38 @@ export class OutputChannelRegistryExtImpl implements OutputChannelRegistryExt {
     }
 
     private doCreateOutputChannel(name: string, pluginInfo: PluginInfo): OutputChannelImpl {
-        return new OutputChannelImpl(name, this.proxy, pluginInfo);
+        const channel: OutputChannelImpl = new OutputChannelImpl(name, this.proxy, pluginInfo, () => this.handleChannelDisposed(name, channel));
+        this.addChannel(name, channel);
+        return channel;
     }
 
     private doCreateLogOutputChannel(name: string, pluginInfo: PluginInfo): LogOutputChannelImpl {
-        let channels = this.logChannels.get(name);
-        if (!channels) {
-            channels = new Set();
-            this.logChannels.set(name, channels);
-        }
-        const channel: LogOutputChannelImpl = new LogOutputChannelImpl(name, this.proxy, pluginInfo, this.getLogLevel(name), () => this.handleLogChannelDisposed(name, channel));
-        channels.add(channel);
-        if (channels.size === 1) {
+        const isFirstLogChannel = this.getLogChannels(name).length === 0;
+        const channel: LogOutputChannelImpl = new LogOutputChannelImpl(name, this.proxy, pluginInfo, this.getLogLevel(name), () => this.handleChannelDisposed(name, channel));
+        this.addChannel(name, channel);
+        if (isFirstLogChannel) {
             this.proxy.$registerLogChannel(name);
         }
         return channel;
     }
 
-    protected handleLogChannelDisposed(name: string, channel: LogOutputChannelImpl): void {
-        const channels = this.logChannels.get(name);
+    protected addChannel(name: string, channel: OutputChannelImpl): void {
+        let channels = this.channels.get(name);
+        if (!channels) {
+            channels = new Set();
+            this.channels.set(name, channels);
+        }
+        channels.add(channel);
+    }
+
+    protected getLogChannels(name: string): LogOutputChannelImpl[] {
+        return [...this.channels.get(name) ?? []].filter((channel): channel is LogOutputChannelImpl => channel instanceof LogOutputChannelImpl);
+    }
+
+    protected handleChannelDisposed(name: string, channel: OutputChannelImpl): void {
+        const channels = this.channels.get(name);
         if (channels?.delete(channel) && channels.size === 0) {
-            this.logChannels.delete(name);
+            this.channels.delete(name);
             this.logLevels.delete(name);
             this.proxy.$dispose(name);
         }
@@ -105,12 +116,19 @@ export class OutputChannelRegistryExtImpl implements OutputChannelRegistryExt {
 
     protected updateLogChannels(name: string): void {
         const logLevel = this.getLogLevel(name);
-        for (const channel of this.logChannels.get(name) ?? []) {
+        for (const channel of this.getLogChannels(name)) {
             channel.setLogLevel(logLevel);
         }
     }
 
     $setLogLevel(channelName: string, logLevel: number | undefined): void {
+        this.setLogLevel(channelName, logLevel);
+    }
+
+    /**
+     * Sets the own log level of the log channels of the given name. Without one they follow the global log level.
+     */
+    setLogLevel(channelName: string, logLevel: theia.LogLevel | undefined): void {
         if (typeof logLevel === 'number') {
             this.logLevels.set(channelName, logLevel);
         } else {
@@ -127,7 +145,7 @@ export class OutputChannelRegistryExtImpl implements OutputChannelRegistryExt {
         if (this._globalLogLevel !== logLevel) {
             this._globalLogLevel = logLevel;
             this.globalLogLevelChangeEmitter.fire(logLevel);
-            for (const name of this.logChannels.keys()) {
+            for (const name of this.channels.keys()) {
                 this.updateLogChannels(name);
             }
         }

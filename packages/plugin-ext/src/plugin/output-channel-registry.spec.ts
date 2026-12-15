@@ -104,6 +104,38 @@ describe('OutputChannelRegistryExtImpl', () => {
         expect(registeredLogChannels).to.deep.equal(['log']);
     });
 
+    it('should dispose the channel of the main side with the last channel of a name, whether log channel or not', () => {
+        const plain = registry.createOutputChannel('shared', pluginInfo);
+        const otherPlain = registry.createOutputChannel('shared', pluginInfo);
+        const log = registry.createOutputChannel('shared', pluginInfo, { log: true });
+        plain.dispose();
+        plain.dispose();
+        otherPlain.dispose();
+        expect(disposedChannels).to.deep.equal([]);
+        expect(() => plain.append('text')).to.throw();
+        expect(() => log.info('message')).to.not.throw();
+        log.dispose();
+        expect(disposedChannels).to.deep.equal(['shared']);
+    });
+
+    it('should register a log channel that is created after another channel of its name', () => {
+        registry.createOutputChannel('shared', pluginInfo);
+        registry.createOutputChannel('shared', pluginInfo, { log: true });
+        registry.createOutputChannel('shared', pluginInfo, { log: true });
+        expect(registeredLogChannels).to.deep.equal(['shared']);
+    });
+
+    it('should register a log channel again when the ones before were disposed and another channel of its name is left', () => {
+        registry.createOutputChannel('shared', pluginInfo);
+        registry.createOutputChannel('shared', pluginInfo, { log: true }).dispose();
+        registry.$setLogLevel('shared', LogLevel.Trace);
+        const log = registry.createOutputChannel('shared', pluginInfo, { log: true });
+        expect(disposedChannels).to.deep.equal([]);
+        expect(registeredLogChannels).to.deep.equal(['shared', 'shared']);
+        // the channel of the main side still exists, and so does its own log level
+        expect(log.logLevel).to.equal(LogLevel.Trace);
+    });
+
     it('should register a log channel again when it is created after all of its name were disposed', () => {
         registry.createOutputChannel('log', pluginInfo, { log: true }).dispose();
         registry.createOutputChannel('log', pluginInfo, { log: true });

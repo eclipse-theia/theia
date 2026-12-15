@@ -505,7 +505,7 @@ export class PluginManagerExtImpl extends AbstractPluginManagerExtImpl<PluginMan
         this.telemetryExt.setLevel(params.telemetryLevel ?? 'off');
         this.outputChannelRegistryExt.setGlobalLogLevel(params.logLevel ?? types.LogLevel.Info);
         for (const [channelName, logLevel] of Object.entries(params.channelLogLevels ?? {})) {
-            this.outputChannelRegistryExt.$setLogLevel(channelName, logLevel);
+            this.outputChannelRegistryExt.setLogLevel(channelName, logLevel);
         }
 
         if (params.extApi) {
