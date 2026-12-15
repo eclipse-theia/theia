@@ -134,6 +134,38 @@ describe('OutputChannelRegistryExtImpl', () => {
         expect(registry.createOutputChannel('log', pluginInfo, { log: true }).logLevel).to.equal(LogLevel.Debug);
     });
 
+    it('should let the channels without an own log level follow the global one', () => {
+        const following = registry.createOutputChannel('following', pluginInfo, { log: true });
+        const own = registry.createOutputChannel('own', pluginInfo, { log: true });
+        const events: LogLevel[] = [];
+        following.onDidChangeLogLevel(level => events.push(level));
+        registry.$setLogLevel('own', LogLevel.Error);
+        registry.$setGlobalLogLevel(LogLevel.Debug);
+        expect(following.logLevel).to.equal(LogLevel.Debug);
+        expect(own.logLevel).to.equal(LogLevel.Error);
+        expect(events).to.deep.equal([LogLevel.Debug]);
+    });
+
+    it('should let a channel follow the global log level again when its own one is removed', () => {
+        const channel = registry.createOutputChannel('log', pluginInfo, { log: true });
+        registry.$setLogLevel('log', LogLevel.Trace);
+        registry.$setGlobalLogLevel(LogLevel.Warning);
+        registry.$setLogLevel('log', undefined);
+        expect(channel.logLevel).to.equal(LogLevel.Warning);
+    });
+
+    it('should create a channel with the own log level that was set for its name before', () => {
+        registry.$setLogLevel('log', LogLevel.Trace);
+        expect(registry.createOutputChannel('log', pluginInfo, { log: true }).logLevel).to.equal(LogLevel.Trace);
+    });
+
+    it('should forget the own log level of a name with its last channel', () => {
+        const channel = registry.createOutputChannel('log', pluginInfo, { log: true });
+        registry.$setLogLevel('log', LogLevel.Trace);
+        channel.dispose();
+        expect(registry.createOutputChannel('log', pluginInfo, { log: true }).logLevel).to.equal(LogLevel.Info);
+    });
+
     it('should set the log level of a channel by name', () => {
         const channel = registry.createOutputChannel('log', pluginInfo, { log: true });
         registry.$setLogLevel('log', LogLevel.Error);

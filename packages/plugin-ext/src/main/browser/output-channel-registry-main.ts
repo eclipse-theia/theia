@@ -15,18 +15,13 @@
 // *****************************************************************************
 
 import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
-import { CommandService } from '@theia/core/lib/common/command';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
-import { OutputCommands } from '@theia/output/lib/browser/output-commands';
 import { OutputChannelManager } from '@theia/output/lib/browser/output-channel';
 import { MAIN_RPC_CONTEXT, OutputChannelRegistryExt, OutputChannelRegistryMain, PluginInfo } from '../../common/plugin-api-rpc.js';
 import { RPCProtocol } from '../../common/rpc-protocol.js';
 
 @injectable()
 export class OutputChannelRegistryMainImpl implements OutputChannelRegistryMain, Disposable {
-
-    @inject(CommandService)
-    protected readonly commandService: CommandService;
 
     @inject(OutputChannelManager)
     protected readonly outputChannelManager: OutputChannelManager;
@@ -49,19 +44,17 @@ export class OutputChannelRegistryMainImpl implements OutputChannelRegistryMain,
         this.toDispose.push(this.outputChannelManager.onDidChangeGlobalLogLevel(logLevel => this.proxy.$setGlobalLogLevel(logLevel)));
         this.toDispose.push(this.outputChannelManager.onDidChangeChannelLogLevel(channel => {
             if (this.logChannelNames.has(channel.name)) {
-                this.proxy.$setLogLevel(channel.name, this.outputChannelManager.getLogLevel(channel));
+                this.proxy.$setLogLevel(channel.name, channel.logLevel);
             }
         }));
         this.toDispose.push(this.outputChannelManager.onChannelAdded(({ name }) => {
             if (this.logChannelNames.has(name)) {
-                const channel = this.outputChannelManager.getChannel(name);
-                channel.markAsLogChannel();
-                this.proxy.$setLogLevel(name, this.outputChannelManager.getLogLevel(channel));
+                this.outputChannelManager.getChannel(name).markAsLogChannel();
             }
         }));
         this.toDispose.push(this.outputChannelManager.onChannelDeleted(({ name }) => {
             if (this.logChannelNames.has(name)) {
-                this.proxy.$setLogLevel(name, this.outputChannelManager.globalLogLevel);
+                this.proxy.$setLogLevel(name, undefined);
             }
         }));
     }
@@ -71,41 +64,37 @@ export class OutputChannelRegistryMainImpl implements OutputChannelRegistryMain,
     }
 
     $append(name: string, text: string, pluginInfo: PluginInfo): PromiseLike<void> {
-        this.commandService.executeCommand(OutputCommands.APPEND.id, { name, text });
+        if (text) {
+            this.outputChannelManager.getChannel(name).append(text);
+        }
         return Promise.resolve();
     }
 
     $clear(name: string): PromiseLike<void> {
-        this.commandService.executeCommand(OutputCommands.CLEAR.id, { name });
+        this.outputChannelManager.getChannel(name).clear();
         return Promise.resolve();
     }
 
     $dispose(name: string): PromiseLike<void> {
         this.logChannelNames.delete(name);
-        this.commandService.executeCommand(OutputCommands.DISPOSE.id, { name });
+        this.outputChannelManager.deleteChannel(name);
         return Promise.resolve();
     }
 
     async $reveal(name: string, preserveFocus: boolean): Promise<void> {
-        const options = { preserveFocus };
-        this.commandService.executeCommand(OutputCommands.SHOW.id, { name, options });
+        this.outputChannelManager.getChannel(name).show({ preserveFocus });
     }
 
     $close(name: string): PromiseLike<void> {
-        this.commandService.executeCommand(OutputCommands.HIDE.id, { name });
+        this.outputChannelManager.getChannel(name).hide();
         return Promise.resolve();
     }
 
     async $registerLogChannel(name: string): Promise<void> {
         this.logChannelNames.add(name);
         const channel = this.outputChannelManager.getChannel(name);
-        if (!channel.isLogChannel) {
-            channel.markAsLogChannel();
-        }
-        if (channel.logLevel !== undefined) {
-            // the channel already existed with its own log level
-            this.proxy.$setLogLevel(name, channel.logLevel);
-        }
+        channel.markAsLogChannel();
+        this.proxy.$setLogLevel(name, channel.logLevel);
     }
 
 }

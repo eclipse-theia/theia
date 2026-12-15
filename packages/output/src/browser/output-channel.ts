@@ -51,7 +51,7 @@ export class OutputChannelManager implements Disposable, ResourceResolver {
 
     protected readonly channelLogLevelChangeEmitter = new Emitter<OutputChannel>();
     /**
-     * Fires when the log level a channel uses changes, either its own level or the global level it follows.
+     * Fires when the own log level of a channel changes.
      */
     readonly onDidChangeChannelLogLevel = this.channelLogLevelChangeEmitter.event;
 
@@ -208,11 +208,6 @@ export class OutputChannelManager implements Disposable, ResourceResolver {
         if (this._globalLogLevel !== logLevel) {
             this._globalLogLevel = logLevel;
             this.globalLogLevelChangeEmitter.fire(logLevel);
-            for (const channel of this.channels.values()) {
-                if (channel.isLogChannel && channel.logLevel === undefined) {
-                    this.channelLogLevelChangeEmitter.fire(channel);
-                }
-            }
         }
     }
 

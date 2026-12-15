@@ -38,6 +38,11 @@ export class OutputChannelRegistryExtImpl implements OutputChannelRegistryExt {
      */
     protected readonly logChannels = new Map<string, Set<LogOutputChannelImpl>>();
 
+    /**
+     * The own log levels of the log channels by name. A channel without one follows the global log level.
+     */
+    protected readonly logLevels = new Map<string, theia.LogLevel>();
+
     protected _globalLogLevel: theia.LogLevel = LogLevel.Info;
     protected readonly globalLogLevelChangeEmitter = new Emitter<theia.LogLevel>();
     readonly onDidChangeGlobalLogLevel: Event<theia.LogLevel> = this.globalLogLevelChangeEmitter.event;
@@ -74,10 +79,7 @@ export class OutputChannelRegistryExtImpl implements OutputChannelRegistryExt {
             channels = new Set();
             this.logChannels.set(name, channels);
         }
-        // a further channel of the same name starts with the level of the existing ones
-        const [existing] = channels;
-        const logLevel = existing ? existing.logLevel : this._globalLogLevel;
-        const channel: LogOutputChannelImpl = new LogOutputChannelImpl(name, this.proxy, pluginInfo, logLevel, () => this.handleLogChannelDisposed(name, channel));
+        const channel: LogOutputChannelImpl = new LogOutputChannelImpl(name, this.proxy, pluginInfo, this.getLogLevel(name), () => this.handleLogChannelDisposed(name, channel));
         channels.add(channel);
         if (channels.size === 1) {
             this.proxy.$registerLogChannel(name);
@@ -88,16 +90,33 @@ export class OutputChannelRegistryExtImpl implements OutputChannelRegistryExt {
     protected handleLogChannelDisposed(name: string, channel: LogOutputChannelImpl): void {
         const channels = this.logChannels.get(name);
         if (channels?.delete(channel) && channels.size === 0) {
-            // the channel of the main side is shared by name, so it is only disposed with the last channel of that name
             this.logChannels.delete(name);
+            this.logLevels.delete(name);
             this.proxy.$dispose(name);
         }
     }
 
-    $setLogLevel(channelName: string, logLevel: number): void {
-        for (const channel of this.logChannels.get(channelName) ?? []) {
+    /**
+     * The log level the log channels of the given name use: their own level, or the global one.
+     */
+    getLogLevel(name: string): theia.LogLevel {
+        return this.logLevels.get(name) ?? this._globalLogLevel;
+    }
+
+    protected updateLogChannels(name: string): void {
+        const logLevel = this.getLogLevel(name);
+        for (const channel of this.logChannels.get(name) ?? []) {
             channel.setLogLevel(logLevel);
         }
+    }
+
+    $setLogLevel(channelName: string, logLevel: number | undefined): void {
+        if (typeof logLevel === 'number') {
+            this.logLevels.set(channelName, logLevel);
+        } else {
+            this.logLevels.delete(channelName);
+        }
+        this.updateLogChannels(channelName);
     }
 
     $setGlobalLogLevel(logLevel: number): void {
@@ -108,6 +127,9 @@ export class OutputChannelRegistryExtImpl implements OutputChannelRegistryExt {
         if (this._globalLogLevel !== logLevel) {
             this._globalLogLevel = logLevel;
             this.globalLogLevelChangeEmitter.fire(logLevel);
+            for (const name of this.logChannels.keys()) {
+                this.updateLogChannels(name);
+            }
         }
     }
 }
