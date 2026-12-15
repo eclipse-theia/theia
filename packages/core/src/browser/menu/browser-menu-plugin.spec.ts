@@ -53,7 +53,7 @@ describe('DynamicMenuWidget', () => {
             isVisible: () => true,
             isEmpty: () => false
         };
-        const widget = new DynamicMenuWidget(['test'], menu, { commands: new LuminoCommandRegistry() }, {} as ContextMatcher, {} as MenuServices);
+        const widget = new DynamicMenuWidget(menu, { commands: new LuminoCommandRegistry() }, {} as ContextMatcher, {} as MenuServices);
 
         const aria = widget.items.map(item => Menu.defaultRenderer.createItemARIA({ item, active: false, collapsed: false }));
 
