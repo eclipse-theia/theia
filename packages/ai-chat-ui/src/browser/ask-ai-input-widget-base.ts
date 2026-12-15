@@ -14,9 +14,9 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { ChatAgentLocation, ChatRequest, MutableChatModel } from '@theia/ai-chat';
+import { ChatAgentLocation, ChatModelPreferencesFactory, ChatRequest, MutableChatModel } from '@theia/ai-chat';
 import { generateUuid, URI } from '@theia/core';
-import { injectable, postConstruct } from '@theia/core/shared/inversify';
+import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
 import { AIChatInputWidget } from './chat-input-widget.js';
 import { CHAT_VIEW_LANGUAGE_EXTENSION } from './chat-view-language-contribution.js';
 
@@ -30,6 +30,9 @@ export abstract class AskAIInputWidgetBase extends AIChatInputWidget {
     protected readonly resourceId = generateUuid();
     protected override heightInLines = 3;
     protected readonly args: AskAIInputBaseArgs | undefined;
+
+    @inject(ChatModelPreferencesFactory)
+    protected readonly chatPreferencesFactory: ChatModelPreferencesFactory;
 
     protected abstract readonly chatAgentLocation: ChatAgentLocation;
     protected abstract get widgetId(): string;
@@ -46,7 +49,10 @@ export abstract class AskAIInputWidgetBase extends AIChatInputWidget {
         this.onDeleteChangeSet = noOp;
         this.onDeleteChangeSetElement = noOp;
 
-        this.chatModel = new MutableChatModel(this.chatAgentLocation);
+        // A standalone chat model for the widget, no session needed
+        const chatModel = new MutableChatModel(this.chatAgentLocation, this.chatPreferencesFactory());
+        this.chatModel = chatModel;
+        this.toDispose.push(chatModel);
         this.setEnabled(true);
         this.onQuery = this.handleSubmit.bind(this);
         this.onCancel = this.handleCancel.bind(this);

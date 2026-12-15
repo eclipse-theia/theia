@@ -17,6 +17,7 @@
 import { expect } from 'chai';
 import { Container } from '@theia/core/shared/inversify';
 import { ChatServiceImpl } from './chat-service.js';
+import { bindChatModelPreferencesStub } from './test/chat-model-preferences-stub.js';
 import { ChatSessionStore, ChatSessionIndex, ChatModelWithMetadata } from './chat-session-store.js';
 import { ChatAgentService } from './chat-agent-service.js';
 import { ChatRequestParser } from './chat-request-parser.js';
@@ -121,6 +122,7 @@ describe('ChatService Session Restore', () => {
         container.bind(ChatContentDeserializerRegistry).toConstantValue(contentRegistry);
         container.bind(ChangeSetElementDeserializerRegistry).toConstantValue(new ChangeSetElementDeserializerRegistryImpl());
         container.bind(ChatServiceImpl).toSelf().inSingletonScope();
+        bindChatModelPreferencesStub(container.bind.bind(container));
         return container.get(ChatServiceImpl);
     }
 

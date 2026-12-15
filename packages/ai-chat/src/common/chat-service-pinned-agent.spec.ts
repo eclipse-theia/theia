@@ -17,6 +17,7 @@
 import { expect } from 'chai';
 import { Container } from '@theia/core/shared/inversify';
 import { ChatServiceImpl, ChatSession, DefaultChatAgentId, PinChatAgent } from './chat-service.js';
+import { bindChatModelPreferencesStub } from './test/chat-model-preferences-stub.js';
 import { ChatAgentService } from './chat-agent-service.js';
 import { ChatRequestParser } from './chat-request-parser.js';
 import { AIVariableService, ToolInvocationRegistry } from '@theia/ai-core';
@@ -181,6 +182,7 @@ describe('ChatService pinned agent behavior', () => {
         container.bind(ChatContentDeserializerRegistry).toConstantValue(contentRegistry);
         container.bind(ChangeSetElementDeserializerRegistry).toConstantValue(new ChangeSetElementDeserializerRegistryImpl());
         container.bind(ChatServiceImpl).toSelf().inSingletonScope();
+        bindChatModelPreferencesStub(container.bind.bind(container));
 
         chatService = container.get(ChatServiceImpl);
     });

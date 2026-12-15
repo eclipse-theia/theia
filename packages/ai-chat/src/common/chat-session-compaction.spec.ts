@@ -40,6 +40,7 @@ import { ChatRequestParser } from './chat-request-parser.js';
 import { ChatServiceImpl } from './chat-service.js';
 import { ChatSessionStore } from './chat-session-store.js';
 import { ParsedChatRequest, ParsedChatRequestTextPart } from './parsed-chat-request.js';
+import { bindChatModelPreferencesStub, createChatModelPreferencesStub } from './test/chat-model-preferences-stub.js';
 
 class TestChatAgent extends AbstractChatAgent {
     readonly id = 'test-agent';
@@ -100,7 +101,7 @@ describe('ChatSessionCompaction', () => {
 
     describe('stale requests', () => {
         it('has no stale requests in a session without a compaction', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const requests = [addExchange(model, 'one', 'a'), addExchange(model, 'two', 'b')];
 
             expect(ChatSessionCompaction.getStaleRequests(model)).to.deep.equal([]);
@@ -108,7 +109,7 @@ describe('ChatSessionCompaction', () => {
         });
 
         it('makes all requests before the boundary stale', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const one = addExchange(model, 'one', 'a');
             const two = addExchange(model, 'two', 'b');
             const boundary = addCompaction(model, 'summary');
@@ -119,7 +120,7 @@ describe('ChatSessionCompaction', () => {
         });
 
         it('uses the latest boundary', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const one = addExchange(model, 'one', 'a');
             const first = addCompaction(model, 'first');
             const two = addExchange(model, 'two', 'b');
@@ -130,7 +131,7 @@ describe('ChatSessionCompaction', () => {
         });
 
         it('does not treat a failed compaction as a boundary', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             addExchange(model, 'one', 'a');
             addFailedCompaction(model);
 
@@ -138,7 +139,7 @@ describe('ChatSessionCompaction', () => {
         });
 
         it('does not treat a server-side compaction marker as a boundary', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             addExchange(model, 'one', 'a');
             const request = model.addRequest(parsed('two'));
             request.response.response.addContent(new CompactionChatResponseContentImpl('anthropic', { block: 'opaque' }, 'provider summary'));
@@ -149,7 +150,7 @@ describe('ChatSessionCompaction', () => {
         });
 
         it('follows the active branch when the user edits a stale request', () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const one = addExchange(model, 'one', 'a');
             addExchange(model, 'two', 'b');
             addCompaction(model, 'summary');
@@ -166,7 +167,7 @@ describe('ChatSessionCompaction', () => {
         const agent = new TestChatAgent();
 
         it('sends the summary and later messages, and not the stale messages or the command', async () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             addExchange(model, 'one', 'a');
             addCompaction(model, 'the summary');
             addExchange(model, 'two', 'b');
@@ -179,7 +180,7 @@ describe('ChatSessionCompaction', () => {
         });
 
         it('starts the prompt with a user message and uses no compaction message, so that all providers accept it', async () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             addExchange(model, 'one', 'a');
             addCompaction(model, 'the summary');
 
@@ -191,7 +192,7 @@ describe('ChatSessionCompaction', () => {
         });
 
         it('keeps the full history if a compaction failed, and does not send the failed attempt', async () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             addExchange(model, 'one', 'a');
             addFailedCompaction(model);
             addExchange(model, 'two', 'b');
@@ -200,7 +201,7 @@ describe('ChatSessionCompaction', () => {
         });
 
         it('keeps the earlier summary if a later compaction failed', async () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             addExchange(model, 'one', 'a');
             addCompaction(model, 'the summary');
             addFailedCompaction(model);
@@ -209,7 +210,7 @@ describe('ChatSessionCompaction', () => {
         });
 
         it('still replays a server-side marker in a session without a manual compaction', async () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             addExchange(model, 'one', 'a');
             const request = model.addRequest(parsed('two'));
             request.response.response.addContent(new CompactionChatResponseContentImpl('anthropic', { block: 'opaque' }, 'provider summary'));
@@ -222,7 +223,7 @@ describe('ChatSessionCompaction', () => {
         });
 
         it('drops a server-side marker before the boundary and replays one after the boundary', async () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const before = model.addRequest(parsed('one'));
             before.response.response.addContent(new CompactionChatResponseContentImpl('anthropic', { block: 'before' }));
             before.response.complete();
@@ -281,6 +282,7 @@ describe('ChatSessionCompaction', () => {
                 hasPersistedSessions: async () => false
             } as unknown as ChatSessionStore);
             container.bind(ChatServiceImpl).toSelf().inSingletonScope();
+            bindChatModelPreferencesStub(container.bind.bind(container));
             chatService = container.get(ChatServiceImpl);
         });
 
@@ -306,7 +308,7 @@ describe('ChatSessionCompaction', () => {
         });
 
         it('restores a compacted session with the same prompt', async () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             addExchange(model, 'one', 'a');
             const boundary = addCompaction(model, 'the summary');
             boundary.response.setTokenUsage({ inputTokens: 1000, outputTokens: 10 });
@@ -327,7 +329,7 @@ describe('ChatSessionCompaction', () => {
         });
 
         it('restores a session from an earlier version with its full history', async () => {
-            const model = new MutableChatModel(ChatAgentLocation.Panel);
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             addExchange(model, 'one', 'a');
             addExchange(model, 'two', 'b');
             const serialized = JSON.parse(JSON.stringify(model.toSerializable()));

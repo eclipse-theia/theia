@@ -25,6 +25,8 @@ import {
     ToolCallChatResponseContentImpl
 } from './chat-model.js';
 import { ParsedChatRequest, ParsedChatRequestTextPart } from './parsed-chat-request.js';
+import { createChatModelPreferencesStub } from './test/chat-model-preferences-stub.js';
+import { ChatAgentLocation } from './chat-agents.js';
 
 describe('ChatSessionStatus', () => {
 
@@ -84,18 +86,18 @@ describe('ChatSessionStatus', () => {
 
     describe('MutableChatModel.status', () => {
         it('should be idle for an empty session', () => {
-            const model = new MutableChatModel();
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             expect(model.status).to.equal('idle');
         });
 
         it('should be running while a request is in progress', () => {
-            const model = new MutableChatModel();
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             model.addRequest(parsedRequest());
             expect(model.status).to.equal('running');
         });
 
         it('should fire a statusChanged event with the model already updated', () => {
-            const model = new MutableChatModel();
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             let statusInEvent: ChatSessionStatus | undefined;
             let statusOnModel: ChatSessionStatus | undefined;
             model.onDidChange(event => {
@@ -112,7 +114,7 @@ describe('ChatSessionStatus', () => {
         });
 
         it('should not fire statusChanged for changes that keep the status', () => {
-            const model = new MutableChatModel();
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const request = model.addRequest(parsedRequest());
             const statuses = trackStatusChanges(model);
 
@@ -124,7 +126,7 @@ describe('ChatSessionStatus', () => {
         });
 
         it('should return to idle when the last request completes', () => {
-            const model = new MutableChatModel();
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const request = model.addRequest(parsedRequest());
             const statuses = trackStatusChanges(model);
 
@@ -135,7 +137,7 @@ describe('ChatSessionStatus', () => {
         });
 
         it('should be idle when the last request was canceled', () => {
-            const model = new MutableChatModel();
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const request = model.addRequest(parsedRequest());
 
             request.response.cancel();
@@ -144,7 +146,7 @@ describe('ChatSessionStatus', () => {
         });
 
         it('should be failed when the last request ended in an error', () => {
-            const model = new MutableChatModel();
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const request = model.addRequest(parsedRequest());
 
             request.response.error(new Error('boom'));
@@ -153,7 +155,7 @@ describe('ChatSessionStatus', () => {
         });
 
         it('should be running again when a new request is added after a failure', () => {
-            const model = new MutableChatModel();
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const failed = model.addRequest(parsedRequest());
             failed.response.error(new Error('boom'));
 
@@ -163,7 +165,7 @@ describe('ChatSessionStatus', () => {
         });
 
         it('should be awaitingToolCall while a tool call is executing', () => {
-            const model = new MutableChatModel();
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const request = model.addRequest(parsedRequest());
             const toolCall = new ToolCallChatResponseContentImpl('tool-1', 'myTool', '{}', false);
 
@@ -175,7 +177,7 @@ describe('ChatSessionStatus', () => {
         });
 
         it('should be awaitingApproval while a tool call waits for user confirmation', () => {
-            const model = new MutableChatModel();
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const request = model.addRequest(parsedRequest());
             const toolCall = new ToolCallChatResponseContentImpl('tool-1', 'myTool', '{}', false);
             request.response.response.addContent(toolCall);
@@ -186,7 +188,7 @@ describe('ChatSessionStatus', () => {
         });
 
         it('should move to awaitingToolCall when the user approves the tool call', () => {
-            const model = new MutableChatModel();
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const request = model.addRequest(parsedRequest());
             const toolCall = new ToolCallChatResponseContentImpl('tool-1', 'myTool', '{}', false);
             request.response.response.addContent(toolCall);
@@ -199,7 +201,7 @@ describe('ChatSessionStatus', () => {
         });
 
         it('should move back to running when the user denies the tool call', () => {
-            const model = new MutableChatModel();
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const request = model.addRequest(parsedRequest());
             const toolCall = new ToolCallChatResponseContentImpl('tool-1', 'myTool', '{}', false);
             request.response.response.addContent(toolCall);
@@ -212,7 +214,7 @@ describe('ChatSessionStatus', () => {
         });
 
         it('should be awaitingInput while a structured question is unanswered', () => {
-            const model = new MutableChatModel();
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const request = model.addRequest(parsedRequest());
             const question = new QuestionResponseContentImpl(
                 'Proceed?',
@@ -231,7 +233,7 @@ describe('ChatSessionStatus', () => {
         it('should be awaitingInput while waiting for input without a question part', () => {
             // E.g. the user-interaction tool keeps its tool call unfinished while the
             // user completes a wizard; only the waiting-for-input flag is set.
-            const model = new MutableChatModel();
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const request = model.addRequest(parsedRequest());
             const toolCall = new ToolCallChatResponseContentImpl('tool-1', 'userInteraction', '{}', false);
             request.response.response.addContent(toolCall);
@@ -244,7 +246,7 @@ describe('ChatSessionStatus', () => {
         });
 
         it('should prefer awaitingApproval over awaitingInput', () => {
-            const model = new MutableChatModel();
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const request = model.addRequest(parsedRequest());
             const question = new QuestionResponseContentImpl(
                 'Proceed?',
@@ -262,7 +264,7 @@ describe('ChatSessionStatus', () => {
         });
 
         it('should record the full transition sequence of a confirmed tool call', () => {
-            const model = new MutableChatModel();
+            const model = new MutableChatModel(ChatAgentLocation.Panel, createChatModelPreferencesStub());
             const statuses = trackStatusChanges(model);
             const request = model.addRequest(parsedRequest());
             const toolCall = new ToolCallChatResponseContentImpl('tool-1', 'myTool', '{}', false);
