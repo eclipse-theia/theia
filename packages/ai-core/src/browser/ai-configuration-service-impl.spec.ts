@@ -249,6 +249,18 @@ describe('AiConfigurationServiceImpl', () => {
             expect(preferences.inspect<string>(KEY)?.globalValue).to.equal(undefined);
         });
 
+        it('set clears the session value, so that the written value takes effect', async () => {
+            preferences.setScopeValue(KEY, PreferenceScope.Session, 'session');
+            await service.set(KEY, 'user', PreferenceScope.User);
+            expect(preferences.inspect<string>(KEY)?.sessionValue).to.equal(undefined);
+            expect(service.get<string>(KEY)).to.equal('user');
+        });
+
+        it('set to the Session scope keeps the session value', async () => {
+            await service.set(KEY, 'session', PreferenceScope.Session);
+            expect(preferences.inspect<string>(KEY)?.sessionValue).to.equal('session');
+        });
+
         it('update maps to updateValue (User scope)', async () => {
             await service.update(KEY, 'user');
             expect(preferences.inspect<string>(KEY)?.globalValue).to.equal('user');

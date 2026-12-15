@@ -68,8 +68,25 @@ export class AiConfigurationServiceImpl implements AiConfigurationService {
         return this.preferenceService.get<T>(key, { fallback: defaultValue, resource: resourceUri });
     }
 
-    set(key: string, value: unknown, scope: PreferenceScope, resourceUri?: string): Promise<void> {
-        return this.preferenceService.set(key, value, scope, resourceUri);
+    async set(key: string, value: unknown, scope: PreferenceScope, resourceUri?: string): Promise<void> {
+        await this.preferenceService.set(key, value, scope, resourceUri);
+        await this.clearSessionValue(key, scope);
+    }
+
+    /**
+     * Clears the session value of `key` after a write to another scope, so that the written value takes effect.
+     *
+     * `PreferenceService.set` leaves the Session scope alone, and the Settings view shows the session value as
+     * overriding the others, with a way to change it. The AI Configuration view shows only the User scope, so this
+     * keeps an edit there from being hidden by a session value until the view can show and edit the Session scope.
+     */
+    protected async clearSessionValue(key: string, writtenScope: PreferenceScope): Promise<void> {
+        if (writtenScope === PreferenceScope.Session || writtenScope === PreferenceScope.Default) {
+            return;
+        }
+        if (this.preferenceService.inspect(key)?.sessionValue !== undefined) {
+            await this.preferenceService.set(key, undefined, PreferenceScope.Session);
+        }
     }
 
     update(key: string, value: unknown, resourceUri?: string): Promise<void> {
