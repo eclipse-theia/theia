@@ -174,9 +174,10 @@ export class OllamaModel implements LanguageModel {
         cancellation?: CancellationToken,
         reasoning?: ReasoningSettings
     ): Promise<LanguageModelStreamResponse> {
+        const capabilities = this.getModelCapabilities(ollama, chatRequest.model);
         const [supportsThinking, supportsVision] = await Promise.all([
-            this.checkThinkingSupport(ollama, chatRequest.model),
-            this.checkVisionSupport(ollama, chatRequest.model)
+            this.checkThinkingSupport(ollama, chatRequest.model, capabilities),
+            this.checkVisionSupport(ollama, chatRequest.model, capabilities)
         ]);
         const thinkParam = supportsThinking ? this.getThinkingParameter(reasoning, chatRequest.model) : false;
         const responseStream = await ollama.chat({
@@ -279,11 +280,11 @@ export class OllamaModel implements LanguageModel {
      *
      * @param ollama The Ollama client instance.
      * @param model The name of the Ollama model.
+     * @param capabilities The capabilities of the model, if they are already requested. Prevents a second 'show' request.
      * @returns A boolean indicating whether the Ollama model supports thinking.
      */
-    protected async checkThinkingSupport(ollama: Ollama, model: string): Promise<boolean> {
-        const result = await ollama.show({ model });
-        return result?.capabilities?.includes('thinking') || false;
+    protected async checkThinkingSupport(ollama: Ollama, model: string, capabilities?: Promise<string[]>): Promise<boolean> {
+        return (await (capabilities ?? this.getModelCapabilities(ollama, model))).includes('thinking');
     }
 
     /**
@@ -293,11 +294,23 @@ export class OllamaModel implements LanguageModel {
      *
      * @param ollama The Ollama client instance.
      * @param model The name of the Ollama model.
+     * @param capabilities The capabilities of the model, if they are already requested. Prevents a second 'show' request.
      * @returns A boolean indicating whether the Ollama model accepts images.
      */
-    protected async checkVisionSupport(ollama: Ollama, model: string): Promise<boolean> {
+    protected async checkVisionSupport(ollama: Ollama, model: string, capabilities?: Promise<string[]>): Promise<boolean> {
+        return (await (capabilities ?? this.getModelCapabilities(ollama, model))).includes('vision');
+    }
+
+    /**
+     * Gets the capabilities of the Ollama model with one 'show' request.
+     *
+     * @param ollama The Ollama client instance.
+     * @param model The name of the Ollama model.
+     * @returns The capabilities of the model, for example 'thinking' or 'vision'.
+     */
+    protected async getModelCapabilities(ollama: Ollama, model: string): Promise<string[]> {
         const result = await ollama.show({ model });
-        return result?.capabilities?.includes('vision') || false;
+        return result?.capabilities ?? [];
     }
 
     /**
@@ -318,8 +331,10 @@ export class OllamaModel implements LanguageModel {
     }
 
     protected async handleStructuredOutputRequest(ollama: Ollama, chatRequest: ChatRequest): Promise<LanguageModelParsedResponse> {
+        const supportsVision = await this.checkVisionSupport(ollama, chatRequest.model);
         const response = await ollama.chat({
             ...chatRequest,
+            messages: supportsVision || !chatRequest.messages ? chatRequest.messages : this.removeToolResultImages(chatRequest.messages),
             format: 'json',
             stream: false,
         });
@@ -355,9 +370,10 @@ export class OllamaModel implements LanguageModel {
             // even though we have a non-streaming request, we still use the streaming version for two reasons:
             // 1. we can abort the stream if the request is cancelled instead of having to wait for the entire response
             // 2. we can use think: true so the Ollama API separates thinking from content and we can filter out the thoughts in the response
+            const capabilities = this.getModelCapabilities(ollama, chatRequest.model);
             const [supportsThinking, supportsVision] = await Promise.all([
-                this.checkThinkingSupport(ollama, chatRequest.model),
-                this.checkVisionSupport(ollama, chatRequest.model)
+                this.checkThinkingSupport(ollama, chatRequest.model, capabilities),
+                this.checkVisionSupport(ollama, chatRequest.model, capabilities)
             ]);
             const thinkParam = supportsThinking ? this.getThinkingParameter(reasoning, chatRequest.model) : false;
             const messages = supportsVision ? chatRequest.messages : this.removeToolResultImages(chatRequest.messages);
