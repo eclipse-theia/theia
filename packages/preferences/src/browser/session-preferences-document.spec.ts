@@ -17,7 +17,9 @@
 import { expect } from 'chai';
 import { Container } from '@theia/core/shared/inversify';
 import { ConfigurableInMemoryResources } from '@theia/core/lib/common/configurable-in-memory-resources';
-import { PreferenceScope, PreferenceService, SESSION_PREFERENCES_URI, SessionPreferenceProvider } from '@theia/core/lib/common/preferences';
+import {
+    PreferenceLanguageOverrideService, PreferenceSchemaService, PreferenceScope, PreferenceService, SESSION_PREFERENCES_URI, SessionPreferenceProvider
+} from '@theia/core/lib/common/preferences';
 import { JSONValue } from '@theia/core/shared/@lumino/coreutils';
 import { ILogger } from '@theia/core/lib/common/logger';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
@@ -34,6 +36,8 @@ describe('SessionPreferencesDocument', () => {
         container.bind(ILogger).to(MockLogger).inSingletonScope();
         container.bind(SessionPreferenceProvider).toSelf().inSingletonScope();
         container.bind(ConfigurableInMemoryResources).toSelf().inSingletonScope();
+        container.bind(PreferenceSchemaService).toConstantValue({} as PreferenceSchemaService);
+        container.bind(PreferenceLanguageOverrideService).toSelf().inSingletonScope();
         container.bind(PreferenceService).toConstantValue({
             set: async (name: string, value: JSONValue, scope: PreferenceScope, _resource?: string, overrideIdentifier?: string) => {
                 expect(scope).to.equal(PreferenceScope.Session);

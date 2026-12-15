@@ -51,6 +51,9 @@ export class SessionPreferencesDocument implements FrontendApplicationContributi
     @inject(ConfigurableInMemoryResources)
     protected readonly inMemoryResources: ConfigurableInMemoryResources;
 
+    @inject(PreferenceLanguageOverrideService)
+    protected readonly languageOverrideService: PreferenceLanguageOverrideService;
+
     protected resource: ConfigurableMutableReferenceResource | undefined;
     protected contents = '';
     protected readonly toDispose = new DisposableCollection();
@@ -112,7 +115,7 @@ export class SessionPreferencesDocument implements FrontendApplicationContributi
         const document: JSONObject = {};
         for (const { preferenceName, overrideIdentifier, value } of this.toEntries(preferences)) {
             if (overrideIdentifier) {
-                const overrideKey = `[${overrideIdentifier}]`;
+                const overrideKey = this.languageOverrideService.markLanguageOverride(overrideIdentifier);
                 const overrides = (document[overrideKey] ?? {}) as JSONObject;
                 overrides[preferenceName] = value;
                 document[overrideKey] = overrides;
@@ -128,15 +131,19 @@ export class SessionPreferencesDocument implements FrontendApplicationContributi
      */
     protected toEntries(preferences: JSONObject): SessionPreferenceEntry[] {
         return Object.entries(preferences).map(([name, value]) => {
-            const match = /^\[([^\]]+)\]\.(.+)$/.exec(name);
-            return match ? { overrideIdentifier: match[1], preferenceName: match[2], value: value! } : { preferenceName: name, value: value! };
+            // The marker ends at the first `].`, as language identifiers contain no `]`.
+            const markerEnd = name.indexOf('].') + 1;
+            const match = markerEnd > 0 ? OVERRIDE_PROPERTY_PATTERN.exec(name.substring(0, markerEnd)) : undefined;
+            return match
+                ? { overrideIdentifier: match[1], preferenceName: name.substring(markerEnd + 1), value: value! }
+                : { preferenceName: name, value: value! };
         });
     }
 
     protected toPreferences(entries: SessionPreferenceEntry[]): JSONObject {
         const preferences: JSONObject = {};
         for (const { preferenceName, overrideIdentifier, value } of entries) {
-            preferences[overrideIdentifier ? `[${overrideIdentifier}].${preferenceName}` : preferenceName] = value;
+            preferences[overrideIdentifier ? this.languageOverrideService.overridePreferenceName({ preferenceName, overrideIdentifier }) : preferenceName] = value;
         }
         return preferences;
     }
