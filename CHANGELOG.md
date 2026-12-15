@@ -4,6 +4,12 @@
 
 - [Previous Changelogs](https://github.com/eclipse-theia/theia/tree/master/doc/changelogs/)
 
+## 1.79.0 - tbd
+
+<a name="breaking_changes_1.79.0">[Breaking Changes:](#breaking_changes_1.79.0)</a>
+
+- [core, preferences] the `--session-preference` values are loaded by the Session provider from a `SessionPreferenceSource` before the preference service is ready. `PreferenceFrontendContribution` no longer applies them: its protected `resolveCliPreferences` and `mergeEntries`, and its `CliPreferences` and `launchArgs` fields, moved to `CliPreferencesResolver`, which is bound as the source. `SessionPreferenceProvider` requires an `ILogger` [#18516](https://github.com/eclipse-theia/theia/pull/18516)
+
 ## 1.78.0 - 12/11/2026
 
 - [ai-chat] added a configurable guard that refreshed stale file state and stopped agent tool calls from failing repeatedly across model providers [#18084](https://github.com/eclipse-theia/theia/pull/18084)
