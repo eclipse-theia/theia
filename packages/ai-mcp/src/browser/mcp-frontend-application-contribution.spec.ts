@@ -264,6 +264,35 @@ describe('McpFrontendApplicationContribution', () => {
 
             expect(startedServerNames()).to.deep.equal(['code-server']);
         });
+
+        it('starts the other servers registered in code when the start of one server fails', async () => {
+            registerInCode(
+                { name: 'failing-server', command: 'node' },
+                { name: 'working-server', command: 'node' }
+            );
+            mockFrontendMCPService.startServer.withArgs('failing-server').rejects(new Error('start failed'));
+
+            contribution.onStart();
+            aiConfigurationReady.resolve();
+            await flush();
+
+            expect(startedServerNames()).to.have.members(['failing-server', 'working-server']);
+        });
+
+        it('removes a server registered in code from the blocked servers when the server is removed', async () => {
+            workspaceTrusted = false;
+            registerInCode({ name: 'code-server', command: 'node' });
+            contribution.onStart();
+            aiConfigurationReady.resolve();
+            await flush();
+            expect(Array.from(contribution.blockedUntrustedServers)).to.deep.equal(['code-server']);
+
+            registerInCode();
+            mcpServersUpdated.fire();
+            await flush();
+
+            expect(Array.from(contribution.blockedUntrustedServers)).to.deep.equal([]);
+        });
     });
 
     describe('handleServerChanges', () => {

@@ -229,7 +229,12 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
                         this.blockedUntrustedServers.add(name);
                         continue;
                     }
-                    await this.attemptSilentStartOrPromptForOAuth(name, serverDesc);
+                    try {
+                        await this.attemptSilentStartOrPromptForOAuth(name, serverDesc);
+                    } catch (error) {
+                        // Log and continue, so that one failed start does not stop the autostart of the other servers.
+                        this.logger.error(`Failed to autostart MCP server "${name}"`, error);
+                    }
                 }
             }
         }
@@ -271,10 +276,16 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
     protected async autoStartCodeRegisteredServers(): Promise<void> {
         const serverNames = await this.frontendMCPService.getServerNames();
         // Forget the removed servers, so that a server registered again is autostarted again.
+        // A removed server is also not blocked any more.
+        let blockedServerRemoved = false;
         for (const name of this.checkedCodeRegisteredServers) {
             if (!serverNames.includes(name)) {
                 this.checkedCodeRegisteredServers.delete(name);
+                blockedServerRemoved = this.blockedUntrustedServers.delete(name) || blockedServerRemoved;
             }
+        }
+        if (blockedServerRemoved) {
+            this.updateBlockedServersStatusBar();
         }
         const newServers = new Map<string, MCPServerDescription>();
         for (const name of serverNames) {
