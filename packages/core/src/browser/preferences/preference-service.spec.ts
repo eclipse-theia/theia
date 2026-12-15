@@ -788,16 +788,51 @@ describe('Preference Service', () => {
             expect(prefService.get('test.session')).equals(99);
         });
 
-        it('is dropped when the same key is written to a persistent scope', async () => {
+        it('stays in place when the same key is set in a persistent scope', async () => {
             const sessionProvider = getSessionProvider();
             getProvider(PreferenceScope.User).setPreference('test.session', 1);
             await prefService.set('test.session', 99, PreferenceScope.Session);
-            expect(prefService.get('test.session')).equals(99);
 
-            // An explicit user edit must win over the session override and clear it.
             await prefService.set('test.session', 2, PreferenceScope.User);
+            expect(sessionProvider.get('test.session')).to.equal(99);
+            expect(prefService.get('test.session')).equals(99);
+            expect(prefService.inspectInScope('test.session', PreferenceScope.User)).equals(2);
+        });
+
+        it('is removed by updateValue, which writes the value to a persistent scope', async () => {
+            const sessionProvider = getSessionProvider();
+            getProvider(PreferenceScope.User).setPreference('test.session', 1);
+            await prefService.set('test.session', 99, PreferenceScope.Session);
+
+            await prefService.updateValue('test.session', 2);
             expect(sessionProvider.get('test.session')).to.equal(undefined);
+            expect(prefService.inspectInScope('test.session', PreferenceScope.User)).equals(2);
             expect(prefService.get('test.session')).equals(2);
+        });
+
+        it('stays in place when updateValue is given the value in effect', async () => {
+            getProvider(PreferenceScope.User).setPreference('test.session', 1);
+            await prefService.set('test.session', 99, PreferenceScope.Session);
+
+            await prefService.updateValue('test.session', 99);
+            expect(getSessionProvider().get('test.session')).to.equal(99);
+            expect(prefService.inspectInScope('test.session', PreferenceScope.User)).equals(1);
+        });
+
+        it('is removed when updateValue resets the preference', async () => {
+            await prefService.set('test.session', 99, PreferenceScope.Session);
+
+            await prefService.updateValue('test.session', undefined);
+            expect(getSessionProvider().get('test.session')).to.equal(undefined);
+            expect(prefService.get('test.session')).to.equal(undefined);
+        });
+
+        it('keeps its plain value when updateValue writes a language override', async () => {
+            await prefService.set('test.session', 99, PreferenceScope.Session);
+
+            await prefService.updateValue('test.session', 3, undefined, 'json');
+            expect(getSessionProvider().get('test.session')).to.equal(99);
+            expect(prefService.get('test.session', { override: 'json' })).equals(3);
         });
 
         it('is reported via inspect().sessionValue', async () => {
@@ -805,10 +840,10 @@ describe('Preference Service', () => {
             expect(prefService.inspect('test.session')?.sessionValue).equals(42);
         });
 
-        it('emits a Session-scope change event when evicted by a persistent write', async () => {
-            // Status bar listeners rely on this: an eviction must surface as an
+        it('emits a Session-scope change event when removed by updateValue', async () => {
+            // Status bar listeners rely on this: the removal must surface as an
             // onPreferenceChanged event whose `scope` is Session, otherwise the
-            // status bar would never clear after the override is dropped.
+            // status bar would never clear after the session value is dropped.
             await prefService.set('test.session', 99, PreferenceScope.Session);
 
             const sessionScopeEvents: PreferenceScope[] = [];
@@ -818,7 +853,7 @@ describe('Preference Service', () => {
                 }
             });
             try {
-                await prefService.set('test.session', 2, PreferenceScope.User);
+                await prefService.updateValue('test.session', 2);
             } finally {
                 listener.dispose();
             }
@@ -830,7 +865,7 @@ describe('Preference Service', () => {
             const sessionProvider = getSessionProvider();
             await prefService.set('test.session', 7, PreferenceScope.Session);
             expect(sessionProvider.get('test.session')).to.equal(7);
-            // A second write to Session must not trigger eviction of itself.
+            // A second write to Session replaces the first.
             await prefService.set('test.session', 8, PreferenceScope.Session);
             expect(sessionProvider.get('test.session')).to.equal(8);
         });
@@ -956,11 +991,35 @@ describe('Preference Service', () => {
             expect(chatChanges).deep.equals([PreferenceScope.User]);
         });
 
-        it('does not choose the added scope as an implicit write target', async () => {
+        it('writes to a persistent scope and removes the value of the transient added scope on updateValue', async () => {
             await chatLayer.setPreference('test.number', 2);
             await chatService.updateValue('test.number', 5);
-            expect(chatLayer.get('test.number')).equals(2);
+            expect(chatLayer.get('test.number')).equals(undefined);
             expect(getProvider(PreferenceScope.User).get('test.number')).equals(5);
+            expect(chatService.get('test.number')).equals(5);
+        });
+
+        it('leaves the added scope alone on updateValue of a service without it', async () => {
+            await chatLayer.setPreference('test.number', 2);
+            await prefService.updateValue('test.number', 5);
+            expect(chatLayer.get('test.number')).equals(2);
+            expect(chatService.get('test.number')).equals(2);
+        });
+
+        it('writes to a persistent added scope on updateValue when it holds the value', async () => {
+            const persistentLayer = new InMemoryPreferenceProvider('chat');
+            Object.defineProperty(persistentLayer, 'transient', { value: false });
+            await persistentLayer.setPreference('test.number', 2);
+            const service = testContainer.get<PreferenceServiceFactory>(PreferenceServiceFactory)<ChatDescriptor>(
+                [...prefService.getSources(), { id: 'chat', inspectionKey: 'chat', provider: persistentLayer }]);
+            try {
+                await service.ready;
+                await service.updateValue('test.number', 5);
+                expect(persistentLayer.get('test.number')).equals(5);
+                expect(getProvider(PreferenceScope.User).get('test.number')).equals(undefined);
+            } finally {
+                service.dispose();
+            }
         });
 
         it('writes to the added scope when it is named', async () => {

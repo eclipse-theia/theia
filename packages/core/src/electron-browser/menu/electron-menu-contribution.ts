@@ -316,7 +316,7 @@ export class ElectronMenuContribution extends BrowserMenuBarContribution impleme
                     zoomLevel = ZoomLevel.MAX;
                     return;
                 };
-                this.preferenceService.set(PREF_WINDOW_ZOOM_LEVEL, zoomLevel, PreferenceScope.User);
+                this.preferenceService.updateValue(PREF_WINDOW_ZOOM_LEVEL, zoomLevel);
             }
         });
         registry.registerCommand(ElectronCommands.ZOOM_OUT, {
@@ -328,11 +328,11 @@ export class ElectronMenuContribution extends BrowserMenuBarContribution impleme
                     zoomLevel = ZoomLevel.MIN;
                     return;
                 };
-                this.preferenceService.set(PREF_WINDOW_ZOOM_LEVEL, zoomLevel, PreferenceScope.User);
+                this.preferenceService.updateValue(PREF_WINDOW_ZOOM_LEVEL, zoomLevel);
             }
         });
         registry.registerCommand(ElectronCommands.RESET_ZOOM, {
-            execute: () => this.preferenceService.set(PREF_WINDOW_ZOOM_LEVEL, ZoomLevel.DEFAULT, PreferenceScope.User)
+            execute: () => this.preferenceService.updateValue(PREF_WINDOW_ZOOM_LEVEL, ZoomLevel.DEFAULT)
         });
 
         registry.registerCommand(ElectronCommands.TOGGLE_FULL_SCREEN, {

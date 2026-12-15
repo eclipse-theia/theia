@@ -21,7 +21,6 @@ import {
     createPreferenceProxy,
     MenuContribution,
     MenuModelRegistry,
-    PreferenceScope,
     PreferenceService,
 } from '@theia/core';
 import {
@@ -79,7 +78,7 @@ export class ToolbarCommandContribution implements CommandContribution, Keybindi
         registry.registerCommand(ToolbarCommands.TOGGLE_TOOLBAR, {
             execute: () => {
                 const isVisible = this.preferenceService.get<boolean>(TOOLBAR_ENABLE_PREFERENCE_ID);
-                this.preferenceService.set(TOOLBAR_ENABLE_PREFERENCE_ID, !isVisible, PreferenceScope.User);
+                this.preferenceService.updateValue(TOOLBAR_ENABLE_PREFERENCE_ID, !isVisible);
             },
         });
 

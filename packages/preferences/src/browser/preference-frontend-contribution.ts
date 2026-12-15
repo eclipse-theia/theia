@@ -50,8 +50,8 @@ export class PreferenceFrontendContribution implements FrontendApplicationContri
         // and the call throws "Unable to write to ... Settings".
         await this.preferenceService.ready;
 
-        // The Session scope has loaded the `--session-preference` values by now. When the same key also
-        // appears in `--set-preference`, writing it to User removes the session value (see `evictSessionOverride`).
+        // When the same key also appears in `--session-preference`, the session value takes precedence for this window,
+        // as with any value set in User.
         await this.applyAll(persistent, PreferenceScope.User);
     }
 

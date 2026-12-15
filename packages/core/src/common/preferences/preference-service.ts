@@ -140,7 +140,9 @@ export interface GenericPreferenceService<D extends PreferenceScopeDescriptor> e
     get<T>(preferenceName: string, options: PreferenceGetOptions<T> & { fallback: T }): T;
     get<T>(preferenceName: string, options?: PreferenceGetOptions<T>): T | undefined;
     /**
-     * Sets the given preference to the given value.
+     * Sets the given preference to the given value in the given scope, and only there. A value set for the preference in a
+     * scope that takes precedence stays in place, so the new value may not take effect. Use {@link updateValue} to make a
+     * value take effect.
      *
      * @param preferenceName the preference identifier.
      * @param value the new value of the preference.
@@ -157,8 +159,14 @@ export interface GenericPreferenceService<D extends PreferenceScopeDescriptor> e
 
     /**
      * Determines and applies the changes necessary to apply `value` to either the `resourceUri` supplied or the active session.
-     * If there is no setting for the `preferenceName`, the change will be applied in user scope.
+     * The value is never written to a transient scope (see {@link PreferenceProvider.transient}):
+     * if there is no setting for the `preferenceName`, the change will be applied in user scope.
      * If there is a setting conflicting with the specified `value`, the change will be applied in the most specific scope with a conflicting value.
+     * The values in transient scopes that take precedence over the written scope, such as Session, are then removed,
+     * so that the new value takes effect.
+     *
+     * The value may be written to the settings of the workspace, which are shared with whoever opens it and only apply once it is trusted.
+     * To record a decision of the user, such as a consent, use {@link set} with the User scope instead.
      *
      * @param preferenceName the identifier of the preference to modify.
      * @param value the value to which to set the preference. `undefined` will reset the preference to its default value.
@@ -634,35 +642,9 @@ export class PreferenceServiceImpl implements PreferenceService {
         }
         const provider = this.getProvider(resolvedScope);
         if (provider && await provider.setPreference(preferenceName, value, resourceUri, overrideIdentifier)) {
-            await this.evictSessionOverride(preferenceName, resolvedScope, overrideIdentifier);
             return;
         }
         throw new Error(`Unable to write to ${this.getScopeName(resolvedScope)} Settings.`);
-    }
-
-    /**
-     * When a preference is written to a persistent scope, drop any in-memory session
-     * override (set via `--session-preference`) for the same key so that the explicit
-     * change takes effect for the remainder of the session. Without this, the session
-     * scope would keep shadowing the user's change because it has higher precedence.
-     *
-     * Note: this fires for any write to a persistent scope, including programmatic
-     * writes from extensions. Extensions that race with startup CLI overrides will
-     * therefore clear them. This is intentional: a programmatic write is "explicit"
-     * from the preference system's point of view, but consumers should be aware.
-     *
-     * Session preferences are global (no per-resource scoping), so `resourceUri` is
-     * not threaded through.
-     */
-    protected async evictSessionOverride(preferenceName: string, writtenScope: PreferenceScope, overrideIdentifier?: string): Promise<void> {
-        if (writtenScope === PreferenceScope.Session || writtenScope === PreferenceScope.Default || !PreferenceScope.is(writtenScope)) {
-            return;
-        }
-        const sessionProvider = this.getProvider(PreferenceScope.Session);
-        if (sessionProvider && sessionProvider.get(preferenceName, undefined, overrideIdentifier) !== undefined) {
-            // Passing `undefined` clears the value in the session provider.
-            await sessionProvider.setPreference(preferenceName, undefined as unknown as JSONValue, undefined, overrideIdentifier);
-        }
     }
 
     inspect<T extends JSONValue>(preferenceName: string, resourceUri?: string, overrideIdentifier?: string): PreferenceInspection<T> | undefined {
@@ -691,7 +673,8 @@ export class PreferenceServiceImpl implements PreferenceService {
 
     async updateValue(preferenceName: string, value: any, resourceUri?: string, overrideIdentifier?: string): Promise<void> {
         const inspection = this.inspect<any>(preferenceName, resourceUri, overrideIdentifier);
-        if (inspection) {
+        // Nothing to do if the value is already in effect, wherever it comes from.
+        if (inspection && !PreferenceUtils.deepEqual(inspection.value, value)) {
             const scopesToChange = this.getScopesToChange(inspection, value);
             const isDeletion = value === undefined
                 || (
@@ -701,7 +684,29 @@ export class PreferenceServiceImpl implements PreferenceService {
                 );
             const effectiveValue = isDeletion ? undefined : value;
             await Promise.all(scopesToChange.map(scope => this.set(preferenceName, effectiveValue, scope, resourceUri, overrideIdentifier)));
+            await this.clearTransientValuesAbove(preferenceName, scopesToChange, resourceUri, overrideIdentifier);
         }
+    }
+
+    /**
+     * Removes the value of the preference from the transient scopes that take precedence over the given scopes, so that a
+     * value written by {@link updateValue} takes effect. Only the exact value is removed: a plain value stays when a language
+     * override is written, as the override takes precedence anyway.
+     *
+     * @param writtenScopes the scopes {@link updateValue} wrote to. Without any, the values above the lowest scope it can write to are removed.
+     */
+    protected async clearTransientValuesAbove(preferenceName: string, writtenScopes: PreferenceScopeId[], resourceUri?: string,
+        overrideIdentifier?: string): Promise<void> {
+        const scopes = this.scopes;
+        const lowest = writtenScopes.length > 0
+            ? Math.min(...writtenScopes.map(scope => scopes.indexOf(scope)))
+            : scopes.findIndex(scope => this.isImplicitWriteTarget(scope));
+        if (lowest < 0) {
+            return;
+        }
+        const toClear = scopes.slice(lowest + 1).filter(scope => !this.isImplicitWriteTarget(scope)
+            && this.doInspectInScope(preferenceName, scope, resourceUri, overrideIdentifier) !== undefined);
+        await Promise.all(toClear.map(scope => this.set(preferenceName, undefined, scope as PreferenceScope, resourceUri, overrideIdentifier)));
     }
 
     protected getScopesToChange(inspection: PreferenceInspection<any>, intendedValue: any): PreferenceScope[] {
@@ -710,7 +715,7 @@ export class PreferenceServiceImpl implements PreferenceService {
         }
 
         // Scopes in ascending order of scope breadth.
-        const allScopes = [...this.scopes].reverse().filter(scope => this.isImplicitWriteTarget(scope));
+        const allScopes = [...this.scopes].reverse().filter(scope => this.isImplicitWriteTarget(scope)) as PreferenceScope[];
 
         const isScopeDefined = (scope: PreferenceScope) => this.getScopedValueFromInspection(inspection, scope) !== undefined;
 
@@ -722,12 +727,11 @@ export class PreferenceServiceImpl implements PreferenceService {
     }
 
     /**
-     * Whether {@link updateValue} may write to the given scope. Default is read-only, Session is populated only by
-     * `--session-preference`, and scopes other than the built-in ones belong to whoever added them, so none of these is
-     * a target for a regular user edit.
+     * Whether {@link updateValue} may write to the given scope: it has a provider, and the provider isn't transient.
      */
-    protected isImplicitWriteTarget(scope: PreferenceScopeId): scope is PreferenceScope {
-        return scope === PreferenceScope.User || scope === PreferenceScope.Workspace || scope === PreferenceScope.Folder;
+    protected isImplicitWriteTarget(scope: PreferenceScopeId): boolean {
+        const provider = this.getProvider(scope);
+        return !!provider && !provider.transient;
     }
 
     protected doHas(preferenceName: string, resourceUri?: string, overrideIdentifier?: string): boolean {

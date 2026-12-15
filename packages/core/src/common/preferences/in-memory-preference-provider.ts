@@ -29,6 +29,11 @@ export class InMemoryPreferenceProvider extends PreferenceProviderImpl {
     protected readonly preferences = new Map<string, JSONValue>();
 
     /**
+     * The values are lost when the application is closed.
+     */
+    readonly transient = true;
+
+    /**
      * @param scope the ID of the scope the provider stands for. It is reported as the scope of its changes.
      */
     constructor(@unmanaged() protected readonly scope: PreferenceScopeId) {

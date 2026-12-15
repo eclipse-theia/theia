@@ -73,6 +73,15 @@ export interface PreferenceProvider extends Disposable {
     ready: Promise<void>
 
     /**
+     * Whether the values of this provider are not kept across restarts, e.g. values held in memory. Providers whose values
+     * can't be written, like the defaults, are transient as well. Values kept in a settings file are not.
+     *
+     * {@link PreferenceService.updateValue} never writes to a transient scope. It removes the value from the transient scopes
+     * that take precedence over the scope it writes to, so that the value it writes takes effect.
+     */
+    readonly transient?: boolean;
+
+    /**
      * Whether t
      * @param scope the scope to handle
      */
