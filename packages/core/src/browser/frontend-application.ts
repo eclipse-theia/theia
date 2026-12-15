@@ -14,7 +14,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable, named } from 'inversify';
+import { inject, injectable, named, optional } from 'inversify';
 import { ContributionProvider, CommandRegistry, MenuModelRegistry, isOSX, BackendStopwatch, LogLevel, MeasurementContext, Stopwatch } from '../common/index.js';
 import { MaybePromise } from '../common/types.js';
 import { KeybindingRegistry } from './keybinding.js';
@@ -28,6 +28,7 @@ import { WindowService } from './window/window-service.js';
 import { TooltipService } from './tooltip-service.js';
 import { FrontendApplicationContribution } from './frontend-application-contribution.js';
 import { ILogger } from '../common/logger.js';
+import { BackendEndpointResolver } from './backend-endpoint-resolver.js';
 
 const TIMER_WARNING_THRESHOLD = 100;
 
@@ -52,6 +53,9 @@ export class FrontendApplication {
     @inject(ILogger) @named('core:FrontendApplication')
     protected readonly logger: ILogger;
 
+    @inject(BackendEndpointResolver) @optional()
+    protected readonly backendEndpointResolver: BackendEndpointResolver | undefined;
+
     private settlementContext?: MeasurementContext<FrontendApplicationContribution>;
 
     constructor(
@@ -73,6 +77,7 @@ export class FrontendApplication {
      * Start the frontend application.
      *
      * Start up consists of the following steps:
+     * - wait until the frontend knows where the backend is
      * - start frontend contributions
      * - attach the application shell to the host element
      * - initialize the application shell layout
@@ -82,6 +87,7 @@ export class FrontendApplication {
         const startup = this.backendStopwatch.start('frontend');
         this.settlementContext = new MeasurementContext(this.stopwatch, 'Frontend', TIMER_WARNING_THRESHOLD);
 
+        await this.resolveBackendEndpoint();
         await this.measure('startContributions', () => this.startContributions(), 'Start frontend contributions', false);
         this.stateService.state = 'started_contributions';
 
@@ -261,6 +267,16 @@ export class FrontendApplication {
                     this.logger.error('Could not notify contribution of layout initialization', error);
                 }
             }
+        }
+    }
+
+    /**
+     * Wait until the {@link BackendEndpointResolver} has made the address of the backend known, if one is bound.
+     */
+    protected async resolveBackendEndpoint(): Promise<void> {
+        const resolver = this.backendEndpointResolver;
+        if (resolver) {
+            await this.measure('resolveBackendEndpoint', () => resolver.resolve(), 'Wait for the address of the backend', false);
         }
     }
 

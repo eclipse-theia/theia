@@ -27,6 +27,7 @@ export * from './dialogs.js';
 export * from './tree/index.js';
 export * from './messaging/index.js';
 export * from './endpoint.js';
+export * from './backend-endpoint-resolver.js';
 export * from './common-frontend-contribution.js';
 export * from './common-menus.js';
 export * from './common-commands.js';

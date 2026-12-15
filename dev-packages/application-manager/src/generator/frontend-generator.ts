@@ -121,12 +121,19 @@ ${Array.from(frontendPreloadModules.values(), jsModulePath => `\
         reportError('Failed to run preload scripts.', reason);
     }
 ${this.ifElectron(`
-    // The window loads while the backend is still starting, and the Preloader makes the first connection to it.
-    // The port is resolved once the preload modules are loaded, so that they can rebind the resolver.
+    // The window loads while the backend is still starting. The port of the backend is resolved in the background,
+    // once the preload modules are loaded, so that they can rebind the resolver. The connection to the backend and
+    // the frontend contributions wait for it; the frontend modules load in the meantime.
+    let backendPortFailure;
     try {
         const { ElectronBackendPortResolver } = await import('@theia/core/lib/electron-browser/messaging/electron-backend-port-resolver');
-        await container.get(ElectronBackendPortResolver).resolve();
-        ${this.emitStartupLog('backend port resolved')}
+        const backendPort = container.get(ElectronBackendPortResolver).resolve();
+        backendPort.then(() => {
+            ${this.emitStartupLog('backend port resolved')}
+        }, reason => reportError('Failed to resolve the backend port.', reason));
+        // Resolves to \`false\` if the port cannot be resolved and never settles otherwise, so that a preload
+        // contribution that waits for the backend does not keep the frontend waiting for a backend it cannot reach.
+        backendPortFailure = backendPort.then(() => new Promise(() => { }), () => false);
     } catch (reason) {
         reportError('Failed to resolve the backend port.', reason);
         return false;
@@ -136,7 +143,9 @@ ${this.ifElectron(`
         try {
             const { Preloader } = await import('@theia/core/lib/browser/preload/preloader');
             const preloader = container.get(Preloader);
-            await preloader.initialize();
+            ${this.ifElectron(`if (await Promise.race([preloader.initialize(), backendPortFailure]) === false) {
+                return false;
+            }`, 'await preloader.initialize();')}
         } catch (reason) {
             reportError('Failed to run preload scripts.', reason);
         }

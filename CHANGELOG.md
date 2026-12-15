@@ -4,6 +4,12 @@
 
 - [Previous Changelogs](https://github.com/eclipse-theia/theia/tree/master/doc/changelogs/)
 
+## 1.79.0 - tbd
+
+<a name="breaking_changes_1.79.0">[Breaking Changes:](#breaking_changes_1.79.0)</a>
+
+- [core, filesystem] the Electron frontend loads its modules and runs the preload contributions while the backend starts: the generated `index.js` no longer waits for the port of the backend, so code that reads the backend address when its module is evaluated, or when it is created before the frontend contributions start, gets the default port 3000. The connection to the backend and the frontend contributions wait for the new optional `BackendEndpointResolver`, and the new `ElectronOSBackendProvider` knows the operating system of the local backend without asking it. `HTTP_UPLOAD_URL` is deprecated; use `FileUploadServiceImpl.getUploadUrl()`. See the [migration guide](doc/Migration.md) [#18564](https://github.com/eclipse-theia/theia/issues/18564) - Contributed on behalf of STMicroelectronics
+
 ## 1.78.0 - 12/11/2026
 
 - [ai-chat] added a configurable guard that refreshed stale file state and stopped agent tool calls from failing repeatedly across model providers [#18084](https://github.com/eclipse-theia/theia/pull/18084)

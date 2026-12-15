@@ -24,6 +24,7 @@ import { Deferred } from '@theia/core/lib/common/promise-util';
 import { URI } from '@theia/core';
 import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
 import { getCurrentPort } from '@theia/core/lib/electron-browser/messaging/electron-local-ws-connection-source';
+import { ElectronBackendPortResolver } from '@theia/core/lib/electron-browser/messaging/electron-backend-port-resolver';
 
 /**
  * This overide is to have remote connections still use settings, keymaps, etc. from the local machine.
@@ -39,14 +40,22 @@ export class RemoteUserStorageContribution extends UserStorageContribution {
     @inject(LocalEnvVariablesServer)
     protected readonly localEnvironments: EnvVariablesServer;
 
+    @inject(ElectronBackendPortResolver)
+    protected readonly backendPortResolver: ElectronBackendPortResolver;
+
     isRemoteConnection: Deferred<boolean> = new Deferred();
 
     @postConstruct()
     protected init(): void {
-        const port = getCurrentPort();
-        if (port) {
-            this.remoteStatusService.getStatus(Number(port)).then(status => this.isRemoteConnection.resolve(status.alive));
-        }
+        // This is constructed with the `FileService`, which can be before the port of a local backend is in the URL.
+        this.backendPortResolver.resolve().then(() => {
+            const port = getCurrentPort();
+            if (port) {
+                this.remoteStatusService.getStatus(Number(port)).then(status => this.isRemoteConnection.resolve(status.alive));
+            }
+        }, () => {
+            // A port that cannot be resolved is reported where the generated `index.js` starts the resolution.
+        });
     }
 
     protected override async getDelegate(service: FileService): Promise<FileSystemProvider> {
