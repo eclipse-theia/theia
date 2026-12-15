@@ -504,6 +504,9 @@ export class PluginManagerExtImpl extends AbstractPluginManagerExtImpl<PluginMan
         // must be in place before activation: plugins create their telemetry loggers during `activate()`
         this.telemetryExt.setLevel(params.telemetryLevel ?? 'off');
         this.outputChannelRegistryExt.setGlobalLogLevel(params.logLevel ?? types.LogLevel.Info);
+        for (const [channelName, logLevel] of Object.entries(params.channelLogLevels ?? {})) {
+            this.outputChannelRegistryExt.$setLogLevel(channelName, logLevel);
+        }
 
         if (params.extApi) {
             this.host.initExtApi(params.extApi);
