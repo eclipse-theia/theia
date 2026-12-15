@@ -450,9 +450,12 @@
 .lm-TabBar-content-container {
   display: flex;
   flex: 1;
-  min-width: 100px;
   position: relative;
   /* This is necessary for perfect-scrollbar */
+}
+
+.lm-TabBar.theia-app-bottom .lm-TabBar-content-container {
+  min-width: 100px;
 }
 
 .lm-TabBar-toolbar .item {
