@@ -14,8 +14,10 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable } from 'inversify';
+import { inject, injectable, named } from 'inversify';
+import { ContributionProvider } from '../common/contribution-provider.js';
 import { DisposableCollection } from '../common/disposable.js';
+import { isObject } from '../common/types.js';
 import { FrontendApplication } from './frontend-application.js';
 import { FrontendApplicationContribution } from './frontend-application-contribution.js';
 import { FrontendApplicationStateService } from './frontend-application-state.js';
@@ -26,8 +28,8 @@ import { ThemeService } from './theming.js';
 /**
  * What the generated `index.html` draws before the frontend bundle runs: the colours and sizes of the
  * workbench parts of the last session, so that the page looks like the workbench from the first paint
- * instead of a blank page with a spinner. Written once the application is ready, when the theme changes and
- * at the end of a session; read by an inline script of the generated page, see `FrontendGenerator`.
+ * instead of a blank page with a spinner. Written at the end of a session, when the layout of the shell is
+ * stored too, and when the theme changes; read by an inline script of the generated page, see `FrontendGenerator`.
  */
 export interface StartupSkeletonRecord {
     version: 1;
@@ -36,6 +38,8 @@ export interface StartupSkeletonRecord {
     /** The background colours of the parts as painted, i.e. computed from their elements. */
     colors: {
         titleBar?: string;
+        /** What the shell has between the top panel and the area below it, such as the toolbar of `@theia/toolbar`. */
+        toolbar?: string;
         activityBar?: string;
         sideBar?: string;
         panel?: string;
@@ -43,7 +47,13 @@ export interface StartupSkeletonRecord {
     };
     /** Sizes in CSS pixels as measured; 0 or absent for a part that is hidden or collapsed. */
     layout: {
+        /** The height of the top panel. */
         top?: number;
+        /**
+         * Where the area of the side bars, the main area and the bottom panel starts, from the top of the window.
+         * That is below `top` where the shell has something between them, such as the toolbar of `@theia/toolbar`.
+         */
+        mainTop?: number;
         leftBar?: number;
         left?: number;
         rightBar?: number;
@@ -99,6 +109,21 @@ export class StartupSkeletonStorageKeyProviderImpl implements StartupSkeletonSto
     }
 }
 
+export const TransientStatusBarStateContribution = Symbol('TransientStatusBarStateContribution');
+/**
+ * Implemented by what shows a state of its own that passes in the status bar, as a debug session or a lost
+ * connection to the backend do by its colour. The next start of the window is not expected to be in that state,
+ * so while any contribution has one, the status bar is not painted as that start will find it, and the
+ * {@link StartupSkeletonRecord} keeps the colour of the status bar that it has.
+ */
+export interface TransientStatusBarStateContribution {
+    /**
+     * Whether this contribution has a passing state that the status bar shows right now. It answers for its own
+     * state only, whatever the status bar looks like: another contribution may show a state as well.
+     */
+    hasTransientStatusBarState(): boolean;
+}
+
 /**
  * Keeps the {@link StartupSkeletonRecord} of this window up to date in `localStorage`.
  */
@@ -117,6 +142,9 @@ export class StartupSkeletonContribution implements FrontendApplicationContribut
     @inject(StartupSkeletonStorageKeyProvider)
     protected readonly storageKeyProvider: StartupSkeletonStorageKeyProvider;
 
+    @inject(ContributionProvider) @named(TransientStatusBarStateContribution)
+    protected readonly transientStatusBarStates: ContributionProvider<TransientStatusBarStateContribution>;
+
     protected readonly toDispose = new DisposableCollection();
 
     /** Whether the application is ready: nothing is stored before, as the layout is not restored yet. */
@@ -126,11 +154,13 @@ export class StartupSkeletonContribution implements FrontendApplicationContribut
     protected readonly maxWorkspaceRecords: number = 10;
 
     onStart(app: FrontendApplication): void {
-        // Layout changes are picked up at the end of the session: the shell has no event for them, and the
-        // skeleton only needs to be right for the next start.
+        // The record is stored with the layout of the shell, at the end of the session: the skeleton only needs
+        // to be right for the next start, which restores that layout. It is not stored when the application is
+        // ready, as parts of the shell may still be hidden then, e.g. the status bar until the preferences are ready.
         this.stateService.reachedState('ready').then(() => {
             this.ready = true;
-            this.store();
+            // The key is that of the URL now, which may name another workspace by the end of the session.
+            this.storageKeyProvider.getStorageKey();
             this.toDispose.push(this.themeService.onDidColorThemeChange(() => this.store()));
         });
     }
@@ -152,14 +182,14 @@ export class StartupSkeletonContribution implements FrontendApplicationContribut
             const key = this.storageKeyProvider.getStorageKey();
             const record = this.collect();
             if (record) {
-                const previous: StartupSkeletonRecord | undefined = JSON.parse(window.localStorage.getItem(key) ?? 'null') ?? undefined;
-                if (previous?.version === StartupSkeleton.VERSION) {
-                    // What is not measured this time keeps its last value: a colour such as the status bar while
-                    // offline, or the height of the bottom panel while an area is maximized.
-                    for (const part of Object.keys(previous.colors ?? {}) as (keyof StartupSkeletonRecord['colors'])[]) {
+                const previous = this.getStoredRecord(key);
+                if (previous) {
+                    // What is not measured this time keeps its last value: a colour such as the status bar in a
+                    // passing state, or the height of the bottom panel while an area is maximized.
+                    for (const part of Object.keys(previous.colors) as (keyof StartupSkeletonRecord['colors'])[]) {
                         record.colors[part] ??= previous.colors[part];
                     }
-                    for (const part of Object.keys(previous.layout ?? {}) as (keyof StartupSkeletonRecord['layout'])[]) {
+                    for (const part of Object.keys(previous.layout) as (keyof StartupSkeletonRecord['layout'])[]) {
                         record.layout[part] ??= previous.layout[part];
                     }
                 }
@@ -173,6 +203,24 @@ export class StartupSkeletonContribution implements FrontendApplicationContribut
         } catch {
             // Storage unavailable or full: the next start shows the plain loading indicator.
         }
+    }
+
+    /**
+     * The record stored under the given key, if there is one of this version. A value that cannot be read or
+     * that is not a record counts as none, so that the next record replaces it.
+     */
+    protected getStoredRecord(key: string): StartupSkeletonRecord | undefined {
+        try {
+            const record: unknown = JSON.parse(window.localStorage.getItem(key) ?? 'null');
+            if (isObject<StartupSkeletonRecord>(record) && record.version === StartupSkeleton.VERSION
+                && isObject(record.colors) && !Array.isArray(record.colors)
+                && isObject(record.layout) && !Array.isArray(record.layout)) {
+                return record as StartupSkeletonRecord;
+            }
+        } catch {
+            // Not a record.
+        }
+        return undefined;
     }
 
     /**
@@ -201,22 +249,26 @@ export class StartupSkeletonContribution implements FrontendApplicationContribut
     /**
      * Measure the workbench as it is on screen: the sizes of its parts, and their background colours as
      * painted, which may differ from the theme colours they are usually given, e.g. the status bar without
-     * a workspace or while debugging. The status bar is not measured while the application is offline, which
-     * it is at the end of a session: the next start should assume that the connection succeeds. Nor is the
-     * height of the bottom panel while it shows and the main area or the panel is maximized: the maximized
-     * area moves to an overlay, where the panel fills the window, or leaves the panel alone in their split
-     * panel, which it then fills. The next start restores neither, so its skeleton would show a panel in
-     * place of the editor area. Hidden or collapsed parts measure 0, and what is not measured is absent.
+     * a workspace. Hidden or collapsed parts measure 0, and what is not measured is absent:
+     * - the colour of the status bar while a {@link TransientStatusBarStateContribution} has a passing state
+     *   that the status bar shows. The application is offline at the end of a session, for one, and the next
+     *   start should assume that the connection succeeds.
+     * - the height of the bottom panel while it shows and the main area or the panel is maximized: the
+     *   maximized area moves to an overlay, where the panel fills the window, or leaves the panel alone in
+     *   their split panel, which it then fills. The next start restores neither, so its skeleton would show a
+     *   panel in place of the editor area.
+     * - where the area below the top panel starts, and the colour of what the shell has between them, while
+     *   an area is maximized: a shell may hide that then, as the one of `@theia/toolbar` hides the toolbar.
      */
     protected collect(): StartupSkeletonRecord | undefined {
         if (!this.shell.isAttached || !this.shell.isVisible) {
             return undefined;
         }
-        const color = (selector: string): string | undefined => {
-            const element = document.querySelector(selector);
+        const colorOf = (element: Element | undefined | null): string | undefined => {
             const value = element && window.getComputedStyle(element).backgroundColor;
             return value && value !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(value) ? value : undefined;
         };
+        const color = (selector: string): string | undefined => colorOf(document.querySelector(selector));
         const size = (id: string, dimension: 'width' | 'height'): number => {
             const element = document.getElementById(id);
             return element ? Math.round(element.getBoundingClientRect()[dimension]) : 0;
@@ -226,20 +278,24 @@ export class StartupSkeletonContribution implements FrontendApplicationContribut
         const rightContent = size('theia-right-content-panel', 'width');
         const right = size('theia-right-side-panel', 'width');
         const bottom = size(BOTTOM_AREA_ID, 'height');
+        const mainTop = document.getElementById('theia-left-right-split-panel')?.getBoundingClientRect().top;
         const maximized = !!document.querySelector(`.${MAXIMIZED_CLASS}`);
+        const transientStatusBarState = this.transientStatusBarStates.getContributions().some(contribution => contribution.hasTransientStatusBarState());
         return {
             version: StartupSkeleton.VERSION,
             time: Date.now(),
             colors: {
                 titleBar: color('#theia-top-panel'),
+                toolbar: maximized ? undefined : colorOf(this.getElementAboveMainArea()),
                 activityBar: color('#theia-left-content-panel .theia-app-sidebar-container')
                     ?? color('#theia-right-content-panel .theia-app-sidebar-container'),
                 sideBar: color('#theia-left-side-panel') ?? color('#theia-right-side-panel'),
                 panel: color(`#${BOTTOM_AREA_ID}`),
-                statusBar: document.body.classList.contains('theia-mod-offline') ? undefined : color('#theia-statusBar')
+                statusBar: transientStatusBarState ? undefined : color('#theia-statusBar')
             },
             layout: {
                 top: size('theia-top-panel', 'height'),
+                mainTop: maximized || mainTop === undefined ? undefined : Math.round(mainTop),
                 leftBar: Math.max(0, leftContent - left),
                 left,
                 rightBar: Math.max(0, rightContent - right),
@@ -248,5 +304,22 @@ export class StartupSkeletonContribution implements FrontendApplicationContribut
                 statusBar: size('theia-statusBar', 'height')
             }
         };
+    }
+
+    /**
+     * What the shell shows between its top panel and the area of the side bars, the main area and the bottom
+     * panel, if anything, such as the toolbar of `@theia/toolbar`: the part of the shell that is laid out there.
+     */
+    protected getElementAboveMainArea(): Element | undefined {
+        const mainArea = document.getElementById('theia-left-right-split-panel');
+        if (!mainArea?.parentElement) {
+            return undefined;
+        }
+        const top = Math.round(document.getElementById('theia-top-panel')?.getBoundingClientRect().bottom ?? 0);
+        const bottom = Math.round(mainArea.getBoundingClientRect().top);
+        return Array.from(mainArea.parentElement.children).find(part => {
+            const bounds = part.getBoundingClientRect();
+            return bounds.height > 0 && Math.round(bounds.top) >= top && Math.round(bounds.bottom) <= bottom;
+        });
     }
 }

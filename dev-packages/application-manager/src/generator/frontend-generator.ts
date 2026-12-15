@@ -135,7 +135,8 @@ export class FrontendGenerator extends AbstractGenerator {
      * Draws the workbench skeleton of the last session, stored by `StartupSkeletonContribution` of `@theia/core`
      * under the `theia.startupSkeleton` key, suffixed with the workspace hash of the URL where there is one,
      * in place of the spinner, and applies the last background colour (`theme.background`, as the theme
-     * preload contribution does later) before the bundle runs.
+     * preload contribution does later) before the bundle runs. The background comes first: a record that
+     * cannot be read costs the page its skeleton only.
      * The storage keys and the record version are those of `StartupSkeleton` and `DEFAULT_BACKGROUND_COLOR_STORAGE_KEY`
      * in `@theia/core`.
      * The script sets styles as properties of the elements and not as `style` attributes, which a
@@ -146,14 +147,14 @@ export class FrontendGenerator extends AbstractGenerator {
     (function () {
         try {
             var storage = window.localStorage;
-            var key = 'theia.startupSkeleton';
-            var record = JSON.parse((location.hash && storage.getItem(key + ':' + location.hash)) || storage.getItem(key) || 'null');
-            var colors = record && record.version === 1 && record.colors || {};
-            var layout = record && record.version === 1 && record.layout;
             var background = storage.getItem('theme.background')
                 || (window.matchMedia('(prefers-color-scheme: dark)').matches
                     ? '${DefaultTheme.defaultBackgroundColor(true)}' : '${DefaultTheme.defaultBackgroundColor(false)}');
             document.documentElement.style.setProperty('--theia-editor-background', background);
+            var key = 'theia.startupSkeleton';
+            var record = JSON.parse((location.hash && storage.getItem(key + ':' + location.hash)) || storage.getItem(key) || 'null');
+            var colors = record && record.version === 1 && record.colors || {};
+            var layout = record && record.version === 1 && record.layout;
             var preload = document.querySelector('.theia-preload.theia-preload-default');
             if (!preload || !layout) {
                 return;
@@ -175,22 +176,25 @@ export class FrontendGenerator extends AbstractGenerator {
             }
             var width = window.innerWidth, height = window.innerHeight;
             var top = layout.top || 0, status = layout.statusBar || 0;
+            // The parts below the title bar start below what the shell has between them, such as a toolbar.
+            var mainTop = Math.max(top, layout.mainTop || 0);
             var leftBar = layout.leftBar || 0, left = layout.left || 0, rightBar = layout.rightBar || 0, right = layout.right || 0;
             // The panel stays below the title bar, also in a window that is smaller than the one of the last session.
-            var bottom = Math.max(0, Math.min(layout.bottom || 0, height - top - status));
+            var bottom = Math.max(0, Math.min(layout.bottom || 0, height - mainTop - status));
             if (top) { part(colors.titleBar, { top: 0, left: 0, right: 0, height: top }); }
+            if (mainTop > top) { part(colors.toolbar, { top: top, left: 0, right: 0, height: mainTop - top }); }
             if (status) { part(colors.statusBar, { bottom: 0, left: 0, right: 0, height: status }); }
-            if (leftBar) { part(colors.activityBar, { top: top, bottom: status, left: 0, width: leftBar }); }
-            if (left) { part(colors.sideBar, { top: top, bottom: status, left: leftBar, width: left }); }
-            if (rightBar) { part(colors.activityBar, { top: top, bottom: status, right: 0, width: rightBar }); }
-            if (right) { part(colors.sideBar, { top: top, bottom: status, right: rightBar, width: right }); }
+            if (leftBar) { part(colors.activityBar, { top: mainTop, bottom: status, left: 0, width: leftBar }); }
+            if (left) { part(colors.sideBar, { top: mainTop, bottom: status, left: leftBar, width: left }); }
+            if (rightBar) { part(colors.activityBar, { top: mainTop, bottom: status, right: 0, width: rightBar }); }
+            if (right) { part(colors.sideBar, { top: mainTop, bottom: status, right: rightBar, width: right }); }
             if (bottom) { part(colors.panel, { bottom: status, left: leftBar + left, right: rightBar + right, height: bottom }); }
             // Keep the spinner, centered in the editor area of the skeleton. Where the panel or the side bars
             // leave the editor area no room for the spinner, it is centered over them as well.
-            var tall = height - top - status - bottom >= ${PRELOAD_SPINNER_SIZE};
+            var tall = height - mainTop - status - bottom >= ${PRELOAD_SPINNER_SIZE};
             var wide = width - leftBar - left - rightBar - right >= ${PRELOAD_SPINNER_SIZE};
             var editorArea = place({
-                top: top, bottom: status + (tall ? bottom : 0), left: wide ? leftBar + left : 0, right: wide ? rightBar + right : 0
+                top: mainTop, bottom: status + (tall ? bottom : 0), left: wide ? leftBar + left : 0, right: wide ? rightBar + right : 0
             });
             editorArea.className = 'theia-preload-skeleton-editor';
             var spinner = preload.querySelector('.theia-preload-spinner');
