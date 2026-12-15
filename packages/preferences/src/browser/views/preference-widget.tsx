@@ -54,7 +54,7 @@ export class PreferencesWidget extends Panel implements StatefulWidget {
         return this.searchbarWidget.updateSearchTerm(query);
     }
 
-    setScope(scope: PreferenceScope.User | PreferenceScope.Workspace | URI): void {
+    setScope(scope: PreferenceScope.User | PreferenceScope.Workspace | PreferenceScope.Session | URI): void {
         this.tabBarWidget.setScope(scope);
     }
 

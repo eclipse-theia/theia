@@ -22,7 +22,7 @@ import URI from '@theia/core/lib/common/uri';
 import { FileStat } from '@theia/filesystem/lib/common/files';
 import { PreferenceScopeCommandManager } from '../util/preference-scope-command-manager.js';
 import { Preference, PreferenceMenus } from '../util/preference-types.js';
-import { CommandRegistry, DisposableCollection, Emitter, MenuModelRegistry, PreferenceScope } from '@theia/core/lib/common';
+import { CommandRegistry, DisposableCollection, Emitter, MenuModelRegistry, PreferenceScope, PreferenceService } from '@theia/core/lib/common';
 import { nls } from '@theia/core/lib/common/nls';
 
 const USER_TAB_LABEL = nls.localizeByDefault('User');
@@ -31,6 +31,7 @@ const WORKSPACE_TAB_LABEL = nls.localizeByDefault('Workspace');
 const WORKSPACE_TAB_INDEX = PreferenceScope['Workspace'];
 const FOLDER_TAB_LABEL = nls.localizeByDefault('Folder');
 const FOLDER_TAB_INDEX = PreferenceScope['Folder'];
+const SESSION_TAB_INDEX = PreferenceScope['Session'];
 
 const PREFERENCE_TAB_CLASSNAME = 'preferences-scope-tab';
 const GENERAL_FOLDER_TAB_CLASSNAME = 'preference-folder';
@@ -57,12 +58,14 @@ export class PreferencesScopeTabBar extends TabBar<Widget> implements StatefulWi
     @inject(LabelProvider) protected readonly labelProvider: LabelProvider;
     @inject(CommandRegistry) protected readonly commandRegistry: CommandRegistry;
     @inject(MenuModelRegistry) protected readonly menuModelRegistry: MenuModelRegistry;
+    @inject(PreferenceService) protected readonly preferenceService: PreferenceService;
 
     protected readonly onScopeChangedEmitter = new Emitter<Preference.SelectedScopeDetails>();
     readonly onScopeChanged = this.onScopeChangedEmitter.event;
 
     protected toDispose = new DisposableCollection();
     protected folderTitle: Title<Widget>;
+    protected sessionTitle: Title<Widget> | undefined;
     protected currentWorkspaceRoots: FileStat[] = [];
     protected currentSelection: Preference.SelectedScopeDetails = Preference.DEFAULT_SCOPE;
     protected editorScrollAtTop = true;
@@ -97,6 +100,11 @@ export class PreferencesScopeTabBar extends TabBar<Widget> implements StatefulWi
         });
         this.toDispose.pushAll([
             this.workspaceService.onWorkspaceChanged(newRoots => this.doUpdateDisplay(newRoots)),
+            this.preferenceService.onPreferenceChanged(change => {
+                if (change.scope === PreferenceScope.Session) {
+                    this.updateSessionTab();
+                }
+            }),
             this.workspaceService.onWorkspaceLocationChanged(() => this.doUpdateDisplay(this.workspaceService.tryGetRoots())),
         ]);
         const tabUnderline = document.createElement('div');
@@ -131,6 +139,34 @@ export class PreferencesScopeTabBar extends TabBar<Widget> implements StatefulWi
             this.addWorkspaceTab(this.workspaceService.workspace);
         }
         this.addOrUpdateFolderTab();
+        this.preferenceService.ready.then(() => this.updateSessionTab());
+    }
+
+    /**
+     * Adds the Session tab once the Session scope holds values, e.g. those passed with `--session-preference`.
+     * The tab stays when the values are removed, so that it doesn't disappear while it is in use.
+     */
+    protected updateSessionTab(): void {
+        if (!this.sessionTitle && this.hasSessionValues()) {
+            this.sessionTitle = new Title({
+                dataset: { uri: '', scope: SESSION_TAB_INDEX.toString() },
+                label: nls.localizeByDefault('Session'),
+                owner: this,
+                className: PREFERENCE_TAB_CLASSNAME
+            });
+            this.addTab(this.sessionTitle);
+        }
+    }
+
+    protected hasSessionValues(): boolean {
+        const session = this.preferenceService.getSources().find(source => source.id === PreferenceScope.Session);
+        return !!session && Object.keys(session.provider.getPreferences()).length > 0;
+    }
+
+    override insertTab(index: number, value: Title<Widget> | Title.IOptions<Widget>): Title<Widget> {
+        // The Session tab stays last, as the Session scope takes precedence over the others.
+        const sessionIndex = this.sessionTitle && value !== this.sessionTitle ? this.titles.indexOf(this.sessionTitle) : -1;
+        return super.insertTab(sessionIndex === -1 ? index : Math.min(index, sessionIndex), value);
     }
 
     protected override onUpdateRequest(msg: Message): void {
@@ -297,14 +333,14 @@ export class PreferencesScopeTabBar extends TabBar<Widget> implements StatefulWi
         this.onScopeChangedEmitter.fire(this.currentSelection);
     }
 
-    setScope(scope: PreferenceScope.User | PreferenceScope.Workspace | URI): void {
+    setScope(scope: PreferenceScope.User | PreferenceScope.Workspace | PreferenceScope.Session | URI): void {
         const details = scope instanceof URI ? this.getDetailsForResource(scope) : this.getDetailsForScope(scope);
         if (details) {
             this.setNewScopeSelection(details);
         }
     }
 
-    protected getDetailsForScope(scope: PreferenceScope.User | PreferenceScope.Workspace): Preference.SelectedScopeDetails | undefined {
+    protected getDetailsForScope(scope: PreferenceScope.User | PreferenceScope.Workspace | PreferenceScope.Session): Preference.SelectedScopeDetails | undefined {
         const stringifiedSelectionScope = scope.toString();
         const correspondingTitle = this.titles.find(title => title.dataset.scope === stringifiedSelectionScope);
         return this.toScopeDetails(correspondingTitle);
