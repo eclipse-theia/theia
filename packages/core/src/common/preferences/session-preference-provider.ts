@@ -21,6 +21,14 @@ import { PreferenceProviderDataChange } from './preference-provider.js';
 import { Deferred } from '../promise-util.js';
 import { PreferenceScope } from './preference-scope.js';
 import { ILogger } from '../logger.js';
+import { PreferenceConfigurations } from './preference-configurations.js';
+import URI from '../uri.js';
+
+/**
+ * The URI of the document that shows the values of the Session scope. Named like the settings files,
+ * so that it is edited as JSON with comments.
+ */
+export const SESSION_PREFERENCES_URI = new URI('session-preferences:/settings.json');
 
 /**
  * A value with which the Session scope starts.
@@ -99,5 +107,16 @@ export class SessionPreferenceProvider extends InMemoryPreferenceProvider {
 
     override canHandleScope(scope: PreferenceScope): boolean {
         return scope === PreferenceScope.Session;
+    }
+
+    @inject(PreferenceConfigurations) @optional()
+    protected readonly configurations?: PreferenceConfigurations;
+
+    /**
+     * @returns {@link SESSION_PREFERENCES_URI} for the settings. The Session scope has no other sections.
+     */
+    override getConfigUri(resourceUri?: string, sectionName?: string): URI | undefined {
+        const isSettings = sectionName === undefined || sectionName === (this.configurations?.getConfigName() ?? 'settings');
+        return isSettings ? SESSION_PREFERENCES_URI : undefined;
     }
 }
