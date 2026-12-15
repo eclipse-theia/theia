@@ -4,6 +4,12 @@
 
 - [Previous Changelogs](https://github.com/eclipse-theia/theia/tree/master/doc/changelogs/)
 
+## 1.79.0 - tbd
+
+<a name="breaking_changes_1.79.0">[Breaking Changes:](#breaking_changes_1.79.0)</a>
+
+- [core, preferences] the preferences UI lists preferences by the `owner` of their `PreferenceSchema`, which the `PreferenceSchemaService` sets on each property together with the schema's `title` as `category`. `IJSONSchema.owner` and `IJSONSchema.group` are removed and `PreferenceDataProperty.owner` is a `PreferenceOwner`, and `PreferenceTreeGenerator.createPluginLeafNode` takes whether the owner has several categories instead of reading `group` [#18396](https://github.com/eclipse-theia/theia/pull/18396)
+
 ## 1.78.0 - 12/11/2026
 
 - [ai-chat] added a configurable guard that refreshed stale file state and stopped agent tool calls from failing repeatedly across model providers [#18084](https://github.com/eclipse-theia/theia/pull/18084)
