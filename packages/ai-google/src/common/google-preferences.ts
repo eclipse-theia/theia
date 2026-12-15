@@ -15,7 +15,7 @@
 // *****************************************************************************
 
 import { AI_CORE_PREFERENCES_TITLE, MODEL_PROVIDER_TYPE_DETAIL, ModelProviderTypeDetail } from '@theia/ai-core/lib/common/ai-core-preferences';
-import { LINUX_ENV_HINT, nls, PreferenceSchema } from '@theia/core';
+import { LINUX_ENV_HINT, nls, PreferenceSchema, PreferenceScope } from '@theia/core';
 
 export const API_KEY_PREF = 'ai-features.google.apiKey';
 export const ALLOW_ENV_API_KEY_PREF = 'ai-features.google.allowEnvironmentApiKey';
@@ -38,6 +38,7 @@ export const GooglePreferencesSchema: PreferenceSchema = {
         [ALLOW_ENV_API_KEY_PREF]: {
             type: 'boolean',
             default: false,
+            scope: PreferenceScope.User,
             title: AI_CORE_PREFERENCES_TITLE,
             markdownDescription: nls.localize('theia/ai/google/allowEnvApiKey/description',
                 'Allow Theia to use a Google AI (Gemini) API key found in the environment (`GOOGLE_API_KEY` / `GEMINI_API_KEY`). '

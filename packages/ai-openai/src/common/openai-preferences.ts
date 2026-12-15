@@ -18,7 +18,7 @@ import {
     AI_CORE_PREFERENCES_TITLE, MODEL_PROVIDER_TYPE_DETAIL, ModelProviderTypeDetail, PREFERENCE_NAME_SERVER_SIDE_COMPACTION
 } from '@theia/ai-core/lib/common/ai-core-preferences';
 import { SERVER_SIDE_COMPACTION_TOKEN_THRESHOLD_MINIMUM } from '@theia/ai-core/lib/common/language-model';
-import { LINUX_ENV_HINT, nls, PreferenceSchema } from '@theia/core';
+import { LINUX_ENV_HINT, nls, PreferenceSchema, PreferenceScope } from '@theia/core';
 
 export const API_KEY_PREF = 'ai-features.openAiOfficial.openAiApiKey';
 export const ALLOW_ENV_API_KEY_PREF = 'ai-features.openAiOfficial.allowEnvironmentApiKey';
@@ -42,6 +42,7 @@ on the machine running Theia. Use the environment variable `OPENAI_API_KEY` to s
         [ALLOW_ENV_API_KEY_PREF]: {
             type: 'boolean',
             default: false,
+            scope: PreferenceScope.User,
             title: AI_CORE_PREFERENCES_TITLE,
             markdownDescription: nls.localize('theia/ai/openai/allowEnvApiKey/description',
                 'Allow Theia to use an OpenAI API key found in the environment (`OPENAI_API_KEY`). '
