@@ -454,7 +454,7 @@
   /* This is necessary for perfect-scrollbar */
 }
 
-.lm-TabBar.theia-app-bottom .lm-TabBar-content-container {
+.lm-TabBar.lm-TabBar.theia-app-centers .lm-TabBar-content-container {
   min-width: 100px;
 }
 
