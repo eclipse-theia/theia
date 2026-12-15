@@ -111,6 +111,9 @@ export class DebugViewModel implements Disposable {
         this.toDispose.push(this.breakpointManager.onDidChangeMarkers(uri => {
             this.fireDidChangeBreakpoints(uri);
         }));
+        this.toDispose.push(this.breakpointManager.onDidUpdateSessionData(uri => {
+            this.fireDidChangeBreakpoints(uri);
+        }));
         this.toDispose.push(this.manager.onDidResolveLazyVariable(({ session, variable }) => {
             if (session === this.currentSession) {
                 this.fireDidResolveLazyVariable(variable);
