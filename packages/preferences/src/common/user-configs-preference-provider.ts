@@ -60,7 +60,7 @@ export class UserConfigsPreferenceProvider extends PreferenceProviderImpl {
     }
 
     protected createProviders(userStorageLocation: URI): void {
-        for (const configName of [...this.configurations.getSectionNames(), this.configurations.getConfigName()]) {
+        for (const configName of [this.configurations.getConfigName(), ...this.configurations.getSectionNames()]) {
             const sectionUri = userStorageLocation.resolve(configName + '.json');
             const sectionKey = sectionUri.toString();
             if (!this.providers.has(sectionKey)) {

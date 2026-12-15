@@ -286,8 +286,8 @@ describe('Launch Preferences', function () {
         },
         expectation: {
             'version': '0.2.0',
-            'configurations': [validConfiguration2, validConfiguration, bogusConfiguration],
-            'compounds': [validCompound, bogusCompound, bogusCompound2]
+            'configurations': [validConfiguration, bogusConfiguration],
+            'compounds': [bogusCompound, bogusCompound2]
         }
     });
 
@@ -307,7 +307,7 @@ describe('Launch Preferences', function () {
         expectation: {
             'version': '0.2.0',
             'configurations': [validConfiguration2],
-            'compounds': [validCompound, bogusCompound, bogusCompound2]
+            'compounds': [bogusCompound, bogusCompound2]
         },
         inspectExpectation: {
             preferenceName: 'launch',
@@ -315,7 +315,7 @@ describe('Launch Preferences', function () {
             workspaceValue: {
                 'version': '0.2.0',
                 'configurations': [validConfiguration2],
-                'compounds': [validCompound, bogusCompound, bogusCompound2]
+                'compounds': [bogusCompound, bogusCompound2]
             }
         }
     });
@@ -479,34 +479,9 @@ describe('Launch Preferences', function () {
         if (typeof config1 === 'object' && !Array.isArray(config1)) {
             result = { ...config1 };
         }
+        // `configurations` and `compounds` of `config2` (launch.json) replace those of `config1` (settings.json).
         if (typeof config2 === 'object' && !Array.isArray(config2)) {
             result = { ...(result ?? {}), ...config2 }
-        }
-        // merge configurations and compounds arrays
-        const mergedConfigurations = mergeArrays(config1?.configurations, config2?.configurations);
-        if (mergedConfigurations) {
-            result.configurations = mergedConfigurations
-        }
-        const mergedCompounds = mergeArrays(config1?.compounds, config2?.compounds);
-        if (mergedCompounds) {
-            result.compounds = mergedCompounds;
-        }
-        return result;
-    }
-
-    function mergeArrays(array1, array2) {
-        if (array1 === undefined && array2 === undefined) {
-            return undefined;
-        }
-        if (!Array.isArray(array1) && !Array.isArray(array2)) {
-            return undefined;
-        }
-        let result = [];
-        if (Array.isArray(array1)) {
-            result = [...array1];
-        }
-        if (Array.isArray(array2)) {
-            result = [...result, ...array2];
         }
         return result;
     }
@@ -680,11 +655,7 @@ describe('Launch Preferences', function () {
 
                     const inspect = preferences.inspect('launch');
                     const actual = inspect && inspect.workspaceValue && inspect.workspaceValue.configurations;
-                    let expect = [validConfiguration, validConfiguration2];
-                    if (Array.isArray(settingsLaunch?.configurations)) {
-                        expect = [...(settingsLaunch.configurations), ...expect]
-                    }
-                    assert.deepStrictEqual(actual, expect);
+                    assert.deepStrictEqual(actual, [validConfiguration, validConfiguration2]);
                 });
             }
 
