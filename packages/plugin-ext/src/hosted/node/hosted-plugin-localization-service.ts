@@ -72,11 +72,10 @@ export class HostedPluginLocalizationService implements BackendApplicationContri
 
     async deployLocalizations(plugin: DeployedPlugin): Promise<void> {
         const disposable = new DisposableCollection();
-        const pluginLocalizations = this.getValidLocalizations(plugin);
-        if (pluginLocalizations.length > 0) {
+        if (plugin.contributes?.localizations) {
             // Indicator that this plugin is a vscode language pack
             // Language packs translate Theia and some builtin vscode extensions
-            const localizations = buildLocalizations(plugin.metadata.model.packageUri, pluginLocalizations);
+            const localizations = buildLocalizations(plugin.metadata.model.packageUri, plugin.contributes.localizations);
             disposable.push(this.localizationProvider.addLocalizations(...localizations));
         }
         if (plugin.metadata.model.l10n || plugin.contributes?.localizations) {
@@ -102,10 +101,9 @@ export class HostedPluginLocalizationService implements BackendApplicationContri
         const disposable = new DisposableCollection();
         const pluginId = plugin.metadata.model.id;
         const packageUri = new URI(plugin.metadata.model.packageUri);
-        const localizations = this.getValidLocalizations(plugin);
-        if (localizations.length > 0) {
+        if (plugin.contributes?.localizations) {
             const l10nPromises: Promise<void>[] = [];
-            for (const localization of localizations) {
+            for (const localization of plugin.contributes.localizations) {
                 for (const translation of localization.translations) {
                     l10nPromises.push(getL10nTranslation(plugin.metadata.model.packageUri, translation).then(l10n => {
                         if (l10n) {
@@ -196,10 +194,9 @@ export class HostedPluginLocalizationService implements BackendApplicationContri
         const cacheDir = await this.getLocalizationCacheDir();
         const configs = new Map<string, Record<string, string>>();
         for (const plugin of plugins) {
-            const localizations = this.getValidLocalizations(plugin);
-            if (localizations.length > 0) {
+            if (plugin.contributes?.localizations) {
                 const pluginPath = new URI(plugin.metadata.model.packageUri).path.fsPath();
-                for (const localization of localizations) {
+                for (const localization of plugin.contributes.localizations) {
                     const config = configs.get(localization.languageId) || {};
                     for (const translation of localization.translations) {
                         const fullPath = path.join(pluginPath, translation.path);
@@ -221,27 +218,6 @@ export class HostedPluginLocalizationService implements BackendApplicationContri
             this.translationConfigFiles.set(language, configFile);
             await fs.writeJson(configFile, config);
         }
-    }
-
-    /**
-     * Returns the localizations contributed by the plugin, skipping those with an invalid language ID.
-     */
-    protected getValidLocalizations(plugin: DeployedPlugin): PluginLocalization[] {
-        const localizations = plugin.contributes?.localizations ?? [];
-        return localizations.filter(localization => {
-            if (this.isValidLanguageId(localization.languageId)) {
-                return true;
-            }
-            this.logger.warn(`Ignoring localization with invalid language ID '${localization.languageId}' contributed by plugin '${plugin.metadata.model.id}'.`);
-            return false;
-        });
-    }
-
-    /**
-     * Checks whether the given value is a valid language ID, e.g. `de`, `zh-cn` or `qps-ploc`.
-     */
-    protected isValidLanguageId(languageId: unknown): boolean {
-        return typeof languageId === 'string' && /^[a-z]{2,3}(-[a-z0-9]{1,8})*$/i.test(languageId);
     }
 
     protected async getLocalizationCacheDir(): Promise<string> {

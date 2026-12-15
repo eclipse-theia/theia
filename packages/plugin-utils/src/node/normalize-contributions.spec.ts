@@ -505,6 +505,29 @@ describe('normalize-contributions', () => {
             }]);
         });
 
+        it('drops localizations with an invalid language ID and reports them', () => {
+            const warnings: string[] = [];
+            const ctx = createNormalizeCtx({ name: 'l10n', packagePath: '/tmp/plugin' }, {
+                onWarn: message => {
+                    warnings.push(message);
+                }
+            });
+            const plugin = manifest({
+                name: 'l10n',
+                packagePath: '/tmp/plugin',
+                contributes: {
+                    localizations: [
+                        { languageId: '../../outside', translations: [] },
+                        { languageId: 'zh-cn', translations: [] },
+                        { languageId: 'qps-ploc', translations: [] }
+                    ]
+                }
+            });
+            expect(readLocalizations(plugin, ctx)?.map(localization => localization.languageId)).to.deep.equal(['zh-cn', 'qps-ploc']);
+            expect(warnings).to.have.length(1);
+            expect(warnings[0]).to.contain('../../outside');
+        });
+
         it('honors readLocalization / readTranslation ctx hooks', () => {
             const plugin = manifest({
                 name: 'l10n',

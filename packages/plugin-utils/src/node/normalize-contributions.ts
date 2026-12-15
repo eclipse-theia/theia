@@ -438,7 +438,21 @@ export function readLocalizations(
     const readLocalizationFn = ctx?.readLocalization ?? ((entry, pluginPath) => readLocalization(entry, pluginPath, ctx));
     return localizations
         .filter(isRawLocalization)
+        .filter(entry => {
+            if (isValidLanguageId(entry.languageId)) {
+                return true;
+            }
+            ctx?.onWarn(`'contributes.localizations.languageId' of '${pck.name}' must be a valid locale, e.g. 'de' or 'zh-cn'. Provided value: ${entry.languageId}`);
+            return false;
+        })
         .map(entry => readLocalizationFn(entry, pck.packagePath));
+}
+
+/**
+ * Checks whether the given value is a valid language ID, e.g. `de`, `zh-cn` or `qps-ploc`.
+ */
+function isValidLanguageId(languageId: string): boolean {
+    return /^[a-z]{2,3}(-[a-z0-9]{1,8})*$/i.test(languageId);
 }
 
 export function readLocalization(
