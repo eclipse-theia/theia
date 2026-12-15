@@ -301,6 +301,9 @@ describe('GoogleLanguageModelsManagerImpl - fetchAvailableModels', () => {
             listedModel('models/gemini-2.5-flash-preview-tts'),
             listedModel('models/gemini-2.5-flash-image'),
             listedModel('models/gemini-2.5-computer-use-preview'),
+            listedModel('models/gemini-nano-banana-3'),
+            listedModel('models/gemini-3.5-transcribe'),
+            listedModel('models/gemini-transcribe-1'),
             // The Live API and embedding models need no id term: they report what they can do.
             listedModel('models/gemini-2.5-flash-live', ['bidiGenerateContent']),
             listedModel('models/gemini-embedding-001', ['embedContent']),

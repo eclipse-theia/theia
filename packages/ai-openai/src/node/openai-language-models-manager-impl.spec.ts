@@ -124,6 +124,9 @@ describe('OpenAiLanguageModelsManagerImpl - fetchAvailableModels', () => {
             // Caught by the same `search` term, and rightly so: it speaks the responses API, not this one.
             { id: 'o3-deep-research' },
             { id: 'gpt-3.5-turbo-instruct' },
+            // Domain configurations of a chat model, including a release-pinned one.
+            { id: 'gpt-6.3-astra-healthcare' },
+            { id: 'gpt-6.2-sol-healthcare-2026-11-24' },
             { id: 'gpt-5.5' }
         ];
         const result = await manager.fetchAvailableModels();

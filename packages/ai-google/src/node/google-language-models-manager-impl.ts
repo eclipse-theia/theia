@@ -158,9 +158,9 @@ export class GoogleLanguageModelsManagerImpl implements GoogleLanguageModelsMana
     /**
      * Heuristic for the Gemini chat models among the entries that are left once {@link toDiscoveredModels}
      * has dropped what cannot generate content at all. Two things remain to be excluded, and both
-     * report `generateContent` like a chat model: a model that generates something other than text
-     * (an image, speech), and one that answers through an agentic API of its own (deep research,
-     * computer use, robotics). Everything outside the `gemini-*` family goes too — Gemma, LearnLM —
+     * report `generateContent` like a chat model: a model that does something other than produce text
+     * from a conversation (an image, including the `nano-banana` image models, speech, a transcription),
+     * and one that answers through an agentic API of its own (deep research, computer use, robotics). Everything outside the `gemini-*` family goes too — Gemma, LearnLM —
      * since being able to generate content does not make a model one of the models this provider is
      * about. Anything this misses can be configured as a custom endpoint.
      *
@@ -176,7 +176,7 @@ export class GoogleLanguageModelsManagerImpl implements GoogleLanguageModelsMana
         if (!/^gemini-/.test(id)) {
             return false;
         }
-        return !/(image|tts|deep-research|computer-use|robotics)/.test(id);
+        return !/(image|nano-banana|tts|transcribe|deep-research|computer-use|robotics)/.test(id);
     }
 
     /**
