@@ -102,9 +102,44 @@ export function stateToTheme(state: MonacoThemeState): Theme {
 
 @injectable()
 export class ThemeServiceWithDB extends ThemeService {
+    /**
+     * IDs of the VS Code built-in themes that were renamed in VS Code 1.146.0, mapped to their new IDs.
+     * Such a theme is found by its old and by its new ID, so that settings with an old ID keep working
+     * and applications can still ship built-in themes older than VS Code 1.146.0.
+     */
+    static readonly RENAMED_THEME_IDS: ReadonlyMap<string, string> = new Map([
+        ['Default Dark Modern', 'Dark Modern'],
+        ['Default Light Modern', 'Light Modern'],
+        ['Default Dark+', 'Dark+'],
+        ['Default Light+', 'Light+']
+    ]);
+
+    /** The theme loaded from the DB at startup because no theme with its ID was registered yet */
+    protected retrievedTheme: Theme | undefined;
+
     protected onDidRetrieveThemeEmitter = new Emitter<MonacoThemeState>();
     get onDidRetrieveTheme(): Event<MonacoThemeState> {
         return this.onDidRetrieveThemeEmitter.event;
+    }
+
+    /**
+     * @returns the other ID of a theme that was renamed in VS Code 1.146.0, i.e. the new ID for the old one and the other way around
+     */
+    getRenamedThemeId(themeId: string): string | undefined {
+        for (const [oldId, newId] of ThemeServiceWithDB.RENAMED_THEME_IDS) {
+            if (themeId === oldId) {
+                return newId;
+            }
+            if (themeId === newId) {
+                return oldId;
+            }
+        }
+        return undefined;
+    }
+
+    protected override tryGetTheme(themeId: string): Theme | undefined {
+        const renamedId = this.getRenamedThemeId(themeId);
+        return this.themes[themeId] ?? (renamedId !== undefined ? this.themes[renamedId] : undefined);
     }
 
     override loadUserTheme(): void {
@@ -113,8 +148,9 @@ export class ThemeServiceWithDB extends ThemeService {
 
     protected async loadUserThemeWithDB(): Promise<void> {
         const themeId = window.localStorage.getItem(ThemeService.STORAGE_KEY) ?? this.defaultTheme.id;
-        const theme = this.themes[themeId] ?? await getThemes().then(themes => {
-            const matchingTheme = themes.find(candidate => candidate.id === themeId);
+        const renamedId = this.getRenamedThemeId(themeId);
+        const theme = this.tryGetTheme(themeId) ?? await getThemes().then(themes => {
+            const matchingTheme = themes.find(candidate => candidate.id === themeId) ?? themes.find(candidate => candidate.id === renamedId);
             if (matchingTheme) {
                 this.onDidRetrieveThemeEmitter.fire(matchingTheme);
                 return stateToTheme(matchingTheme);
@@ -123,8 +159,26 @@ export class ThemeServiceWithDB extends ThemeService {
         // In case the theme comes from the DB.
         if (!this.themes[theme.id]) {
             this.themes[theme.id] = theme;
+            this.retrievedTheme = theme;
         }
         this.setCurrentTheme(theme.id, false);
         this.deferredInitializer.resolve();
+    }
+
+    /**
+     * Removes the theme that was loaded from the DB at startup, if it has the given ID and no theme was registered under that ID since.
+     * If it is the current theme, the theme found for the ID then, e.g. under the other ID of a renamed theme, becomes the current theme.
+     */
+    removeRetrievedTheme(themeId: string): void {
+        const theme = this.retrievedTheme;
+        if (!theme || theme.id !== themeId || this.themes[themeId] !== theme) {
+            return;
+        }
+        this.retrievedTheme = undefined;
+        delete this.themes[themeId];
+        if (this.getCurrentTheme() === theme) {
+            this.setCurrentTheme(this.getTheme(themeId).id, false);
+        }
+        this.updateColorThemePreference();
     }
 }

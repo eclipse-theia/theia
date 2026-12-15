@@ -111,7 +111,7 @@ export class ThemeService {
     }
 
     getTheme(themeId: string): Theme {
-        return this.themes[themeId] || this.defaultTheme;
+        return this.tryGetTheme(themeId) || this.defaultTheme;
     }
 
     protected tryGetTheme(themeId: string): Theme | undefined {
@@ -149,7 +149,7 @@ export class ThemeService {
 
     protected getConfiguredTheme(): Theme | undefined {
         const configuredId = this.preferences.get<string>(COLOR_THEME_PREFERENCE_KEY);
-        return configuredId ? this.themes[configuredId.toString()] : undefined;
+        return configuredId ? this.tryGetTheme(configuredId.toString()) : undefined;
     }
 
     /**

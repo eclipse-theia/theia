@@ -210,6 +210,13 @@ The [v1.73.0 notes](#custom-agents-reorganized-into-per-agent-folders-17523) imp
 - Removed from `DefaultPromptFragmentCustomizationService`: the `MigrationReport` type and the protected `loadCustomAgentsFromDirectory`, `warnOnceLegacyYaml`, `parseCustomAgentsYaml`, `unfoldPromptBlockScalars`, `doMigrateCustomAgentsYaml`, `migrationInFlight`, `migrateSingleScope`, `computeScopeCorrections`, `readCustomAgentDefaultFragmentId`, `cleanupEmptyAgentFolders` and `listScopeRootPromptTemplates` members.
 - Removed from `@theia/ai-chat`: `RERUN_CUSTOM_AGENT_MIGRATION_COMMAND` and the migration prompt of `AICustomAgentsFrontendApplicationContribution`. The contribution offers the prompt-override merge instead and contributes `MERGE_CUSTOM_AGENT_PROMPT_OVERRIDES_COMMAND`.
 
+#### Renamed IDs of the VS Code default themes
+
+With the built-in extensions of VS Code 1.146.0, the IDs of the default themes changed: `Default Dark Modern`, `Default Light Modern`, `Default Dark+` and `Default Light+` are now `Dark Modern`, `Light Modern`, `Dark+` and `Light+`.
+Theia finds these themes by their old and their new IDs, so a configured `workbench.colorTheme` or `defaultTheme` in the frontend configuration of the application keeps working and is not rewritten.
+Applications that configure one of these themes as their `defaultTheme` may update it to the new ID.
+Code that looks a theme up in `ThemeService` directly by one of these IDs should use `getTheme`, which resolves the other ID, too.
+
 ### v1.78.0
 
 #### LSP upgraded to `vscode-languageserver-protocol` 3.18.7
