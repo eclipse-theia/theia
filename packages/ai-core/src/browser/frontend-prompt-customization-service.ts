@@ -21,7 +21,7 @@ import {
     PromptFragmentCustomizationService, CustomAgentDescription, CustomAgentPromptVariant, CustomizedPromptFragment, CommandPromptFragmentMetadata, CustomAgentsLocation,
     PromptFragmentCustomizationSource
 } from '../common/index.js';
-import { ConfigurableInMemoryResources } from '../common/configurable-in-memory-resources.js';
+import { ConfigurableInMemoryResources } from '@theia/core/lib/common/configurable-in-memory-resources';
 import { parseFrontmatter, serializeFrontmatter } from '../common/frontmatter.js';
 import { BinaryBuffer } from '@theia/core/lib/common/buffer';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';

@@ -109,8 +109,8 @@ export class SessionPreferenceStatusBarContribution implements FrontendApplicati
             // follows as plain text after a colon. No code-block styling on either side.
             md.appendMarkdown(`[${this.escapeLinkText(key)}](${this.buildOpenSettingsUri(key)}): ${this.formatDisplayValue(value)}\n\n`);
         }
-        md.appendMarkdown(nls.localize('theia/preferences/sessionPreferences/tooltipChangeNote',
-            'Editing any of these clears its session override for this run. To use the saved values from the next launch on, restart without the --session-preference arguments.'));
+        md.appendMarkdown(nls.localize('theia/preferences/sessionPreferences/tooltipSessionTabNote',
+            'These take precedence over the saved values until the application is restarted. Change or reset them in the Session tab of the Settings view.'));
         return md;
     }
 

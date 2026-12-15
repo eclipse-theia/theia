@@ -19,7 +19,7 @@ import { inject, injectable, postConstruct, named } from '@theia/core/shared/inv
 import { Resource, URI, generateUuid, ILogger } from '@theia/core';
 import { AIVariableContext, AIVariableResolutionRequest } from './variable-service.js';
 import stableJsonStringify from 'fast-json-stable-stringify';
-import { ConfigurableInMemoryResources, ConfigurableMutableReferenceResource } from './configurable-in-memory-resources.js';
+import { ConfigurableInMemoryResources, ConfigurableMutableReferenceResource } from '@theia/core/lib/common/configurable-in-memory-resources';
 
 export const AI_VARIABLE_RESOURCE_SCHEME = 'ai-variable';
 export const NO_CONTEXT_AUTHORITY = 'context-free';

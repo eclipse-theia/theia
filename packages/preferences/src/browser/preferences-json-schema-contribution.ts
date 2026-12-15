@@ -18,7 +18,7 @@ import { inject, injectable } from '@theia/core/shared/inversify';
 import URI from '@theia/core/lib/common/uri';
 import { JsonSchemaRegisterContext, JsonSchemaContribution, JsonSchemaDataStore } from '@theia/core/lib/browser/json-schema-store';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
-import { PreferenceSchemaService, PreferenceConfigurations, PreferenceScope } from '@theia/core';
+import { PreferenceSchemaService, PreferenceConfigurations, PreferenceScope, SESSION_PREFERENCES_URI } from '@theia/core';
 import { UserStorageUri } from '@theia/userstorage/lib/browser';
 import debounce from '@theia/core/shared/lodash.debounce';
 
@@ -47,6 +47,7 @@ export class PreferencesJsonSchemaContribution implements JsonSchemaContribution
         this.registerSchema(PreferenceScope.User, context);
         this.registerSchema(PreferenceScope.Workspace, context);
         this.registerSchema(PreferenceScope.Folder, context);
+        this.registerSchema(PreferenceScope.Session, context);
 
         context.registerSchema({
             fileMatch: `file://**/${this.preferenceConfigurations.getConfigName()}.json`,
@@ -56,6 +57,11 @@ export class PreferencesJsonSchemaContribution implements JsonSchemaContribution
         context.registerSchema({
             fileMatch: UserStorageUri.resolve(this.preferenceConfigurations.getConfigName() + '.json').toString(),
             url: this.getSchemaURIForScope(PreferenceScope.User).toString()
+        });
+
+        context.registerSchema({
+            fileMatch: SESSION_PREFERENCES_URI.toString(),
+            url: this.getSchemaURIForScope(PreferenceScope.Session).toString()
         });
 
         this.workspaceService.updateSchema('settings', { $ref: this.getSchemaURIForScope(PreferenceScope.Workspace).toString() });
@@ -78,6 +84,8 @@ export class PreferencesJsonSchemaContribution implements JsonSchemaContribution
             this.schemaProvider.getJSONSchema(PreferenceScope.Workspace));
         this.jsonSchemaData.setSchema(this.getSchemaURIForScope(PreferenceScope.Folder),
             this.schemaProvider.getJSONSchema(PreferenceScope.Folder));
+        this.jsonSchemaData.setSchema(this.getSchemaURIForScope(PreferenceScope.Session),
+            this.schemaProvider.getJSONSchema(PreferenceScope.Session));
     }
 
     protected getSchemaURIForScope(scope: PreferenceScope): URI {

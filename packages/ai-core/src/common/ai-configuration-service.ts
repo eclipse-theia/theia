@@ -119,7 +119,8 @@ export interface AiConfigurationService {
     get<T>(key: string, defaultValue?: T, resourceUri?: string): T | undefined;
 
     /**
-     * Writes `value` to the given scope. Maps to `PreferenceService.set`.
+     * Writes `value` to the given scope. Maps to `PreferenceService.set`, and in addition clears a session value of
+     * the preference when it writes to another scope, so that the written value takes effect.
      *
      * @param key the preference identifier.
      * @param value the new value (must be JSON-serializable). `undefined` clears the value in the given scope.

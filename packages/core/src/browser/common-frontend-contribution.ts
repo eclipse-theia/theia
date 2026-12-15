@@ -71,7 +71,7 @@ import { DecorationStyle } from './decoration-style.js';
 import { codicon, isPinned, Title, togglePinned, Widget } from './widgets/index.js';
 import { SaveableService } from './saveable-service.js';
 import { UserWorkingDirectoryProvider } from './user-working-directory-provider.js';
-import { PreferenceChangeEvent, PreferenceScope, PreferenceService, UNTITLED_SCHEME, UntitledResourceResolver } from '../common/index.js';
+import { PreferenceChangeEvent, PreferenceService, UNTITLED_SCHEME, UntitledResourceResolver } from '../common/index.js';
 import { LanguageQuickPickService } from './i18n/language-quick-pick-service.js';
 import { SidebarMenu } from './shell/sidebar-menu-widget.js';
 import { UndoRedoHandlerService } from './undo-redo-handler.js';
@@ -1154,7 +1154,7 @@ export class CommonFrontendContribution implements FrontendApplicationContributi
     }
     protected toggleBreadcrumbs(): void {
         const value: boolean | undefined = this.preferenceService.get('breadcrumbs.enabled');
-        this.preferenceService.set('breadcrumbs.enabled', !value, PreferenceScope.User);
+        this.preferenceService.updateValue('breadcrumbs.enabled', !value);
     }
 
     protected isBreadcrumbsEnabled(): boolean {

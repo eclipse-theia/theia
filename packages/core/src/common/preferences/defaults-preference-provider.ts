@@ -36,6 +36,11 @@ export class DefaultsPreferenceProvider extends PreferenceProviderBase implement
     protected readonly _ready = new Deferred<void>();
     ready: Promise<void> = this._ready.promise;
 
+    /**
+     * Default values can't be written and may differ between versions of the application.
+     */
+    readonly transient = true;
+
     @postConstruct()
     init(): void {
         this.toDispose.push(this.preferenceSchemaService.onDidChangeDefaultValue(e => {

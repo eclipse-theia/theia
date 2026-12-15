@@ -359,27 +359,26 @@ export abstract class PreferenceLeafNodeRenderer<ValueType extends JSONValue, In
     }
 
     /**
-     * Adds (or removes) a subtle "Overridden by session" suffix in the headline when a
-     * session override (set via `--session-preference`) is active for this preference.
-     * Styled like the existing "Modified in:" suffix so it reads as a hint, not a warning.
-     * Editing remains enabled; writing a new value clears the session override via
-     * `PreferenceServiceImpl.evictSessionOverride`.
+     * Adds (or removes) an "Overridden by session" suffix in the headline when the Session scope sets the preference,
+     * e.g. with `--session-preference`, and the Session tab isn't the one shown. The session value takes precedence over
+     * the value set in the tab shown. The suffix opens the Session tab, where the value can be changed or reset.
      */
     protected updateSessionOverrideState(): void {
         const { headlineWrapper } = this;
-        // Defensive: remove any leftover marker from earlier prominent styling.
-        headlineWrapper.querySelector('.preference-session-override-marker')?.remove();
-
-        const hasSessionOverride = this.inspection?.sessionValue !== undefined;
-        const existingSuffix = headlineWrapper.querySelector('.preference-session-suffix') as HTMLElement | null;
-        if (hasSessionOverride && !existingSuffix) {
+        const isOverridden = this.inspection?.sessionValue !== undefined && this.scopeTracker.currentScope.scope !== PreferenceScope.Session;
+        const existingSuffix = headlineWrapper.querySelector('.preference-session-suffix');
+        if (isOverridden && !existingSuffix) {
             const suffix = document.createElement('i');
             suffix.classList.add('preference-leaf-headline-suffix', 'preference-session-suffix');
-            suffix.textContent = nls.localize('theia/preferences/sessionOverride/suffix', 'Overridden by session');
-            suffix.title = nls.localize('theia/preferences/sessionOverride/suffixTooltip',
-                'This preference has a session value set via --session-preference. Editing it here clears the session override for the rest of this session.');
+            const link = document.createElement('span');
+            link.classList.add('preference-scope-underlined');
+            link.textContent = nls.localize('theia/preferences/sessionOverride/suffix', 'Overridden by session');
+            link.title = nls.localize('theia/preferences/sessionOverride/tooltip',
+                'The session value takes precedence over the value set here until the application is restarted. Change or reset it in the Session tab.');
+            this.addEventHandlerToModifiedScope(PreferenceScope.Session, link);
+            suffix.appendChild(link);
             headlineWrapper.appendChild(suffix);
-        } else if (!hasSessionOverride && existingSuffix) {
+        } else if (!isOverridden && existingSuffix) {
             existingSuffix.remove();
         }
     }
@@ -454,7 +453,7 @@ export abstract class PreferenceLeafNodeRenderer<ValueType extends JSONValue, In
     }
 
     protected addEventHandlerToModifiedScope(scope: PreferenceScope, scopeWrapper: HTMLElement): void {
-        if (scope === PreferenceScope.User || scope === PreferenceScope.Workspace) {
+        if (scope === PreferenceScope.User || scope === PreferenceScope.Workspace || scope === PreferenceScope.Session) {
             const eventHandler = () => {
                 this.scopeTracker.setScope(scope);
                 this.searchbar.updateSearchTerm(this.id);

@@ -43,7 +43,8 @@ export function bindPreferenceSchemaProvider(bind: interfaces.Bind): void {
     bind(PreferenceExclusionServiceImpl).toSelf().inSingletonScope();
     bind(PreferenceExclusionService).toService(PreferenceExclusionServiceImpl);
     bind(PreferenceProvider).to(DefaultsPreferenceProvider).inSingletonScope().whenTargetNamed(PreferenceScope.Default);
-    bind(PreferenceProvider).to(SessionPreferenceProvider).inSingletonScope().whenTargetNamed(PreferenceScope.Session);
+    bind(SessionPreferenceProvider).toSelf().inSingletonScope();
+    bind(PreferenceProvider).toDynamicValue(ctx => ctx.container.get(SessionPreferenceProvider)).inSingletonScope().whenTargetNamed(PreferenceScope.Session);
     bind(PreferenceLanguageOverrideService).toSelf().inSingletonScope();
     bindRootContributionProvider(bind, PreferenceContribution);
     bind(PreferenceContribution).to(FrontendConfigPreferenceContribution).inSingletonScope();

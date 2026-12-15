@@ -14,7 +14,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { ConfigurableInMemoryResources, ConfigurableMutableReferenceResource } from '@theia/ai-core';
+import { ConfigurableInMemoryResources, ConfigurableMutableReferenceResource } from '@theia/core/lib/common/configurable-in-memory-resources';
 import { CancellationToken, DisposableCollection, Emitter, nls, URI, ILogger } from '@theia/core';
 import { ConfirmDialog } from '@theia/core/lib/browser';
 import { Replacement } from '@theia/core/lib/common/content-replacer';

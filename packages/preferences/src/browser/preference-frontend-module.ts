@@ -30,6 +30,9 @@ import { PreferenceOpenHandler } from './preference-open-handler.js';
 import { CliPreferences, CliPreferencesPath } from '../common/cli-preferences.js';
 import { ServiceConnectionProvider } from '@theia/core/lib/browser/messaging/service-connection-provider';
 import { PreferenceFrontendContribution } from './preference-frontend-contribution.js';
+import { CliPreferencesResolver } from './cli-preferences-resolver.js';
+import { SessionPreferenceSource } from '@theia/core/lib/common/preferences/session-preference-provider';
+import { SessionPreferencesDocument } from './session-preferences-document.js';
 import { RemoteCliArgsContribution } from '@theia/core/lib/common/remote-cli-args-contribution';
 import { SessionPreferenceRemoteCliContribution } from './session-preference-remote-cli-contribution.js';
 import { SessionPreferenceStatusBarContribution } from './session-preference-status-bar-contribution.js';
@@ -70,8 +73,12 @@ export function bindPreferences(bind: interfaces.Bind, unbind: interfaces.Unbind
     ));
 
     bind(CliPreferences).toDynamicValue(ctx => ServiceConnectionProvider.createProxy<CliPreferences>(ctx.container, CliPreferencesPath)).inSingletonScope();
+    bind(CliPreferencesResolver).toSelf().inSingletonScope();
+    bind(SessionPreferenceSource).toService(CliPreferencesResolver);
     bind(PreferenceFrontendContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(PreferenceFrontendContribution);
+    bind(SessionPreferencesDocument).toSelf().inSingletonScope();
+    bind(FrontendApplicationContribution).toService(SessionPreferencesDocument);
     bind(SessionPreferenceRemoteCliContribution).toSelf().inSingletonScope();
     bind(RemoteCliArgsContribution).toService(SessionPreferenceRemoteCliContribution);
     bind(SessionPreferenceStatusBarContribution).toSelf().inSingletonScope();

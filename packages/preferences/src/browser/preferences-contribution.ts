@@ -242,7 +242,8 @@ export class PreferencesContribution extends AbstractViewContribution<Preference
         if (!configUri) {
             return undefined;
         }
-        if (configUri && !await this.fileService.exists(configUri)) {
+        // A scope whose settings aren't a file, like Session, provides the document itself.
+        if (this.fileService.canHandleResource(configUri) && !await this.fileService.exists(configUri)) {
             await this.fileService.create(configUri);
         }
         return configUri;

@@ -47,7 +47,6 @@ import {
     TOKEN_USAGE_SERVICE_PATH,
     TokenUsageServiceClient,
     AIVariableResourceResolver,
-    ConfigurableInMemoryResources,
     Agent,
     FrontendLanguageModelRegistry,
     AiConfigurationService
@@ -247,6 +246,4 @@ export default new ContainerModule(bind => {
     bind(AgentNotificationService).toSelf().inSingletonScope();
     bind(OSNotificationService).toSelf().inSingletonScope();
     bind(WindowBlinkService).toSelf().inSingletonScope();
-    bind(ConfigurableInMemoryResources).toSelf().inSingletonScope();
-    bind(ResourceResolver).toService(ConfigurableInMemoryResources);
 });

@@ -47,6 +47,7 @@ export * from './quick-pick-service.js';
 export * from './reference.js';
 export * from './remote-cli-args-contribution.js';
 export * from './resource.js';
+export * from './configurable-in-memory-resources.js';
 export * from './selection.js';
 export * from './selection-service.js';
 export * from './strings.js';

@@ -40,7 +40,6 @@ import {
     MenuPath,
     MessageService,
     Mutable,
-    PreferenceScope,
     PreferenceService,
     QuickInputService,
 } from '@theia/core/lib/common';
@@ -254,7 +253,7 @@ export class FileNavigatorContribution extends AbstractViewContribution<FileNavi
             isVisible: widget => this.withWidget(widget, () => this.workspaceService.opened),
             execute: () => {
                 const autoReveal = !this.fileNavigatorPreferences['explorer.autoReveal'];
-                this.preferenceService.set('explorer.autoReveal', autoReveal, PreferenceScope.User);
+                this.preferenceService.updateValue('explorer.autoReveal', autoReveal);
                 if (autoReveal) {
                     this.selectWidgetFileNode(this.shell.currentWidget);
                 }

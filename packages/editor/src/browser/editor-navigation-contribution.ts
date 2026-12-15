@@ -29,7 +29,7 @@ import { NavigationLocationService } from './navigation/navigation-location-serv
 import { addEventListener } from '@theia/core/lib/browser';
 import { ConfirmDialog, Dialog } from '@theia/core/lib/browser/dialogs';
 import { nls } from '@theia/core';
-import { PreferenceService, PreferenceScope } from '@theia/core/lib/common/preferences';
+import { PreferenceService } from '@theia/core/lib/common/preferences';
 
 @injectable()
 export class EditorNavigationContribution implements Disposable, FrontendApplicationContribution {
@@ -204,7 +204,7 @@ export class EditorNavigationContribution implements Disposable, FrontendApplica
         // Get the index of the current value, and toggle to the next available value.
         const index = values.indexOf(wordWrap) + 1;
         if (index > -1) {
-            await this.preferenceService.set('editor.wordWrap', values[index % values.length], PreferenceScope.User);
+            await this.preferenceService.updateValue('editor.wordWrap', values[index % values.length]);
         }
     }
 
@@ -213,7 +213,7 @@ export class EditorNavigationContribution implements Disposable, FrontendApplica
      */
     protected async toggleStickyScroll(): Promise<void> {
         const value: boolean | undefined = this.preferenceService.get('editor.stickyScroll.enabled');
-        await this.preferenceService.set('editor.stickyScroll.enabled', !value, PreferenceScope.User);
+        await this.preferenceService.updateValue('editor.stickyScroll.enabled', !value);
     }
 
     /**
@@ -221,7 +221,7 @@ export class EditorNavigationContribution implements Disposable, FrontendApplica
      */
     protected async toggleMinimap(): Promise<void> {
         const value: boolean | undefined = this.preferenceService.get('editor.minimap.enabled');
-        await this.preferenceService.set('editor.minimap.enabled', !value, PreferenceScope.User);
+        await this.preferenceService.updateValue('editor.minimap.enabled', !value);
     }
 
     /**
@@ -235,7 +235,7 @@ export class EditorNavigationContribution implements Disposable, FrontendApplica
         } else {
             updatedRenderWhitespace = 'none';
         }
-        await this.preferenceService.set('editor.renderWhitespace', updatedRenderWhitespace, PreferenceScope.User);
+        await this.preferenceService.updateValue('editor.renderWhitespace', updatedRenderWhitespace);
     }
 
     protected onCurrentEditorChanged(editorWidget: EditorWidget | undefined): void {

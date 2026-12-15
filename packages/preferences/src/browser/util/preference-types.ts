@@ -92,6 +92,8 @@ export namespace Preference {
                 return preferenceInfo.workspaceValue;
             case PreferenceScope.Folder:
                 return preferenceInfo.workspaceFolderValue;
+            case PreferenceScope.Session:
+                return preferenceInfo.sessionValue;
             default:
                 return undefined;
         }
