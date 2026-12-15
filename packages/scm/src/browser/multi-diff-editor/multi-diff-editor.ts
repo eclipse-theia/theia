@@ -14,7 +14,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
+import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
 import { Disposable, DisposableCollection, Emitter, Event, nls, URI } from '@theia/core';
 import {
     ApplicationShell, BaseWidget, codicon, CompositeSaveable, LabelProvider, LabelProviderContribution, Message,
@@ -89,14 +89,16 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
     @inject(LabelProvider)
     protected readonly labelProvider: LabelProvider;
 
-    @inject(ApplicationShell) @optional()
-    protected readonly shell?: ApplicationShell;
+    @inject(ApplicationShell)
+    protected readonly shell: ApplicationShell;
 
     protected encodedUri: URI;
     private widget: MultiDiffEditorWidget;
     private viewModel: MultiDiffEditorViewModel | undefined;
     protected readonly viewModelDisposables = new DisposableCollection();
     protected readonly compositeSaveable = new CompositeSaveable();
+    protected readonly onDirtyChangedEmitter = new Emitter<void>();
+    protected lastDirty = false;
     protected readonly multiDiffSaveable: Saveable = this.createMultiDiffSaveable();
     protected pendingReveal: URI | undefined;
 
@@ -116,6 +118,9 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
         this.widget = this.createMultiDiffEditorWidget() as MultiDiffEditorWidget;
         this.toDispose.push(this.widget);
         this.toDispose.push(this.compositeSaveable);
+        this.toDispose.push(this.onDirtyChangedEmitter);
+        this.toDispose.push(this.shell.onDidAddWidget(() => this.updateDirtyState()));
+        this.toDispose.push(this.shell.onDidRemoveWidget(() => this.updateDirtyState()));
         this.toDispose.push(Disposable.create(() => {
             this.widget.setViewModel(undefined);
             this.viewModel = undefined;
@@ -156,16 +161,18 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
         const self = this;
         return {
             get dirty(): boolean {
-                return self.compositeSaveable.saveables.some(s => s.dirty && !self.isSharedSaveable(s));
+                return self.computeDirty();
             },
             get onDirtyChanged(): Event<void> {
-                return self.compositeSaveable.onDirtyChanged;
+                return self.onDirtyChangedEmitter.event;
             },
             get onContentChanged(): Event<void> {
                 return self.compositeSaveable.onContentChanged;
             },
             save: async options => {
-                await Promise.all(self.compositeSaveable.saveables.filter(s => s.dirty).map(s => s.save(options)));
+                await Promise.all(self.compositeSaveable.saveables
+                    .filter(s => s.dirty && !self.isSharedSaveable(s))
+                    .map(s => s.save(options)));
             },
             revert: async options => {
                 await Promise.all(self.compositeSaveable.saveables
@@ -175,8 +182,24 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
         };
     }
 
+    protected computeDirty(): boolean {
+        return this.compositeSaveable.saveables.some(s => s.dirty && !this.isSharedSaveable(s));
+    }
+
+    protected updateDirtyState(): void {
+        const dirty = this.computeDirty();
+        if (dirty !== this.lastDirty) {
+            this.lastDirty = dirty;
+            this.onDirtyChangedEmitter.fire();
+        }
+    }
+
+    hasSaveable(saveable: Saveable): boolean {
+        return this.compositeSaveable.saveables.includes(saveable);
+    }
+
     protected isSharedSaveable(saveable: Saveable): boolean {
-        return this.shell?.widgets.some(w => w !== this && Saveable.get(w) === saveable) ?? false;
+        return this.shell.widgets.some(w => w !== this && (Saveable.get(w) === saveable || (w instanceof MultiDiffEditor && w.hasSaveable(saveable))));
     }
 
     get saveable(): Saveable {
@@ -187,15 +210,13 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
         return this.widget.getActiveControl()?.getModifiedEditor();
     }
 
-    setSaveables(saveables: readonly Saveable[]): void {
-        for (const existing of this.compositeSaveable.saveables) {
-            this.compositeSaveable.remove(existing);
+    addSaveable(saveable: Saveable): void {
+        if (!Saveable.is(saveable) || this.hasSaveable(saveable)) {
+            return;
         }
-        for (const saveable of saveables) {
-            if (Saveable.is(saveable)) {
-                this.compositeSaveable.add(saveable);
-            }
-        }
+        this.compositeSaveable.add(saveable);
+        this.toDispose.push(saveable.onDirtyChanged(() => this.updateDirtyState()));
+        this.updateDirtyState();
     }
 
     setModel(model: unknown, modelDisposable?: Disposable): void {
@@ -211,23 +232,34 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
         this.widget.setViewModel(vm);
         this.viewModelDisposables.push(vm);
 
-        const itemsDisposables = new DisposableCollection();
-        this.viewModelDisposables.push(itemsDisposables);
+        const itemDisposables = new Map<DocumentDiffItemViewModel, Disposable>();
+        this.viewModelDisposables.push(Disposable.create(() => {
+            for (const disposable of itemDisposables.values()) {
+                disposable.dispose();
+            }
+            itemDisposables.clear();
+        }));
 
         const itemsAutorun = autorun(reader => {
             const items = vm.items.read(reader);
-            itemsDisposables.dispose();
-            for (const item of items) {
-                const collapsedAutorun = autorun(innerReader => {
-                    item.collapsed.read(innerReader);
-                    this.onDidChangeNavigationStateEmitter.fire();
-                });
-                itemsDisposables.push(Disposable.create(() => collapsedAutorun.dispose()));
+            const currentSet = new Set(items);
+            for (const [existing, disposable] of itemDisposables) {
+                if (!currentSet.has(existing)) {
+                    disposable.dispose();
+                    itemDisposables.delete(existing);
+                }
             }
-            if (this.pendingReveal && items.length > 0) {
-                const target = this.pendingReveal;
+            for (const item of items) {
+                if (!itemDisposables.has(item)) {
+                    const collapsedAutorun = autorun(innerReader => {
+                        item.collapsed.read(innerReader);
+                        this.onDidChangeNavigationStateEmitter.fire();
+                    });
+                    itemDisposables.set(item, Disposable.create(() => collapsedAutorun.dispose()));
+                }
+            }
+            if (this.pendingReveal && this.tryRevealResource(this.pendingReveal)) {
                 this.pendingReveal = undefined;
-                this.revealResource(target);
             }
             this.onDidChangeNavigationStateEmitter.fire();
         });
@@ -243,18 +275,22 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
     }
 
     revealResource(resource: URI): void {
-        const items = this.items;
-        if (items.length === 0) {
+        if (!this.tryRevealResource(resource)) {
             this.pendingReveal = resource;
-            return;
         }
+    }
+
+    protected tryRevealResource(resource: URI): boolean {
+        const items = this.items;
         const target = resource.toString();
         const item = items.find(candidate =>
             candidate.modifiedUri?.toString() === target || candidate.originalUri?.toString() === target
         );
         if (item) {
             this.revealItem(item);
+            return true;
         }
+        return false;
     }
 
     hasPreviousEntry(): boolean {

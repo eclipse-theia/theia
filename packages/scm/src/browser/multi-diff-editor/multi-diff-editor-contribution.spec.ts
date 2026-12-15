@@ -125,6 +125,11 @@ describe('MultiDiffEditorContribution', () => {
 
         const container = new Container();
         container.bind(LabelProvider).toConstantValue(labelProvider);
+        container.bind(ApplicationShell).toConstantValue({
+            widgets: [],
+            onDidAddWidget: () => ({ dispose: () => { } }),
+            onDidRemoveWidget: () => ({ dispose: () => { } })
+        } as unknown as ApplicationShell);
         container.bind(MultiDiffEditorData).toConstantValue({ title: 'Changes', resources: Array(count).fill(resource) });
         container.bind(TestMultiDiffEditor).toSelf();
         const editor = container.get(TestMultiDiffEditor);

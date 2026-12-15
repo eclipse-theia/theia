@@ -21,9 +21,9 @@ FrontendApplicationConfigProvider.set({});
 
 import { expect } from 'chai';
 import * as sinon from 'sinon';
-import { ILogger, URI } from '@theia/core';
+import { Emitter as TheiaEmitter, ILogger, URI } from '@theia/core';
 import { EditorPreferences } from '@theia/editor/lib/common/editor-preferences';
-import { LabelProvider, MessageLoop, Widget } from '@theia/core/lib/browser';
+import { ApplicationShell, LabelProvider, MessageLoop, Widget } from '@theia/core/lib/browser';
 import { Container } from '@theia/core/shared/inversify';
 import { MonacoTextModelService } from '@theia/monaco/lib/browser/monaco-text-model-service';
 import { Emitter as MonacoEmitter } from '@theia/monaco-editor-core/esm/vs/base/common/event.js';
@@ -39,7 +39,7 @@ import {
     MultiDiffEditorOpenHandler
 } from './multi-diff-editor.js';
 import { MultiDiffEditorResourcePair, MultiDiffEditorUri, MultiDiffEditorUriData } from './multi-diff-editor-uri.js';
-import { MultiDiffEditorWidgetFactory } from './multi-diff-editor-widget-factory.js';
+import { MultiDiffEditorCreator, MultiDiffEditorWidgetFactory } from './multi-diff-editor-widget-factory.js';
 
 disableJSDOM();
 
@@ -133,6 +133,11 @@ describe('Multi-Diff Editor', () => {
 
         const container = new Container();
         container.bind(LabelProvider).toConstantValue(mockLabelProvider);
+        container.bind(ApplicationShell).toConstantValue({
+            widgets: [],
+            onDidAddWidget: () => ({ dispose: () => { } }),
+            onDidRemoveWidget: () => ({ dispose: () => { } })
+        } as unknown as ApplicationShell);
         container.bind(MultiDiffEditorData).toConstantValue({ title: 'Changes', resources });
         container.bind(TestMultiDiffEditor).toSelf();
 
@@ -231,13 +236,18 @@ describe('Multi-Diff Editor', () => {
             editor.dispose();
         });
 
-        it('should defer revealResource until items finish loading', () => {
+        it('should defer revealResource until the matching item arrives across batches', () => {
             const { editor, mockWidget, itemsObs } = createEditorWithMockWidget([]);
             expect(editor.entryCount).to.equal(0);
 
             editor.revealResource(secondResource.modifiedUri);
             expect(mockWidget.reveal.called).to.be.false;
 
+            // First batch only contains sampleResource: pendingReveal must not be dropped
+            itemsObs.set([createMockItemViewModel(sampleResource)], undefined);
+            expect(mockWidget.reveal.called).to.be.false;
+
+            // Second batch includes secondResource: now pendingReveal should fire
             const loadedItems = [createMockItemViewModel(sampleResource), createMockItemViewModel(secondResource)];
             itemsObs.set(loadedItems, undefined);
 
@@ -276,23 +286,38 @@ describe('Multi-Diff Editor', () => {
             }
 
             const container = new Container();
-            class TestFactory extends MultiDiffEditorWidgetFactory {
-                protected override instantiateMultiDiffEditor(data: MultiDiffEditorUriData): MultiDiffEditor {
-                    const child = new Container({ defaultScope: 'Singleton' });
-                    child.parent = container;
-                    child.bind(MultiDiffEditorData).toConstantValue(data);
-                    child.bind(TestMultiDiffEditor).toSelf();
-                    return child.get(TestMultiDiffEditor);
-                }
-            }
+            container.bind(ApplicationShell).toConstantValue({
+                widgets: [],
+                onDidAddWidget: () => ({ dispose: () => { } }),
+                onDidRemoveWidget: () => ({ dispose: () => { } })
+            } as unknown as ApplicationShell);
+            container.bind(MultiDiffEditorCreator).toFactory(ctx => (data: MultiDiffEditorUriData) => {
+                const child = new Container({ defaultScope: 'Singleton' });
+                child.parent = ctx.container;
+                child.bind(MultiDiffEditorData).toConstantValue(data);
+                child.bind(TestMultiDiffEditor).toSelf();
+                return child.get(TestMultiDiffEditor);
+            });
 
             const disposeOriginal = sinon.stub();
             const disposeModified = sinon.stub();
+            const readOnlyEmitter = new TheiaEmitter<boolean>();
+            const modifiedModelObj = {
+                textEditorModel: { uri: '' },
+                readOnly: false,
+                onDidChangeReadOnly: readOnlyEmitter.event
+            };
             const textModelService = {
-                createModelReference: sinon.stub().callsFake(async (modelUri: { toString(): string }) => ({
-                    object: { textEditorModel: { uri: modelUri } },
-                    dispose: modelUri.toString().includes('original') ? disposeOriginal : disposeModified
-                }))
+                createModelReference: sinon.stub().callsFake(async (modelUri: { toString(): string }) => {
+                    const isOrig = modelUri.toString().includes('original');
+                    if (!isOrig) {
+                        modifiedModelObj.textEditorModel = { uri: modelUri as unknown as string };
+                    }
+                    return {
+                        object: isOrig ? { textEditorModel: { uri: modelUri } } : modifiedModelObj,
+                        dispose: isOrig ? disposeOriginal : disposeModified
+                    };
+                })
             } as unknown as MonacoTextModelService;
 
             container.bind(LabelProvider).toConstantValue(mockLabelProvider);
@@ -309,8 +334,8 @@ describe('Multi-Diff Editor', () => {
                 onPreferenceChanged: () => ({ dispose: () => { } })
             } as unknown as EditorPreferences;
             container.bind(EditorPreferences).toConstantValue(editorPreferences);
-            container.bind(TestFactory).toSelf().inSingletonScope();
-            const factory = container.get(TestFactory);
+            container.bind(MultiDiffEditorWidgetFactory).toSelf().inSingletonScope();
+            const factory = container.get(MultiDiffEditorWidgetFactory);
             const uri = MultiDiffEditorUri.encode({ title: 'Changes', resources: [sampleResource] });
             const editor = factory.createMultiDiffEditor(uri);
 
@@ -330,6 +355,16 @@ describe('Multi-Diff Editor', () => {
             expect(docs[0].object.options?.folding).to.be.false;
             expect(docs[0].object.options?.codeLens).to.be.false;
             expect(docs[0].object.options?.stickyScroll).to.deep.equal({ enabled: false });
+            expect(docs[0].object.options?.readOnly).to.be.false;
+
+            let optionsChanged = false;
+            docs[0].object.onOptionsDidChange?.(() => {
+                optionsChanged = true;
+            });
+            modifiedModelObj.readOnly = true;
+            readOnlyEmitter.fire(true);
+            expect(optionsChanged).to.be.true;
+            expect(docs[0].object.options?.readOnly).to.be.true;
 
             editor.dispose();
             expect(disposeOriginal.calledOnce).to.be.true;
@@ -362,15 +397,18 @@ describe('Multi-Diff Editor', () => {
                 }
             }
             const container = new Container();
-            class TestFactory extends MultiDiffEditorWidgetFactory {
-                protected override instantiateMultiDiffEditor(data: MultiDiffEditorUriData): MultiDiffEditor {
-                    const child = new Container({ defaultScope: 'Singleton' });
-                    child.parent = container;
-                    child.bind(MultiDiffEditorData).toConstantValue(data);
-                    child.bind(TestMultiDiffEditor).toSelf();
-                    return child.get(TestMultiDiffEditor);
-                }
-            }
+            container.bind(ApplicationShell).toConstantValue({
+                widgets: [],
+                onDidAddWidget: () => ({ dispose: () => { } }),
+                onDidRemoveWidget: () => ({ dispose: () => { } })
+            } as unknown as ApplicationShell);
+            container.bind(MultiDiffEditorCreator).toFactory(ctx => (data: MultiDiffEditorUriData) => {
+                const child = new Container({ defaultScope: 'Singleton' });
+                child.parent = ctx.container;
+                child.bind(MultiDiffEditorData).toConstantValue(data);
+                child.bind(TestMultiDiffEditor).toSelf();
+                return child.get(TestMultiDiffEditor);
+            });
 
             let resolveRef!: (ref: { object: { textEditorModel: { uri: unknown } }; dispose: sinon.SinonStub }) => void;
             const disposeRef = sinon.stub();
@@ -394,8 +432,8 @@ describe('Multi-Diff Editor', () => {
                 onPreferenceChanged: () => ({ dispose: () => { } })
             } as unknown as EditorPreferences;
             container.bind(EditorPreferences).toConstantValue(editorPreferences);
-            container.bind(TestFactory).toSelf().inSingletonScope();
-            const factory = container.get(TestFactory);
+            container.bind(MultiDiffEditorWidgetFactory).toSelf().inSingletonScope();
+            const factory = container.get(MultiDiffEditorWidgetFactory);
             const uri = MultiDiffEditorUri.encode({ title: 'Changes', resources: [sampleResource] });
             const editor = factory.createMultiDiffEditor(uri);
 
@@ -428,15 +466,18 @@ describe('Multi-Diff Editor', () => {
                 }
             }
             const container = new Container();
-            class TestFactory extends MultiDiffEditorWidgetFactory {
-                protected override instantiateMultiDiffEditor(data: MultiDiffEditorUriData): MultiDiffEditor {
-                    const child = new Container({ defaultScope: 'Singleton' });
-                    child.parent = container;
-                    child.bind(MultiDiffEditorData).toConstantValue(data);
-                    child.bind(TestMultiDiffEditor).toSelf();
-                    return child.get(TestMultiDiffEditor);
-                }
-            }
+            container.bind(ApplicationShell).toConstantValue({
+                widgets: [],
+                onDidAddWidget: () => ({ dispose: () => { } }),
+                onDidRemoveWidget: () => ({ dispose: () => { } })
+            } as unknown as ApplicationShell);
+            container.bind(MultiDiffEditorCreator).toFactory(ctx => (data: MultiDiffEditorUriData) => {
+                const child = new Container({ defaultScope: 'Singleton' });
+                child.parent = ctx.container;
+                child.bind(MultiDiffEditorData).toConstantValue(data);
+                child.bind(TestMultiDiffEditor).toSelf();
+                return child.get(TestMultiDiffEditor);
+            });
 
             const textModelService = {
                 createModelReference: sinon.stub().rejects(new Error('load failed'))
@@ -449,8 +490,8 @@ describe('Multi-Diff Editor', () => {
             container.bind(EditorPreferences).toConstantValue({
                 onPreferenceChanged: () => ({ dispose: () => { } })
             } as unknown as EditorPreferences);
-            container.bind(TestFactory).toSelf().inSingletonScope();
-            const factory = container.get(TestFactory);
+            container.bind(MultiDiffEditorWidgetFactory).toSelf().inSingletonScope();
+            const factory = container.get(MultiDiffEditorWidgetFactory);
 
             const uri = MultiDiffEditorUri.encode({ title: 'Changes', resources: [sampleResource] });
             const editor = factory.createMultiDiffEditor(uri);
@@ -464,17 +505,19 @@ describe('Multi-Diff Editor', () => {
             editor.dispose();
         });
 
-        it('should keep saveable identity, save only dirty models, and not revert shared models', async () => {
+        it('should keep saveable identity, fire onDirtyChanged accurately, and skip shared models on save/revert', async () => {
+            const sharedDirtyEmitter = new TheiaEmitter<void>();
             const sharedDirtyModel = {
                 dirty: true,
-                onDirtyChanged: () => ({ dispose: () => { } }),
+                onDirtyChanged: sharedDirtyEmitter.event,
                 onContentChanged: () => ({ dispose: () => { } }),
                 save: sinon.stub().resolves(),
                 revert: sinon.stub().resolves()
             };
+            const ownDirtyEmitter = new TheiaEmitter<void>();
             const ownDirtyModel = {
-                dirty: true,
-                onDirtyChanged: () => ({ dispose: () => { } }),
+                dirty: false,
+                onDirtyChanged: ownDirtyEmitter.event,
                 onContentChanged: () => ({ dispose: () => { } }),
                 save: sinon.stub().resolves(),
                 revert: sinon.stub().resolves()
@@ -489,13 +532,24 @@ describe('Multi-Diff Editor', () => {
             const otherWidget = { saveable: sharedDirtyModel };
             const { editor } = createEditorWithMockWidget();
             (editor as unknown as { shell: unknown }).shell = { widgets: [otherWidget, editor] };
-            editor.setSaveables([sharedDirtyModel, ownDirtyModel, cleanModel]);
+            editor.addSaveable(sharedDirtyModel);
+            editor.addSaveable(ownDirtyModel);
+            editor.addSaveable(cleanModel);
 
             expect(editor.saveable).to.equal(editor.saveable);
+            expect(editor.saveable.dirty).to.be.false;
+
+            let dirtyEvents = 0;
+            editor.saveable.onDirtyChanged(() => {
+                dirtyEvents++;
+            });
+            ownDirtyModel.dirty = true;
+            ownDirtyEmitter.fire();
             expect(editor.saveable.dirty).to.be.true;
+            expect(dirtyEvents).to.equal(1);
 
             await editor.saveable.save();
-            expect(sharedDirtyModel.save.calledOnce).to.be.true;
+            expect(sharedDirtyModel.save.called).to.be.false;
             expect(ownDirtyModel.save.calledOnce).to.be.true;
             expect(cleanModel.save.called).to.be.false;
 

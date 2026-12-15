@@ -190,8 +190,7 @@ export class MultiDiffEditorContribution implements CommandContribution, Keybind
     }
 
     /**
-     * Find the multi-diff editor that is or contains the widget. The shell tracks the embedded editors too,
-     * so the current or active widget can be inside a multi-diff editor.
+     * Find the multi-diff editor that is or contains the widget.
      */
     protected findMultiDiffEditor(widget: Widget | undefined): MultiDiffEditor | undefined {
         for (let current = widget; current; current = current.parent ?? undefined) {
