@@ -120,7 +120,22 @@ export class WorkspaceTrustService {
     protected readonly onDidChangeWorkspaceTrustEmitter = new Emitter<boolean>();
     readonly onDidChangeWorkspaceTrust: Event<boolean> = this.onDidChangeWorkspaceTrustEmitter.event;
 
-    protected readonly toDispose = new DisposableCollection(this.onDidChangeWorkspaceTrustEmitter);
+    protected readonly onDidChangeTrustedFoldersEmitter = new Emitter<void>();
+    /**
+     * Fires when the `security.workspace.trust.trustedFolders` preference changes.
+     */
+    readonly onDidChangeTrustedFolders: Event<void> = this.onDidChangeTrustedFoldersEmitter.event;
+
+    /** The pending trust requests for resources outside of the workspace, by URI */
+    protected readonly pendingResourceTrustRequests = new Map<string, Promise<boolean>>();
+
+    /**
+     * The schemes of resources that are trusted only if they are in the trusted workspace or the trusted folders.
+     * Resources with other schemes are virtual and always trusted.
+     */
+    static readonly UNTRUSTED_RESOURCE_SCHEMES: ReadonlySet<string> = new Set(['file', 'vscode-remote', 'http', 'https', 'vscode-vfs']);
+
+    protected readonly toDispose = new DisposableCollection(this.onDidChangeWorkspaceTrustEmitter, this.onDidChangeTrustedFoldersEmitter);
 
     @postConstruct()
     protected init(): void {
@@ -319,6 +334,68 @@ export class WorkspaceTrustService {
         });
     }
 
+    /**
+     * Checks whether a resource is trusted, e.g. a folder of a repository outside of the workspace.
+     * A resource is trusted if workspace trust is disabled, if it is in a folder of the trusted workspace,
+     * or if it or one of its parent folders is in the trusted folders.
+     * Like in VS Code, virtual resources (e.g. `untitled`) are trusted, see {@link isTrustedVirtualResource}.
+     */
+    async isResourceTrusted(uri: URI): Promise<boolean> {
+        const workspaceTrust = await this.getWorkspaceTrust();
+        if (!this.workspaceTrustPref[WORKSPACE_TRUST_ENABLED] || this.isTrustedVirtualResource(uri)) {
+            return true;
+        }
+        return (workspaceTrust && this.isInWorkspaceRoots(uri)) || this.isUriTrusted(uri);
+    }
+
+    /**
+     * Requests the trust for a resource that is not trusted yet. For a resource in the workspace, this requests workspace trust.
+     * For a resource outside of the workspace, the user is asked to add it to the trusted folders.
+     * @param message describes why trust is requested for the resource
+     */
+    async requestResourceTrust(uri: URI, message?: string): Promise<boolean> {
+        if (await this.isResourceTrusted(uri)) {
+            return true;
+        }
+        if (this.isInWorkspaceRoots(uri)) {
+            return !!await this.requestWorkspaceTrust();
+        }
+        const key = uri.toString();
+        let request = this.pendingResourceTrustRequests.get(key);
+        if (!request) {
+            request = this.doRequestResourceTrust(uri, message).finally(() => this.pendingResourceTrustRequests.delete(key));
+            this.pendingResourceTrustRequests.set(key, request);
+        }
+        return request;
+    }
+
+    protected async doRequestResourceTrust(uri: URI, message?: string): Promise<boolean> {
+        if (!await this.openResourceTrustDialog(uri, message)) {
+            return false;
+        }
+        await this.addUrisToTrustedFolders([uri]);
+        return true;
+    }
+
+    protected async openResourceTrustDialog(uri: URI, message?: string): Promise<boolean> {
+        const dialog = new WorkspaceTrustDialog([uri], { message });
+        return await dialog.open() === true;
+    }
+
+    /**
+     * Resources that are not on a file system and not loaded from the web are trusted,
+     * as there are no files whose code could be executed.
+     */
+    protected isTrustedVirtualResource(uri: URI): boolean {
+        return !WorkspaceTrustService.UNTRUSTED_RESOURCE_SCHEMES.has(uri.scheme);
+    }
+
+    protected isInWorkspaceRoots(uri: URI): boolean {
+        const caseSensitive = !OS.backend.isWindows;
+        const normalizedUri = uri.normalizePath();
+        return this.workspaceService.tryGetRoots().some(root => root.resource.normalizePath().isEqualOrParent(normalizedUri, caseSensitive));
+    }
+
     protected async showTrustPromptDialog(): Promise<boolean> {
         // If dialog is already open, wait for its result
         if (this.pendingTrustDialog) {
@@ -345,7 +422,10 @@ export class WorkspaceTrustService {
     }
 
     async addToTrustedFolders(): Promise<void> {
-        const uris = this.getWorkspaceUris();
+        await this.addUrisToTrustedFolders(this.getWorkspaceUris());
+    }
+
+    protected async addUrisToTrustedFolders(uris: URI[]): Promise<void> {
         if (uris.length === 0) {
             return;
         }
@@ -414,6 +494,7 @@ export class WorkspaceTrustService {
     protected async handlePreferenceChange(change: PreferenceChange): Promise<void> {
         // Handle trustedFolders changes regardless of scope
         if (change.preferenceName === WORKSPACE_TRUST_TRUSTED_FOLDERS) {
+            this.onDidChangeTrustedFoldersEmitter.fire();
             // When trust is disabled, trust is unconditionally granted: trustedFolders
             // changes must not flip `currentTrust` (which would trigger a restart dialog
             // via `setWorkspaceTrust` → `shouldReloadForTrustChange`).
@@ -596,8 +677,10 @@ export class WorkspaceTrustService {
             if (grantedTrust) {
                 await this.setWorkspaceTrust(true);
             }
-            this.pendingTrustRequest.resolve(grantedTrust);
-            return grantedTrust;
+            // The trust is not granted if the user cancels the restart that the trust change requires.
+            const trusted = grantedTrust && this.currentWorkspaceTrust === true;
+            this.pendingTrustRequest.resolve(trusted);
+            return trusted;
         } catch (e) {
             this.pendingTrustRequest.resolve(undefined);
             throw e;

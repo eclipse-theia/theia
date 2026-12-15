@@ -23,16 +23,19 @@
 
 import './theia-extra.js';
 import './theia.proposed.canonicalUriProvider.js';
+import './theia.proposed.chatOutputRenderer.js';
 import './theia.proposed.customEditorMove.js';
 import './theia.proposed.debugVisualization.js';
 import './theia.proposed.diffCommand.js';
 import './theia.proposed.editSessionIdentityProvider.js';
+import './theia.proposed.envIsConnectionMetered.js';
 import './theia.proposed.editorHoverVerbosityLevel.js';
 import './theia.proposed.extensionsAny.js';
 import './theia.proposed.externalUriOpener.js';
 import './theia.proposed.findTextInFiles.js';
 import './theia.proposed.fsChunks.js';
 import './theia.proposed.interactiveWindow.js';
+import './theia.proposed.linkPresentation.js';
 import './theia.proposed.mappedEditsProvider.js';
 import './theia.proposed.multiDocumentHighlightProvider.js';
 import './theia.proposed.notebookCellExecutionState.js';
@@ -50,6 +53,7 @@ import './theia.proposed.terminalQuickFixProvider.js';
 import './theia.proposed.textEditorDiffInformation.js';
 import './theia.proposed.textSearchProvider.js';
 import './theia.proposed.statusBarItemTooltip.js';
+import './theia.proposed.workspaceTrust.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable max-len */

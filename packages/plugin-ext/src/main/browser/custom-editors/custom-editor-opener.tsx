@@ -74,7 +74,7 @@ export class CustomEditorOpener implements OpenHandler {
                 if (getDefaultHandler(right, this.preferenceService) === this.editor.viewType) {
                     priority = defaultHandlerPriority;
                 } else {
-                    priority = this.getPriority();
+                    priority = this.getDiffPriority();
                 }
             }
         } else if (this.matches(selector, uri)) {
@@ -89,17 +89,31 @@ export class CustomEditorOpener implements OpenHandler {
 
     canOpenWith(uri: URI): number {
         if (this.matches(this.editor.selector, uri)) {
-            return this.getPriority();
+            // an `explicit` editor is not opened by default, but can be chosen explicitly
+            return Math.max(this.getPriority(), 1);
         }
         return 0;
     }
 
     getPriority(): number {
-        switch (this.editor.priority) {
+        return this.toOpenerPriority(this.editor.priority);
+    }
+
+    /**
+     * @returns the priority for opening a diff, which is `explicit` for editors of plugins that predate the separate diff priority
+     */
+    getDiffPriority(): number {
+        return this.toOpenerPriority(this.editor.diffPriority ?? CustomEditorPriority.explicit);
+    }
+
+    protected toOpenerPriority(priority: CustomEditorPriority): number {
+        switch (priority) {
             case CustomEditorPriority.default: return 500;
             case CustomEditorPriority.builtin: return 400;
             /** `option` should not open the custom-editor by default. */
             case CustomEditorPriority.option: return 1;
+            /** `explicit` is only opened if chosen explicitly, e.g. with `Open With`. */
+            case CustomEditorPriority.explicit: return 0;
             default: return 200;
         }
     }

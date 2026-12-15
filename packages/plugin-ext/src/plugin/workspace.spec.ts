@@ -262,3 +262,49 @@ describe('WorkspaceExtImpl#resolveWorkspaceFolder', () => {
         expect(workspace.resolveWorkspaceFolder(URI.parse('file:///other'))).to.be.undefined;
     });
 });
+
+describe('WorkspaceExtImpl resource trust', () => {
+
+    const resource = URI.parse('file:///project/backend');
+    let workspace: WorkspaceExtImpl;
+    let calls: unknown[][];
+
+    beforeEach(() => {
+        calls = [];
+        workspace = new WorkspaceExtImpl();
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (workspace as any).proxy = {
+            $isResourceTrusted: async (...args: unknown[]): Promise<boolean> => {
+                calls.push(['isResourceTrusted', ...args]);
+                return false;
+            },
+            $requestResourceTrust: async (...args: unknown[]): Promise<boolean> => {
+                calls.push(['requestResourceTrust', ...args]);
+                return true;
+            }
+        };
+    });
+
+    it('checks the trust of the resource on the main side', async () => {
+        workspace.$onWorkspaceTrustChanged(true);
+        expect(await workspace.isResourceTrusted(resource)).to.be.false;
+        expect(calls).to.deep.equal([['isResourceTrusted', resource]]);
+    });
+
+    it('requests the trust of the resource with the message on the main side', async () => {
+        expect(await workspace.requestResourceTrust({ uri: resource, message: 'Trust the repository?' })).to.be.true;
+        expect(calls).to.deep.equal([['requestResourceTrust', resource, 'Trust the repository?']]);
+    });
+
+    it('fires onDidChangeWorkspaceTrustedFolders when the trusted folders or the workspace trust change', () => {
+        let events = 0;
+        workspace.onDidChangeWorkspaceTrustedFolders(() => events++);
+
+        workspace.$onDidChangeWorkspaceTrustedFolders();
+        workspace.$onWorkspaceTrustChanged(true);
+        workspace.$onWorkspaceTrustChanged(true);
+        workspace.$onWorkspaceTrustChanged(false);
+        workspace.$onWorkspaceTrustChanged(undefined);
+        expect(events).to.equal(3);
+    });
+});
