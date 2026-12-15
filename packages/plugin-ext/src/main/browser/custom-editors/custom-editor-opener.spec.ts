@@ -20,6 +20,7 @@ let disableJSDOM = enableJSDOM();
 import * as chai from 'chai';
 import URI from '@theia/core/lib/common/uri';
 import { PreferenceService } from '@theia/core';
+import { DiffUris } from '@theia/core/lib/browser/diff-uris';
 import { EditorOpenerOptions } from '@theia/editor/lib/browser';
 import { CustomEditorOpener } from './custom-editor-opener.js';
 import { CustomEditor, CustomEditorPriority } from '../../../common/index.js';
@@ -44,7 +45,8 @@ describe('CustomEditorOpener#selectorMatches', () => {
             viewType: 'test.editor',
             displayName: 'Test Editor',
             selector: [{ filenamePattern }],
-            priority: CustomEditorPriority.default
+            priority: CustomEditorPriority.default,
+            diffPriority: CustomEditorPriority.explicit
         };
         return new CustomEditorOpener(editor, undefined!, undefined!, undefined!, undefined!);
     }
@@ -118,7 +120,8 @@ describe('CustomEditorOpener#isPreviewEnabled', () => {
             viewType: 'test.editor',
             displayName: 'Test Editor',
             selector: [{ filenamePattern: '*.custom' }],
-            priority: CustomEditorPriority.default
+            priority: CustomEditorPriority.default,
+            diffPriority: CustomEditorPriority.explicit
         };
         const preferenceService = { get: () => enablePreview } as unknown as PreferenceService;
         // Only `preferenceService` is exercised by `isPreviewEnabled`; the other collaborators are unused here.
@@ -138,5 +141,51 @@ describe('CustomEditorOpener#isPreviewEnabled', () => {
         expect(opener.isPreviewEnabled({ preview: false })).false;
         expect(opener.isPreviewEnabled({})).false;
         expect(opener.isPreviewEnabled(undefined)).false;
+    });
+});
+
+describe('CustomEditorOpener#canHandle', () => {
+
+    before(() => {
+        disableJSDOM = enableJSDOM();
+    });
+
+    after(() => {
+        disableJSDOM();
+    });
+
+    const fileUri = new URI('file:///project/readme.md');
+    const diffUri = DiffUris.encode(new URI('git:///project/readme.md'), fileUri);
+
+    function createOpener(priority: CustomEditorPriority, diffPriority?: CustomEditorPriority): CustomEditorOpener {
+        const editor = {
+            viewType: 'test.editor',
+            displayName: 'Test Editor',
+            selector: [{ filenamePattern: '*.md' }],
+            priority,
+            diffPriority
+        } as CustomEditor;
+        const preferenceService = { get: () => ({}) } as unknown as PreferenceService;
+        return new CustomEditorOpener(editor, undefined!, undefined!, undefined!, preferenceService);
+    }
+
+    it('uses the diff priority for diffs', () => {
+        const opener = createOpener(CustomEditorPriority.default, CustomEditorPriority.option);
+        expect(opener.canHandle(fileUri)).to.equal(500);
+        expect(opener.canHandle(diffUri)).to.equal(1);
+    });
+
+    it('does not open diffs with an `explicit` diff priority', () => {
+        expect(createOpener(CustomEditorPriority.default, CustomEditorPriority.explicit).canHandle(diffUri)).to.equal(0);
+    });
+
+    it('does not open diffs without a diff priority', () => {
+        expect(createOpener(CustomEditorPriority.default).canHandle(diffUri)).to.equal(0);
+    });
+
+    it('does not open resources with an `explicit` priority, but offers them in `Open With`', () => {
+        const opener = createOpener(CustomEditorPriority.explicit, CustomEditorPriority.explicit);
+        expect(opener.canHandle(fileUri)).to.equal(0);
+        expect(opener.canOpenWith(fileUri)).to.equal(1);
     });
 });

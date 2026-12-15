@@ -810,4 +810,67 @@ describe('WorkspaceTrustService', () => {
         });
     });
 
+    describe('resource trust', () => {
+        const root = new URI('file:///project/app');
+        let workspaceTrustPrefStub: { [key: string]: unknown };
+        let preferenceUpdates: unknown[][];
+
+        beforeEach(() => {
+            workspaceTrustPrefStub = {
+                [WORKSPACE_TRUST_ENABLED]: true,
+                [WORKSPACE_TRUST_TRUSTED_FOLDERS]: ['file:///trusted']
+            };
+            preferenceUpdates = [];
+            (service as unknown as { workspaceTrustPref: typeof workspaceTrustPrefStub }).workspaceTrustPref = workspaceTrustPrefStub;
+            (service as unknown as { workspaceService: unknown }).workspaceService = { tryGetRoots: () => [{ resource: root }] };
+            (service as unknown as { preferences: unknown }).preferences = {
+                set: async (...args: unknown[]) => {
+                    preferenceUpdates.push(args);
+                }
+            };
+            service.setCurrentTrust(true);
+        });
+
+        it('should trust every resource when workspace trust is disabled', async () => {
+            workspaceTrustPrefStub[WORKSPACE_TRUST_ENABLED] = false;
+            service.setCurrentTrust(false);
+            expect(await service.isResourceTrusted(new URI('file:///other/repo'))).to.be.true;
+        });
+
+        it('should trust a resource in a folder of the trusted workspace', async () => {
+            expect(await service.isResourceTrusted(new URI('file:///project/app/src'))).to.be.true;
+            service.setCurrentTrust(false);
+            expect(await service.isResourceTrusted(new URI('file:///project/app/src'))).to.be.false;
+        });
+
+        it('should trust a resource outside of the workspace only if it is in the trusted folders', async () => {
+            expect(await service.isResourceTrusted(new URI('file:///trusted/repo'))).to.be.true;
+            expect(await service.isResourceTrusted(new URI('file:///project'))).to.be.false;
+        });
+
+        it('should request workspace trust for a resource in the workspace', async () => {
+            service.setCurrentTrust(false);
+            const requestWorkspaceTrust = sinon.stub(service, 'requestWorkspaceTrust').resolves(true);
+            expect(await service.requestResourceTrust(new URI('file:///project/app/src'))).to.be.true;
+            expect(requestWorkspaceTrust.calledOnce).to.be.true;
+        });
+
+        it('should add a resource outside of the workspace to the trusted folders if the user trusts it', async () => {
+            const openDialog = sinon.stub(service as unknown as { openResourceTrustDialog: () => Promise<boolean> }, 'openResourceTrustDialog').resolves(true);
+            const requests = [
+                service.requestResourceTrust(new URI('file:///project'), 'Trust the repository?'),
+                service.requestResourceTrust(new URI('file:///project'), 'Trust the repository?')
+            ];
+            expect(await Promise.all(requests)).to.deep.equal([true, true]);
+            expect(openDialog.calledOnce).to.be.true;
+            expect(preferenceUpdates).to.deep.equal([[WORKSPACE_TRUST_TRUSTED_FOLDERS, ['file:///trusted', 'file:///project'], PreferenceScope.User]]);
+        });
+
+        it('should not change the trusted folders if the user does not trust a resource outside of the workspace', async () => {
+            sinon.stub(service as unknown as { openResourceTrustDialog: () => Promise<boolean> }, 'openResourceTrustDialog').resolves(false);
+            expect(await service.requestResourceTrust(new URI('file:///project'))).to.be.false;
+            expect(preferenceUpdates).to.deep.equal([]);
+        });
+    });
+
 });

@@ -142,11 +142,8 @@ export function isRawLocalization(entry: unknown): entry is RawLocalization {
     return isObject(entry) && typeof entry.languageId === 'string';
 }
 
-function toCustomEditorPriority(priority: string | undefined): CustomEditorPriority {
-    if (priority === CustomEditorPriority.option || priority === CustomEditorPriority.builtin) {
-        return priority;
-    }
-    return CustomEditorPriority.default;
+function toCustomEditorPriority(value: unknown, fallback: CustomEditorPriority): CustomEditorPriority {
+    return Object.values<unknown>(CustomEditorPriority).includes(value) ? value as CustomEditorPriority : fallback;
 }
 
 async function readJson(ctx: NormalizeContributionsContext, filePath: string): Promise<unknown | undefined> {
@@ -811,11 +808,14 @@ export function readCustomEditors(rawCustomEditors: readonly RawCustomEditor[]):
 }
 
 export function readCustomEditor(rawCustomEditor: RawCustomEditor): NormalizedCustomEditor {
+    const { priority } = rawCustomEditor;
     return {
         viewType: rawCustomEditor.viewType,
         displayName: rawCustomEditor.displayName,
         selector: rawCustomEditor.selector || [],
-        priority: toCustomEditorPriority(rawCustomEditor.priority)
+        priority: toCustomEditorPriority(isObject(priority) ? priority.textEditor : priority, CustomEditorPriority.default),
+        // the priority for resources does not apply to diffs, see VS Code's `getPriorityFromContribution`
+        diffPriority: toCustomEditorPriority(isObject(priority) ? priority.diffEditor : undefined, CustomEditorPriority.explicit)
     };
 }
 

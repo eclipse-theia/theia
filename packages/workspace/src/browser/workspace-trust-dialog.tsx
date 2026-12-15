@@ -23,7 +23,12 @@ import URI from '@theia/core/lib/common/uri';
 export class WorkspaceTrustDialog extends ReactDialog<boolean> {
     protected confirmed = true;
 
-    constructor(protected readonly folderUris: URI[]) {
+    /**
+     * @param folderUris the folders to trust
+     * @param message a message describing why trust is requested for a folder outside of the workspace,
+     * which replaces the description of the Restricted Mode
+     */
+    constructor(protected readonly folderUris: URI[], protected readonly message?: string) {
         super({
             title: '',
             maxWidth: 500
@@ -59,18 +64,9 @@ export class WorkspaceTrustDialog extends ReactDialog<boolean> {
                         {nls.localizeByDefault('Do you trust the authors of the files in this folder?')}
                     </div>
                 </div>
-                <div className="workspace-trust-description">
-                    {nls.localize(
-                        'theia/workspace/trustDialogMessage',
-                        'If you trust the authors, code in this folder may be executed, including tasks, debug configurations, extensions, and AI features.'
-                    )}
-                </div>
-                <div className="workspace-trust-description">
-                    {nls.localize(
-                        'theia/workspace/trustDialogRestricted',
-                        "If you don't trust the authors, the workspace will open in Restricted Mode, which disables these features to protect against potentially harmful code."
-                    )}
-                </div>
+                {this.message !== undefined
+                    ? <div className="workspace-trust-description">{this.message}</div>
+                    : this.renderWorkspaceTrustDescription()}
                 <div className="workspace-trust-description">
                     <a href="https://theia-ide.org/docs/workspace_trust/"
                         title="https://theia-ide.org/docs/workspace_trust/"
@@ -95,5 +91,22 @@ export class WorkspaceTrustDialog extends ReactDialog<boolean> {
                 )}
             </div>
         );
+    }
+
+    protected renderWorkspaceTrustDescription(): React.ReactNode {
+        return <>
+            <div className="workspace-trust-description">
+                {nls.localize(
+                    'theia/workspace/trustDialogMessage',
+                    'If you trust the authors, code in this folder may be executed, including tasks, debug configurations, extensions, and AI features.'
+                )}
+            </div>
+            <div className="workspace-trust-description">
+                {nls.localize(
+                    'theia/workspace/trustDialogRestricted',
+                    "If you don't trust the authors, the workspace will open in Restricted Mode, which disables these features to protect against potentially harmful code."
+                )}
+            </div>
+        </>;
     }
 }
