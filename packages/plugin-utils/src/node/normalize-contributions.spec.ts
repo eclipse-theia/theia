@@ -15,7 +15,9 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { CustomEditorPriority, type GrammarsContribution, type PluginPackageView, type PluginUiTheme, type WalkthroughContribution } from '../common/contribution-types.js';
+import {
+    CustomEditorPriority, type GrammarsContribution, type PluginPackageView, type PluginUiTheme, type RawCustomEditor, type WalkthroughContribution
+} from '../common/contribution-types.js';
 import { PreferenceScope } from '../common/protocol-shims.js';
 import {
     deriveDefaultForType,
@@ -25,6 +27,7 @@ import {
     readColors,
     readCommand,
     readConfiguration,
+    readCustomEditor,
     readCustomEditors,
     readDebuggers,
     readIconThemes,
@@ -263,7 +266,8 @@ describe('normalize-contributions', () => {
                 viewType: 'sample.editor',
                 displayName: 'Editor',
                 selector: [],
-                priority: CustomEditorPriority.default
+                priority: CustomEditorPriority.default,
+                diffPriority: CustomEditorPriority.explicit
             }]);
         });
 
@@ -707,7 +711,8 @@ describe('normalize-contributions', () => {
                 viewType: 'sample.editor',
                 displayName: 'Editor',
                 selector: [],
-                priority: CustomEditorPriority.default
+                priority: CustomEditorPriority.default,
+                diffPriority: CustomEditorPriority.explicit
             }]);
             expect(contributions.viewsContainers).to.deep.equal({
                 left: [{
@@ -979,6 +984,29 @@ describe('normalize-contributions', () => {
 
             expect(readWalkthroughs(ctx.plugin, ctx)).to.be.undefined;
             expect(warnings).to.have.lengthOf(1);
+        });
+    });
+
+    describe('readCustomEditor', () => {
+        const read = (priority: RawCustomEditor['priority']) => {
+            const { priority: textPriority, diffPriority } = readCustomEditor({ viewType: 'sample.editor', displayName: 'Editor', priority });
+            return [textPriority, diffPriority];
+        };
+
+        it('should read the priorities for resources and diffs of the object form', () => {
+            expect(read({ textEditor: 'option', diffEditor: 'default' })).to.deep.equal([CustomEditorPriority.option, CustomEditorPriority.default]);
+            expect(read({ textEditor: 'default', diffEditor: 'explicit' })).to.deep.equal([CustomEditorPriority.default, CustomEditorPriority.explicit]);
+        });
+
+        it('should not use the priority for resources for diffs', () => {
+            expect(read(CustomEditorPriority.builtin)).to.deep.equal([CustomEditorPriority.builtin, CustomEditorPriority.explicit]);
+            expect(read({ textEditor: 'default' })).to.deep.equal([CustomEditorPriority.default, CustomEditorPriority.explicit]);
+        });
+
+        it('should fall back to the default priorities for missing or unknown values', () => {
+            expect(read(undefined)).to.deep.equal([CustomEditorPriority.default, CustomEditorPriority.explicit]);
+            expect(read({ diffEditor: 'option' })).to.deep.equal([CustomEditorPriority.default, CustomEditorPriority.option]);
+            expect(read('unknown' as CustomEditorPriority)).to.deep.equal([CustomEditorPriority.default, CustomEditorPriority.explicit]);
         });
     });
 });
