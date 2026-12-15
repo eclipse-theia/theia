@@ -169,6 +169,15 @@ Use `BundledResourceProvider.resolveExternalPath(path)` for any other bundled fi
 
 If you worked around the ripgrep problem by overriding the `@vscode/ripgrep` replacement in your own esbuild configuration, that override is no longer needed.
 
+### v1.79.0
+
+#### Renamed IDs of the VS Code default themes
+
+With the built-in extensions of VS Code 1.146.0, the IDs of the default themes changed: `Default Dark Modern`, `Default Light Modern`, `Default Dark+` and `Default Light+` are now `Dark Modern`, `Light Modern`, `Dark+` and `Light+`.
+Theia finds these themes by their old and their new IDs, so a configured `workbench.colorTheme` or `defaultTheme` in the frontend configuration of the application keeps working and is not rewritten.
+Applications that configure one of these themes as their `defaultTheme` may update it to the new ID.
+Code that looks a theme up in `ThemeService` directly by one of these IDs should use `getTheme`, which resolves the other ID, too.
+
 ### v1.78.0
 
 #### LSP upgraded to `vscode-languageserver-protocol` 3.18.7
