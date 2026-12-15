@@ -28,11 +28,26 @@ describe('FrontendApplication', () => {
 
     before(async () => {
         disableJSDOM = enableJSDOM();
+        // not provided by the DOM of the tests
+        globalThis.requestAnimationFrame = callback => window.setTimeout(callback);
         ({ FrontendApplication } = await import('./frontend-application.js'));
     });
-    after(() => disableJSDOM());
+    after(() => {
+        delete (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
+        disableJSDOM();
+    });
 
-    function createApplication(started: string[], resolver?: BackendEndpointResolver): { startContributions(): Promise<void> } {
+    /** What the contributions did, in order. */
+    let started: string[];
+    /** The names of the measurements of the application, in the order in which they started. */
+    let measured: string[];
+
+    beforeEach(() => {
+        started = [];
+        measured = [];
+    });
+
+    function createApplication(resolver?: BackendEndpointResolver): { start(): Promise<void> } {
         const contribution: FrontendApplicationContribution = {
             initialize: () => { started.push('initialize'); },
             onStart: () => { started.push('onStart'); }
@@ -41,18 +56,30 @@ describe('FrontendApplication', () => {
         const application = new FrontendApplication(
             { onStart } as never, { onStart } as never, { onStart } as never, {} as never,
             { getContributions: () => [contribution] }, {} as never, {} as never);
+        const measurement = { info: () => undefined };
         Object.assign(application, {
-            stopwatch: { startAsync: (_name: string, _message: string, fn: () => unknown) => Promise.resolve(fn()) },
+            stopwatch: {
+                start: () => measurement,
+                startAsync: (name: string, _message: string, fn: () => unknown) => {
+                    measured.push(name);
+                    return Promise.resolve(fn());
+                }
+            },
+            backendStopwatch: { start: () => Promise.resolve(0), stop: () => Promise.resolve() },
             logger: { error: () => undefined },
-            backendEndpointResolver: resolver
+            backendEndpointResolver: resolver,
+            // the workbench itself is not part of these tests
+            attachShell: () => undefined,
+            attachTooltip: () => undefined,
+            initializeLayout: () => Promise.resolve(),
+            registerEventListeners: () => undefined
         });
-        return application as unknown as { startContributions(): Promise<void> };
+        return application;
     }
 
     it('starts the contributions once the backend endpoint is resolved', async () => {
-        const started: string[] = [];
         const endpoint = new Deferred<void>();
-        const starting = createApplication(started, { resolve: () => endpoint.promise }).startContributions();
+        const starting = createApplication({ resolve: () => endpoint.promise }).start();
         await new Promise(resolve => setTimeout(resolve));
         expect(started).to.be.empty;
 
@@ -62,16 +89,27 @@ describe('FrontendApplication', () => {
         expect(started).to.deep.equal(['initialize', 'registries', 'registries', 'registries', 'onStart']);
     });
 
+    it('measures the wait for the backend endpoint apart from the start of the contributions', async () => {
+        const endpoint = new Deferred<void>();
+        const starting = createApplication({ resolve: () => endpoint.promise }).start();
+        await new Promise(resolve => setTimeout(resolve));
+        expect(measured).to.deep.equal(['resolveBackendEndpoint']);
+
+        endpoint.resolve();
+        await starting;
+
+        expect(measured[1]).to.equal('startContributions');
+    });
+
     it('starts the contributions at once without a backend endpoint resolver', async () => {
-        const started: string[] = [];
-        await createApplication(started).startContributions();
+        await createApplication().start();
         expect(started).to.deep.equal(['initialize', 'registries', 'registries', 'registries', 'onStart']);
+        expect(measured[0]).to.equal('startContributions');
     });
 
     it('does not start the contributions when the backend endpoint cannot be resolved', async () => {
-        const started: string[] = [];
         const failure = new Error('The backend did not start');
-        const starting = createApplication(started, { resolve: () => Promise.reject(failure) }).startContributions();
+        const starting = createApplication({ resolve: () => Promise.reject(failure) }).start();
         let reason: unknown;
         await starting.catch(error => reason = error);
         expect(reason).to.equal(failure);

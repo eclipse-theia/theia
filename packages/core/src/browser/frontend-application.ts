@@ -77,7 +77,8 @@ export class FrontendApplication {
      * Start the frontend application.
      *
      * Start up consists of the following steps:
-     * - start frontend contributions, once the frontend knows where the backend is
+     * - wait until the frontend knows where the backend is
+     * - start frontend contributions
      * - attach the application shell to the host element
      * - initialize the application shell layout
      * - reveal the application shell if it was hidden by a startup indicator
@@ -86,6 +87,7 @@ export class FrontendApplication {
         const startup = this.backendStopwatch.start('frontend');
         this.settlementContext = new MeasurementContext(this.stopwatch, 'Frontend', TIMER_WARNING_THRESHOLD);
 
+        await this.resolveBackendEndpoint();
         await this.measure('startContributions', () => this.startContributions(), 'Start frontend contributions', false);
         this.stateService.state = 'started_contributions';
 
@@ -269,12 +271,19 @@ export class FrontendApplication {
     }
 
     /**
-     * Initialize and start the frontend application contributions, once the {@link BackendEndpointResolver}
-     * has made the address of the backend known, if one is bound.
+     * Wait until the {@link BackendEndpointResolver} has made the address of the backend known, if one is bound.
+     */
+    protected async resolveBackendEndpoint(): Promise<void> {
+        const resolver = this.backendEndpointResolver;
+        if (resolver) {
+            await this.measure('resolveBackendEndpoint', () => resolver.resolve(), 'Wait for the address of the backend', false);
+        }
+    }
+
+    /**
+     * Initialize and start the frontend application contributions.
      */
     protected async startContributions(): Promise<void> {
-        await this.backendEndpointResolver?.resolve();
-
         for (const contribution of this.contributions.getContributions()) {
             if (contribution.initialize) {
                 try {
