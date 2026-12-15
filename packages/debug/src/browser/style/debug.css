@@ -18,9 +18,16 @@
   margin-right: 4px;
 }
 
+.debug-console-selector-container {
+  min-width: 40px;
+  overflow: hidden;
+}
+
 .debug-console-filter-container {
   display: flex;
   align-items: center;
+  min-width: 50px;
+  overflow: hidden;
   background: var(--theia-input-background);
   border: solid var(--theia-border-width) var(--theia-dropdown-border);
   border-radius: var(--theia-search-box-radius);
@@ -33,7 +40,7 @@
 
 .debug-console-filter-container input.theia-input {
   flex: 1;
-  min-width: 175px;
+  min-width: 50px;
   box-sizing: border-box;
   background: none;
   border: none !important;

@@ -450,6 +450,7 @@
 .lm-TabBar-content-container {
   display: flex;
   flex: 1;
+  min-width: 100px;
   position: relative;
   /* This is necessary for perfect-scrollbar */
 }
