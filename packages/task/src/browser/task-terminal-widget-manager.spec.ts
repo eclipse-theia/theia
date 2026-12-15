@@ -29,7 +29,7 @@ import { expect } from 'chai';
 import { TerminalCollection, TerminalWidget, TerminalWidgetOptions } from '@theia/terminal/lib/browser/base/terminal-widget';
 import { TerminalService } from '@theia/terminal/lib/browser/base/terminal-service';
 import { TerminalWidgetFactoryOptions } from '@theia/terminal/lib/browser/terminal-widget-impl';
-import { PanelKind, TaskConfiguration, TaskOutputPresentation, TaskScope } from '../common/index.js';
+import { PanelKind, TaskConfiguration, TaskInfo, TaskOutputPresentation, TaskScope, TaskServer } from '../common/index.js';
 import { TaskDefinitionRegistry } from './task-definition-registry.js';
 import { TaskTerminalWidget, TaskTerminalWidgetManager } from './task-terminal-widget-manager.js';
 
@@ -81,6 +81,7 @@ function createTerminal(id = `terminal-${++terminalCounter}`, props: Partial<Fak
         setTitle: () => { },
         clearOutput: () => { },
         writeLine: () => { },
+        scrollToBottom: () => { },
         ...props,
     };
 }
@@ -92,10 +93,17 @@ function task(label: string, presentation?: TaskOutputPresentation): TaskConfigu
 class TestTaskTerminalWidgetManager extends TaskTerminalWidgetManager {
     override readonly taskDefinitionRegistry = new TaskDefinitionRegistry();
     override readonly terminalService: TerminalService;
+    override readonly taskServer: TaskServer;
+    runningTasks: () => Promise<TaskInfo[]> = async () => [];
 
     constructor(readonly fakeTerminalService: FakeTerminalService) {
         super();
         this.terminalService = fakeTerminalService as unknown as TerminalService;
+        this.taskServer = { getTasks: () => this.runningTasks() } as unknown as TaskServer;
+    }
+
+    override updateTerminalOnOpen(terminal: TaskTerminalWidget): Promise<void> {
+        return super.updateTerminalOnOpen(terminal);
     }
 }
 
@@ -291,6 +299,58 @@ describe('TaskTerminalWidgetManager', () => {
             await open(task('build'));
 
             expect(terminalService.created).to.have.lengthOf(1);
+        });
+    });
+
+    describe('open with a dedicated terminal', () => {
+        it('reuses the idle terminal of the same task', async () => {
+            const idle = addTerminal({ taskConfig: task('build', { panel: PanelKind.Dedicated, group: 'build' }), dedicated: true });
+
+            const widget = await open(task('build', { panel: PanelKind.Dedicated, group: 'build' }));
+
+            expect(widget).to.equal(idle);
+        });
+
+        it('does not reuse the terminal of the same task created for another group', async () => {
+            addTerminal({
+                taskConfig: task('build', { panel: PanelKind.Dedicated, group: 'build' }),
+                attributes: { [TaskTerminalWidget.GROUP_ATTRIBUTE]: 'build' },
+                dedicated: true
+            });
+
+            await open(task('build', { panel: PanelKind.Dedicated, group: 'checks' }));
+
+            expect(terminalService.created).to.have.lengthOf(1);
+        });
+    });
+
+    describe('updateTerminalOnOpen', () => {
+        it('marks the terminal as running the task attached to it', async () => {
+            const config = task('build');
+            const terminal = addTerminal({ busy: true, terminalId: 7 } as Partial<FakeTaskTerminal>);
+            manager.runningTasks = async () => [{ taskId: 3, terminalId: 7, config }];
+
+            await manager.updateTerminalOnOpen(terminal as unknown as TaskTerminalWidget);
+
+            expect(terminal.busy).to.be.true;
+            expect(terminal.taskConfig).to.equal(config);
+        });
+
+        it('releases the terminal if no task is attached to it', async () => {
+            const terminal = addTerminal({ busy: true, terminalId: 7 } as Partial<FakeTaskTerminal>);
+
+            await manager.updateTerminalOnOpen(terminal as unknown as TaskTerminalWidget);
+
+            expect(terminal.busy).to.be.false;
+        });
+
+        it('releases the terminal if the running tasks cannot be read', async () => {
+            const terminal = addTerminal({ busy: true, terminalId: 7 } as Partial<FakeTaskTerminal>);
+            manager.runningTasks = () => Promise.reject(new Error('server unavailable'));
+
+            await manager.updateTerminalOnOpen(terminal as unknown as TaskTerminalWidget);
+
+            expect(terminal.busy).to.be.false;
         });
     });
 });

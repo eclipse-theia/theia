@@ -108,17 +108,7 @@ export class TaskTerminalWidgetManager {
             if (terminal) {
                 // Until its process is attached, a task terminal is either about to run a task or may still be running one.
                 terminal.busy = true;
-                const didConnectListener = terminal.onDidOpen(async () => {
-                    const context = this.workspaceService?.workspace?.resource.toString();
-                    const tasksInfo = await this.taskServer.getTasks(context);
-                    const taskInfo = tasksInfo.find(info => info.terminalId === widget.terminalId);
-                    if (taskInfo) {
-                        this.claimTerminal(terminal, taskInfo.config);
-                        terminal.taskId = taskInfo.taskId;
-                    } else {
-                        this.updateTerminalOnTaskExit(terminal, true, false);
-                    }
-                });
+                const didConnectListener = terminal.onDidOpen(() => this.updateTerminalOnOpen(terminal));
                 const didConnectFailureListener = terminal.onDidOpenFailure(async () => {
                     this.updateTerminalOnTaskExit(terminal, true, false);
                 });
@@ -128,6 +118,25 @@ export class TaskTerminalWidgetManager {
                 });
             }
         });
+    }
+
+    /**
+     * Marks the terminal as running the task whose process it is attached to, or as idle if there is no such task.
+     */
+    protected async updateTerminalOnOpen(terminal: TaskTerminalWidget): Promise<void> {
+        try {
+            const context = this.workspaceService?.workspace?.resource.toString();
+            const tasksInfo = await this.taskServer.getTasks(context);
+            const taskInfo = tasksInfo.find(info => info.terminalId === terminal.terminalId);
+            if (taskInfo) {
+                this.claimTerminal(terminal, taskInfo.config);
+                terminal.taskId = taskInfo.taskId;
+                return;
+            }
+        } catch {
+            // If the running tasks are unknown, the terminal is released so that it is not kept from being reused.
+        }
+        this.updateTerminalOnTaskExit(terminal, true, false);
     }
 
     /**
@@ -225,11 +234,12 @@ export class TaskTerminalWidgetManager {
         if (TaskTerminalWidgetOpenerOptions.isDedicatedTerminal(openerOptions)) {
             for (const widget of this.getTaskTerminalWidgets()) {
                 // to run a task whose `taskPresentation === 'dedicated'`, the terminal to be reused must be
-                // 1) dedicated, 2) idle, 3) the one that ran the same task
+                // 1) dedicated, 2) idle, 3) the one that ran the same task, and 4) created for the task's current `presentation.group`
                 if (widget.dedicated &&
                     !widget.busy &&
                     widget.taskConfig && taskConfig &&
-                    this.taskDefinitionRegistry.compareTasks(taskConfig, widget.taskConfig)) {
+                    this.taskDefinitionRegistry.compareTasks(taskConfig, widget.taskConfig) &&
+                    this.getTerminalGroup(widget) === TaskOutputPresentation.getGroup(taskConfig)) {
 
                     reusableTerminalWidget = widget;
                     break;

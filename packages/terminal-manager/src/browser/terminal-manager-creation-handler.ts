@@ -81,27 +81,28 @@ export class TerminalManagerCreationHandler implements TerminalCreationHandler {
 
     /**
      * Returns the group to add the terminal to if it is opened as a split, either of a parent terminal
-     * given by its location or of the reference widget of a `split-*` mode. Falls back to the active group
-     * if a split is requested but the parent is not managed by the terminal manager.
+     * given by its location or of the reference widget of a `split-*` mode.
+     * A terminal whose parent terminal is not managed by the terminal manager is not split, like in the tabbed layout.
+     * A `split-*` mode falls back to the active group if its reference is not managed by the terminal manager.
      */
     protected getSplitGroupId(
         managerWidget: TerminalManagerWidget, terminal: TerminalWidget, options?: WidgetOpenerOptions
     ): TerminalManagerTreeTypes.GroupId | undefined {
-        const widgetOptions = options?.widgetOptions;
-        let parentId: string | undefined;
-        if (typeof terminal.location === 'object' && 'parentTerminal' in terminal.location) {
-            parentId = terminal.location.parentTerminal;
-        } else if (widgetOptions?.mode?.startsWith('split-')) {
-            parentId = widgetOptions.ref?.id;
-        } else {
-            return undefined;
-        }
         const { model } = managerWidget.treeWidget;
-        const parentNodeId = parentId ? managerWidget.terminalWidgetIdsToNodeIds.get(parentId) : undefined;
-        const parentNode = parentNodeId ? model.getNode(parentNodeId) : undefined;
-        if (TerminalManagerTreeTypes.isTerminalNode(parentNode)) {
-            return parentNode.parentGroupId;
+        if (typeof terminal.location === 'object' && 'parentTerminal' in terminal.location) {
+            return this.getGroupIdOfTerminal(managerWidget, terminal.location.parentTerminal);
         }
-        return model.activeGroupNode?.id;
+        const widgetOptions = options?.widgetOptions;
+        if (widgetOptions?.mode?.startsWith('split-')) {
+            const refId = widgetOptions.ref?.id;
+            return (refId && this.getGroupIdOfTerminal(managerWidget, refId)) || model.activeGroupNode?.id;
+        }
+        return undefined;
+    }
+
+    protected getGroupIdOfTerminal(managerWidget: TerminalManagerWidget, terminalWidgetId: string): TerminalManagerTreeTypes.GroupId | undefined {
+        const nodeId = managerWidget.terminalWidgetIdsToNodeIds.get(terminalWidgetId);
+        const node = nodeId ? managerWidget.treeWidget.model.getNode(nodeId) : undefined;
+        return TerminalManagerTreeTypes.isTerminalNode(node) ? node.parentGroupId : undefined;
     }
 }
