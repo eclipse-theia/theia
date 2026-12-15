@@ -36,6 +36,7 @@ import {
 } from './debug-session-contribution.js';
 import { bindRootContributionProvider, nls, ResourceResolver } from '@theia/core';
 import { ContextKeyService } from '@theia/core/lib/browser/context-key-service';
+import { TransientStatusBarStateContribution } from '@theia/core/lib/browser/startup-skeleton';
 import { DebugFrontendApplicationContribution } from './debug-frontend-application-contribution.js';
 import { DebugConsoleContribution } from './console/debug-console-contribution.js';
 import { BreakpointManager } from './breakpoint/breakpoint-manager.js';
@@ -110,6 +111,7 @@ export default new ContainerModule((bind: interfaces.Bind) => {
     bind(FrontendApplicationContribution).toService(DebugFrontendApplicationContribution);
     bind(TabBarToolbarContribution).toService(DebugFrontendApplicationContribution);
     bind(ColorContribution).toService(DebugFrontendApplicationContribution);
+    bind(TransientStatusBarStateContribution).toService(DebugFrontendApplicationContribution);
 
     bind(DebugSessionContributionRegistryImpl).toSelf().inSingletonScope();
     bind(DebugSessionContributionRegistry).toService(DebugSessionContributionRegistryImpl);

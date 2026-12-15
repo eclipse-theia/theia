@@ -58,6 +58,8 @@ import { UserWorkingDirectoryProvider } from '@theia/core/lib/browser/user-worki
 import { WorkspaceUserWorkingDirectoryProvider } from './workspace-user-working-directory-provider.js';
 import { WindowTitleUpdater } from '@theia/core/lib/browser/window/window-title-updater';
 import { WorkspaceWindowTitleUpdater } from './workspace-window-title-updater.js';
+import { StartupSkeletonStorageKeyProvider } from '@theia/core/lib/browser/startup-skeleton';
+import { WorkspaceStartupSkeletonStorageKeyProvider } from './workspace-startup-skeleton-storage-key-provider.js';
 import { CanonicalUriService } from './canonical-uri-service.js';
 import { WorkspaceMetadataStorageService, WorkspaceMetadataStorageServiceImpl, WorkspaceMetadataStoreFactory } from './metadata-storage/index.js';
 import { WorkspaceMetadataStoreImpl } from './metadata-storage/workspace-metadata-store.js';
@@ -133,6 +135,8 @@ export default new ContainerModule((bind: interfaces.Bind, unbind: interfaces.Un
     rebind(UserWorkingDirectoryProvider).to(WorkspaceUserWorkingDirectoryProvider).inSingletonScope();
 
     rebind(WindowTitleUpdater).to(WorkspaceWindowTitleUpdater).inSingletonScope();
+    bind(WorkspaceStartupSkeletonStorageKeyProvider).toSelf().inSingletonScope();
+    rebind(StartupSkeletonStorageKeyProvider).toService(WorkspaceStartupSkeletonStorageKeyProvider);
 
     bindRootContributionProvider(bind, WorkspaceSearchFilterProvider);
     bind(WorkspaceSearchFilterService).toSelf().inSingletonScope();

@@ -109,6 +109,9 @@ import { ContributionFilterRegistry, ContributionFilterRegistryImpl } from '../c
 import { QuickCommandFrontendContribution } from './quick-input/quick-command-frontend-contribution.js';
 import { QuickPickService, quickPickServicePath } from '../common/quick-pick-service.js';
 import {
+    StartupSkeletonContribution, StartupSkeletonStorageKeyProvider, StartupSkeletonStorageKeyProviderImpl, TransientStatusBarStateContribution
+} from './startup-skeleton.js';
+import {
     QuickPickServiceImpl,
     QuickInputFrontendContribution,
     QuickAccessContribution,
@@ -181,6 +184,11 @@ export const frontendApplicationModule = new ContainerModule((bind, _unbind, _is
     bindRootContributionProvider(bind, ColorContribution);
     bind(ColorApplicationContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(ColorApplicationContribution);
+    bind(StartupSkeletonStorageKeyProviderImpl).toSelf().inSingletonScope();
+    bind(StartupSkeletonStorageKeyProvider).toService(StartupSkeletonStorageKeyProviderImpl);
+    bindRootContributionProvider(bind, TransientStatusBarStateContribution);
+    bind(StartupSkeletonContribution).toSelf().inSingletonScope();
+    bind(FrontendApplicationContribution).toService(StartupSkeletonContribution);
 
     bind(FrontendApplication).toSelf().inSingletonScope();
     bind(FrontendApplicationStateService).toSelf().inSingletonScope();
@@ -398,6 +406,7 @@ export const frontendApplicationModule = new ContainerModule((bind, _unbind, _is
     bind(ConnectionStatusService).toService(FrontendConnectionStatusService);
     bind(ApplicationConnectionStatusContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(ApplicationConnectionStatusContribution);
+    bind(TransientStatusBarStateContribution).toService(ApplicationConnectionStatusContribution);
 
     bind(ApplicationServer).toDynamicValue(ctx => {
         const provider = ctx.container.get(WebSocketConnectionProvider);

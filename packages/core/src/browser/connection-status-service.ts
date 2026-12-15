@@ -21,6 +21,7 @@ import { DefaultFrontendApplicationContribution } from './frontend-application-c
 import { StatusBar, StatusBarAlignment } from './status-bar/status-bar.js';
 import { Disposable, DisposableCollection, nls } from '../common/index.js';
 import { WebSocketConnectionSource } from './messaging/ws-connection-source.js';
+import type { TransientStatusBarStateContribution } from './startup-skeleton.js';
 
 /**
  * Service for listening on backend connection changes.
@@ -173,7 +174,7 @@ export class FrontendConnectionStatusService extends AbstractConnectionStatusSer
 }
 
 @injectable()
-export class ApplicationConnectionStatusContribution extends DefaultFrontendApplicationContribution {
+export class ApplicationConnectionStatusContribution extends DefaultFrontendApplicationContribution implements TransientStatusBarStateContribution {
 
     protected readonly toDisposeOnOnline = new DisposableCollection();
 
@@ -216,5 +217,9 @@ export class ApplicationConnectionStatusContribution extends DefaultFrontendAppl
         this.toDisposeOnOnline.push(Disposable.create(() => this.statusBar.removeElement(this.statusbarId)));
         document.body.classList.add('theia-mod-offline');
         this.toDisposeOnOnline.push(Disposable.create(() => document.body.classList.remove('theia-mod-offline')));
+    }
+
+    hasTransientStatusBarState(): boolean {
+        return document.body.classList.contains('theia-mod-offline');
     }
 }

@@ -209,10 +209,14 @@ blockquote {
     align-items: center;
 }
 
+.theia-preload::after,
+.theia-preload-spinner {
+    color: #777; /* color works on both light and dark themes */
+}
+
 .theia-preload::after {
     animation: 1s theia-preload-rotate infinite;
-  color: #777; /* color works on both light and dark themes */
-  content: "\eb19"; /* codicon-load */
+    content: "\eb19"; /* codicon-load */
     font: normal normal normal 72px/1 codicon;
 }
 
@@ -229,6 +233,39 @@ blockquote {
     opacity: 0;
     /* The application is ready while the indicator fades out: let clicks reach the workbench underneath. */
     pointer-events: none;
+}
+
+/* The generated page provides its own indicator or skeleton when no preload template is configured.
+   It inlines their rules so that they apply before this stylesheet has loaded, see `compileIndexCriticalCss`
+   of the `FrontendGenerator` in `@theia/application-manager`. The same rules follow here for a page that
+   does not get the inlined ones: one whose head links this stylesheet instead, or whose
+   Content-Security-Policy blocks inline styles. A change to a rule here has to be made there as well. */
+.theia-preload.theia-preload-default::after {
+    content: none;
+}
+
+.theia-preload-spinner {
+    width: 72px;
+    height: 72px;
+    animation: theia-preload-rotate 1s linear infinite;
+}
+
+.theia-preload-skeleton {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+}
+
+.theia-preload-skeleton > div {
+    position: absolute;
+}
+
+.theia-preload-skeleton-editor {
+    display: flex;
+    justify-content: center;
+    align-items: center;
 }
 
 .theia-icon {

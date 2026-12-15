@@ -18,6 +18,7 @@ import {
     AbstractViewContribution, KeybindingRegistry, Widget, CompositeTreeNode, LabelProvider, codicon, OnWillStopAction, FrontendApplicationContribution, ConfirmDialog, Dialog
 } from '@theia/core/lib/browser';
 import { TreeElementNode } from '@theia/core/lib/browser/source-tree';
+import { TransientStatusBarStateContribution } from '@theia/core/lib/browser/startup-skeleton';
 import { injectable, inject, named } from '@theia/core/shared/inversify';
 import * as monaco from '@theia/monaco-editor-core';
 import { MenuModelRegistry, CommandRegistry, Command, URI, Event, MessageService, CancellationError } from '@theia/core/lib/common';
@@ -73,7 +74,7 @@ import { ClipboardService } from '@theia/core/lib/browser/clipboard-service';
 
 @injectable()
 export class DebugFrontendApplicationContribution extends AbstractViewContribution<DebugWidget>
-    implements TabBarToolbarContribution, ColorContribution, FrontendApplicationContribution {
+    implements TabBarToolbarContribution, ColorContribution, FrontendApplicationContribution, TransientStatusBarStateContribution {
 
     @inject(DebugService)
     protected readonly debug: DebugService;
@@ -1482,6 +1483,10 @@ export class DebugFrontendApplicationContribution extends AbstractViewContributi
             return;
         }
         document.body.classList.toggle('theia-mod-debugging');
+    }
+
+    hasTransientStatusBarState(): boolean {
+        return document.body.classList.contains('theia-mod-debugging');
     }
 
     protected get debuggingStatusBar(): boolean {

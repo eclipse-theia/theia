@@ -4,6 +4,12 @@
 
 - [Previous Changelogs](https://github.com/eclipse-theia/theia/tree/master/doc/changelogs/)
 
+## 1.79.0 - tbd
+
+<a name="breaking_changes_1.79.0">[Breaking Changes:](#breaking_changes_1.79.0)</a>
+
+- [application-manager, core] without a `preloadTemplate`, the generated page paints a skeleton of the last session's workbench from inline styles and a script, and preloads `bundle.css` instead of linking it. Style the default loading indicator with `.theia-preload-spinner` instead of `.theia-preload::after`. For a strict `Content-Security-Policy` or an override of `FrontendGenerator.compileIndexHead`, see the [migration guide](https://github.com/eclipse-theia/theia/blob/master/doc/Migration.md#start-up-skeleton-in-the-generated-page-18206) [#18206](https://github.com/eclipse-theia/theia/pull/18206)
+
 ## 1.78.0 - 12/11/2026
 
 - [ai-chat] added a configurable guard that refreshed stale file state and stopped agent tool calls from failing repeatedly across model providers [#18084](https://github.com/eclipse-theia/theia/pull/18084)
