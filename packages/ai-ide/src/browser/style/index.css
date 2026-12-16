@@ -1179,6 +1179,17 @@ button.agent-chip:focus-visible {
   color: var(--theia-focusBorder);
 }
 
+/* Spinning ring around the activity icon of a working session, so that the session is still recognisably
+   working when the icon shows the kind of activity instead of the generic spinner. */
+.theia-chat-session-item-activity-ring {
+  position: absolute;
+  inset: -3px;
+  border: 1px solid var(--theia-focusBorder);
+  border-top-color: transparent;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
 .theia-chat-session-item-attention .theia-chat-session-item-agent-icon {
   color: var(--theia-editorWarning-foreground);
 }
@@ -1197,6 +1208,12 @@ button.agent-chip:focus-visible {
 .theia-chat-session-item:focus-within .theia-chat-session-item-archive-icon,
 .theia-chat-session-item:focus-within .theia-chat-session-item-expand-icon {
   color: inherit;
+}
+
+.theia-chat-session-item:focus .theia-chat-session-item-activity-ring,
+.theia-chat-session-item:focus-within .theia-chat-session-item-activity-ring {
+  border-color: currentColor;
+  border-top-color: transparent;
 }
 
 /* Expand/collapse toggle shown next to the agent icon on parent sessions.
@@ -1268,11 +1285,24 @@ button.agent-chip:focus-visible {
 }
 
 .theia-chat-session-item-subtitle {
+  display: flex;
+  min-width: 0;
   color: var(--theia-descriptionForeground);
   font-size: var(--theia-ui-font-size0);
   white-space: nowrap;
   overflow: hidden;
+}
+
+.theia-chat-session-item-subtitle-label {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* `pre` keeps the space before the separator, which a flex item would drop. */
+.theia-chat-session-item-subtitle-time {
+  flex-shrink: 0;
+  white-space: pre;
 }
 
 .theia-chat-session-item:focus-within .theia-chat-session-item-subtitle,
@@ -1357,6 +1387,23 @@ button.agent-chip:focus-visible {
 .theia-chat-session-tooltip-label {
   font-weight: 600;
   margin-bottom: calc(var(--theia-ui-padding) * 0.5);
+}
+
+.theia-chat-session-tooltip-activity {
+  word-break: break-word;
+}
+
+.theia-chat-session-tooltip-activity-detail {
+  margin: calc(var(--theia-ui-padding) / 2) 0 0 0;
+  padding: calc(var(--theia-ui-padding) / 2) var(--theia-ui-padding);
+  max-height: 12em;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: var(--theia-code-font-family);
+  font-size: var(--theia-code-font-size);
+  background-color: var(--theia-textCodeBlock-background);
+  border-radius: 3px;
 }
 
 .theia-chat-session-tooltip-error {

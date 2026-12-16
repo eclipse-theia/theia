@@ -15,7 +15,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { formatTimeAgo } from './chat-date-utils.js';
+import { formatElapsedTime, formatTimeAgo } from './chat-date-utils.js';
 
 describe('formatTimeAgo', () => {
 
@@ -61,5 +61,22 @@ describe('formatTimeAgo', () => {
     it('renders future timestamps as "in ..."', () => {
         const timestamp = Date.now() + 2.5 * 3_600_000; // 2.5 hours floor to 2
         expect(formatTimeAgo(timestamp)).to.equal(reference.format(2, 'hour'));
+    });
+});
+
+describe('formatElapsedTime', () => {
+
+    // Like `formatTimeAgo`, the runtime's default locale is used in tests.
+    const format = (value: number, unit: 'second' | 'minute' | 'hour') =>
+        new Intl.NumberFormat(undefined, { style: 'unit', unit, unitDisplay: 'narrow' }).format(value);
+
+    it('formats a duration with its two largest units, rounded down', () => {
+        expect(formatElapsedTime(12_900)).to.equal(format(12, 'second'));
+        expect(formatElapsedTime(4 * 60_000 + 12_500)).to.equal(`${format(4, 'minute')} ${format(12, 'second')}`);
+        expect(formatElapsedTime(3_600_000 + 5 * 60_000 + 30_000)).to.equal(`${format(1, 'hour')} ${format(5, 'minute')}`);
+    });
+
+    it('formats negative durations as zero seconds', () => {
+        expect(formatElapsedTime(-500)).to.equal(format(0, 'second'));
     });
 });

@@ -33,13 +33,18 @@ const RELATIVE_TIME_UNITS: ReadonlyArray<readonly [Intl.RelativeTimeFormatUnit, 
 
 let cachedRelativeTimeFormat: { locale: string | undefined; format: Intl.RelativeTimeFormat } | undefined;
 
+/** The current Theia locale as `Intl` expects it. */
+function getIntlLocale(): string | undefined {
+    // Theia locale ids may use '_' as region separator while `Intl` expects BCP-47 ('-').
+    return nls.locale?.replace('_', '-');
+}
+
 /**
  * Returns a cached `Intl.RelativeTimeFormat` for the current Theia locale,
  * falling back to English if the locale is not supported.
  */
 function getRelativeTimeFormat(): Intl.RelativeTimeFormat {
-    // Theia locale ids may use '_' as region separator while `Intl` expects BCP-47 ('-').
-    const locale = nls.locale?.replace('_', '-');
+    const locale = getIntlLocale();
     if (cachedRelativeTimeFormat === undefined || cachedRelativeTimeFormat.locale !== locale) {
         try {
             cachedRelativeTimeFormat = { locale, format: new Intl.RelativeTimeFormat(locale, { numeric: 'always' }) };
@@ -72,4 +77,41 @@ export function formatTimeAgo(timestamp: number): string {
         }
     }
     return getRelativeTimeFormat().format(-0, 'second');
+}
+
+type ElapsedTimeUnit = 'second' | 'minute' | 'hour';
+
+let cachedUnitFormats: { locale: string | undefined; formats: Map<ElapsedTimeUnit, Intl.NumberFormat> } | undefined;
+
+function formatTimeUnit(value: number, unit: ElapsedTimeUnit): string {
+    const locale = getIntlLocale();
+    if (cachedUnitFormats === undefined || cachedUnitFormats.locale !== locale) {
+        cachedUnitFormats = { locale, formats: new Map() };
+    }
+    let format = cachedUnitFormats.formats.get(unit);
+    if (!format) {
+        try {
+            format = new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'narrow' });
+        } catch {
+            format = new Intl.NumberFormat('en', { style: 'unit', unit, unitDisplay: 'narrow' });
+        }
+        cachedUnitFormats.formats.set(unit, format);
+    }
+    return format.format(value);
+}
+
+/**
+ * Formats a duration compactly with its two largest units, e.g. `12s`, `4m 12s` or `1h 5m`.
+ * @param milliseconds - The duration in milliseconds
+ */
+export function formatElapsedTime(milliseconds: number): string {
+    const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+    if (seconds < 60) {
+        return formatTimeUnit(seconds, 'second');
+    }
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 60) {
+        return `${formatTimeUnit(minutes, 'minute')} ${formatTimeUnit(seconds % 60, 'second')}`;
+    }
+    return `${formatTimeUnit(Math.floor(minutes / 60), 'hour')} ${formatTimeUnit(minutes % 60, 'minute')}`;
 }

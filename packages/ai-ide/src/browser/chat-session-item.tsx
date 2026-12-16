@@ -15,7 +15,8 @@
 // *****************************************************************************
 
 import {
-    ChatAgentService, ChatService, ChatSession, ChatSessionMetadata, ChatSessionStatus, ToolCallChatResponseContent
+    ChatAgentService, ChatService, ChatSession, ChatSessionActivity, ChatSessionActivityKind, ChatSessionActivityService, ChatSessionMetadata,
+    ChatSessionStatus, ToolCallChatResponseContent
 } from '@theia/ai-chat';
 import { DisposableCollection, Event } from '@theia/core';
 import { buttonKeyboardProps, codicon, HoverService, isActivationKey } from '@theia/core/lib/browser';
@@ -23,6 +24,7 @@ import { MarkdownRenderer } from '@theia/core/lib/browser/markdown-rendering/mar
 import { nls } from '@theia/core/lib/common/nls';
 import * as React from '@theia/core/shared/react';
 import { CountdownTimer } from '@theia/ai-chat-ui/lib/browser/chat-response-renderer/tool-confirmation.js';
+import { formatElapsedTime } from '@theia/ai-chat-ui/lib/browser/chat-date-utils';
 import { ChatSessionItemAction } from './chat-session-item-action-contribution.js';
 import { buildRestoredSessionTooltip, buildSessionTooltip } from './chat-session-tooltip.js';
 
@@ -38,6 +40,16 @@ export interface ChatSessionItemProps {
     isRestored: boolean;
     chatService: ChatService;
     chatAgentService: ChatAgentService;
+    /**
+     * Provides what the session is currently doing while a request is in progress. Without it, the row only shows
+     * whether the session is working or waiting for the user.
+     */
+    activityService?: ChatSessionActivityService;
+    /**
+     * The icon class for the session's current activity. Without it, the row shows the generic working spinner and
+     * attention bell instead.
+     */
+    activityIconClass?: (activity: ChatSessionActivity) => string;
     hoverService: HoverService;
     markdownRenderer: MarkdownRenderer;
     unreadState: UnreadStateProvider;
@@ -80,6 +92,42 @@ function useUnreadMessages(sessionId: string, provider: UnreadStateProvider): bo
     return hasUnread;
 }
 
+/** Subscribes the component to the activity of one session. */
+function useSessionActivity(sessionId: string, activityService: ChatSessionActivityService | undefined): ChatSessionActivity | undefined {
+    const [activity, setActivity] = React.useState(() => activityService?.getActivity(sessionId));
+
+    React.useEffect(() => {
+        setActivity(activityService?.getActivity(sessionId));
+        if (!activityService) {
+            return undefined;
+        }
+        const disposable = activityService.onDidChangeActivity(event => {
+            if (event.sessionId === sessionId) {
+                setActivity(event.activity);
+            }
+        });
+        return () => disposable.dispose();
+    }, [sessionId, activityService]);
+
+    return activity;
+}
+
+/** Returns the time elapsed since `since`, re-rendering the caller every second while `since` is set. */
+function useElapsedTime(since: number | undefined): number | undefined {
+    const [now, setNow] = React.useState(() => Date.now());
+
+    React.useEffect(() => {
+        if (since === undefined) {
+            return undefined;
+        }
+        setNow(Date.now());
+        const interval = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(interval);
+    }, [since]);
+
+    return since === undefined ? undefined : Math.max(0, now - since);
+}
+
 /** Re-renders the caller whenever the formatted time-ago string would change. */
 function useTimeAgo(date: number, formatter: (date: number) => string): string {
     const [, forceUpdate] = React.useReducer((x: number) => x + 1, 0);
@@ -109,7 +157,7 @@ export interface ChatSessionItemComponentProps extends ChatSessionItemProps {
 
 export function ChatSessionItem(props: ChatSessionItemComponentProps): React.ReactElement {
     const {
-        session, isRestored, chatService, chatAgentService, hoverService, markdownRenderer, unreadState,
+        session, isRestored, chatService, chatAgentService, activityService, activityIconClass, hoverService, markdownRenderer, unreadState,
         onClick, actions, onAction, formatTimeAgo, hasChildSessions, isChildSession, depth, isExpanded,
         descendantNeedsAttention, onToggleExpand
     } = props;
@@ -124,6 +172,7 @@ export function ChatSessionItem(props: ChatSessionItemComponentProps): React.Rea
     const [pendingConfirmation, setPendingConfirmation] = React.useState<ToolCallChatResponseContent>();
     const [hasError, setHasError] = React.useState(session.hasError === true);
     const hasUnread = useUnreadMessages(session.sessionId, unreadState);
+    const activity = useSessionActivity(session.sessionId, activityService);
 
     React.useEffect(() => {
         setHasError(session.hasError === true);
@@ -132,7 +181,6 @@ export function ChatSessionItem(props: ChatSessionItemComponentProps): React.Rea
     const agent = session.pinnedAgentId ? chatAgentService.getAgent(session.pinnedAgentId) : undefined;
     const agentIcon = agent?.iconClass ?? codicon('comment-discussion');
     const agentLabel = agent ? `@${agent.name}` : undefined;
-    const subtitle = agentLabel ? `${agentLabel} · ${timeAgo}` : timeAgo;
     const title = session.title || nls.localizeByDefault('Untitled Chat');
 
     React.useEffect(() => {
@@ -187,13 +235,14 @@ export function ChatSessionItem(props: ChatSessionItemComponentProps): React.Rea
         // once the session is actually opened.
         const loadedSession = chatService.getSession(session.sessionId);
         const tooltip = loadedSession
-            ? buildSessionTooltip(loadedSession, session, chatAgentService, markdownRenderer, hasUnread, descendantNeedsAttention)
+            ? buildSessionTooltip(loadedSession, session, chatAgentService, markdownRenderer, hasUnread, descendantNeedsAttention,
+                activityService?.getActivity(session.sessionId))
             : buildRestoredSessionTooltip(session, chatAgentService, descendantNeedsAttention);
         // The tooltip may hold a markdown render result; dispose it once the hover is torn down
         // (or right away if we no longer intend to show it).
         if (!hoverActiveRef.current) { tooltip.dispose(); return; }
         hoverService.requestHover({ content: tooltip.element, target, position: 'left', onHide: () => tooltip.dispose() });
-    }, [session, chatService, chatAgentService, hoverService, markdownRenderer, hasUnread, descendantNeedsAttention]);
+    }, [session, chatService, chatAgentService, activityService, hoverService, markdownRenderer, hasUnread, descendantNeedsAttention]);
 
     React.useEffect(() => () => { hoverActiveRef.current = false; }, []);
 
@@ -224,8 +273,10 @@ export function ChatSessionItem(props: ChatSessionItemComponentProps): React.Rea
     const isWaitingForInput = ownWaitingForInput || descendantNeedsAttention === true;
     const showWorking = isWorking && !isWaitingForInput;
     const showUnread = hasUnread && !isWorking && !hasError && !isWaitingForInput;
+    const currentActivity = isWorking ? activity : undefined;
+    // Some agents ask for a tool approval as a question, which the activity reveals
     const attentionLabel = ownWaitingForInput
-        ? (status === 'awaitingApproval'
+        ? (status === 'awaitingApproval' || currentActivity?.kind === 'approval'
             ? nls.localize('theia/ai/ide/requiresApproval', 'Requires your approval')
             : nls.localizeByDefault('Waiting for your input'))
         : nls.localize('theia/ai/ide/childInteractionNeeded', 'A delegated session needs your attention');
@@ -238,11 +289,26 @@ export function ChatSessionItem(props: ChatSessionItemComponentProps): React.Rea
         showUnread && 'theia-chat-session-item-unread'
     ].filter(Boolean).join(' ');
 
+    // While a request is in progress, the row shows what the session is doing: the kind of activity as the icon and its
+    // label as the subtitle. A waiting session keeps the warning colour and dot of the bell it replaces.
+    const waitingActivityIcon = ownWaitingForInput && currentActivity && ChatSessionActivityKind.isWaitingForUser(currentActivity.kind)
+        ? activityIconClass?.(currentActivity)
+        : undefined;
+    const workingActivityIcon = showWorking && currentActivity && currentActivity.kind !== 'working'
+        ? activityIconClass?.(currentActivity)
+        : undefined;
     const iconClass = isWaitingForInput
-        ? codicon('bell')
+        ? (waitingActivityIcon ?? codicon('bell'))
         : showWorking
-            ? `${codicon('loading')} theia-animation-spin`
+            ? (workingActivityIcon ?? `${codicon('loading')} theia-animation-spin`)
             : agentIcon;
+    const activityElapsedTime = useElapsedTime(
+        currentActivity && !ChatSessionActivityKind.isWaitingForUser(currentActivity.kind) ? currentActivity.since : undefined
+    );
+    // The time is rendered apart from the label, so that a long label is truncated rather than the time.
+    const [subtitle, subtitleTime]: [string, string | undefined] = currentActivity
+        ? [currentActivity.label, activityElapsedTime !== undefined && activityElapsedTime >= 1000 ? formatElapsedTime(activityElapsedTime) : undefined]
+        : (agentLabel ? [agentLabel, timeAgo] : [timeAgo, undefined]);
 
     return (
         <div ref={itemRef}
@@ -287,7 +353,10 @@ export function ChatSessionItem(props: ChatSessionItemComponentProps): React.Rea
                             title={nls.localize('theia/ai/ide/restoredSession', 'Restored session')} />
                     ) : (
                         <span className={`theia-chat-session-item-agent-icon ${iconClass}`}
-                            title={isWaitingForInput ? attentionLabel : undefined} />
+                            title={isWaitingForInput ? attentionLabel : workingActivityIcon && currentActivity?.label} />
+                    )}
+                    {workingActivityIcon && (
+                        <span className="theia-chat-session-item-activity-ring theia-animation-spin" aria-hidden="true" />
                     )}
                     {showUnread && (
                         <span className="theia-chat-session-item-unread-dot"
@@ -304,7 +373,10 @@ export function ChatSessionItem(props: ChatSessionItemComponentProps): React.Rea
                 <div className="theia-chat-session-item-title-line">
                     <span className="theia-chat-session-item-title" title={title}>{title}</span>
                 </div>
-                <div className="theia-chat-session-item-subtitle">{subtitle}</div>
+                <div className="theia-chat-session-item-subtitle">
+                    <span className="theia-chat-session-item-subtitle-label">{subtitle}</span>
+                    {subtitleTime && <span className="theia-chat-session-item-subtitle-time">{` · ${subtitleTime}`}</span>}
+                </div>
             </div>
             {actions && actions.length > 0 && onAction && (
                 <div className="theia-chat-session-item-actions">

@@ -15,15 +15,19 @@
 // *****************************************************************************
 
 import {
-    ChatAgentService, ChatRequestModel, ChatResponseContent, ChatSession, ChatSessionMetadata,
+    ChatAgentService, ChatRequestModel, ChatResponseContent, ChatSession, ChatSessionActivity, ChatSessionMetadata,
     ChatSessionStatus, ErrorChatResponseContent, FormattedProviderError, formatProviderError, ThinkingChatResponseContent
 } from '@theia/ai-chat';
 import { MarkdownRenderer } from '@theia/core/lib/browser/markdown-rendering/markdown-renderer';
 import { nls } from '@theia/core/lib/common/nls';
 import { Disposable, DisposableCollection } from '@theia/core';
-import { formatTimeAgo } from '@theia/ai-chat-ui/lib/browser/chat-date-utils';
+import { formatElapsedTime, formatTimeAgo } from '@theia/ai-chat-ui/lib/browser/chat-date-utils';
 
 const TOOLTIP_SNIPPET_MAX_LENGTH = 1000;
+
+function truncateSnippet(text: string): string {
+    return text.length > TOOLTIP_SNIPPET_MAX_LENGTH ? text.substring(0, TOOLTIP_SNIPPET_MAX_LENGTH) + '…' : text;
+}
 
 /**
  * A tooltip element paired with a {@link Disposable} that releases resources held by its
@@ -56,10 +60,7 @@ function renderFormattedProviderError(error: FormattedProviderError): HTMLElemen
         ? `${nls.localizeByDefault('Error')} ${error.status}:`
         : `${nls.localizeByDefault('Error')}:`;
     wrapper.appendChild(prefix);
-    const headline = error.message.length > TOOLTIP_SNIPPET_MAX_LENGTH
-        ? error.message.substring(0, TOOLTIP_SNIPPET_MAX_LENGTH) + '…'
-        : error.message;
-    wrapper.appendChild(document.createTextNode(' ' + headline));
+    wrapper.appendChild(document.createTextNode(' ' + truncateSnippet(error.message)));
     return wrapper;
 }
 
@@ -77,6 +78,29 @@ function responseToTooltipString(content: ChatResponseContent[]): string {
         .join('\n\n');
 }
 
+/** Renders what the session is currently doing, with the full text behind the label, e.g. the complete command. */
+function renderCurrentActivity(container: HTMLElement, activity: ChatSessionActivity): void {
+    const label = document.createElement('div');
+    label.className = 'theia-chat-session-tooltip-label';
+    label.textContent = nls.localize('theia/ai/ide/tooltip/currently', 'Currently');
+    container.appendChild(label);
+
+    const activityElement = document.createElement('div');
+    activityElement.className = 'theia-chat-session-tooltip-activity';
+    activityElement.textContent = activity.label;
+    container.appendChild(activityElement);
+
+    const detail = activity.detail?.trim();
+    if (detail && detail !== activity.label) {
+        const detailElement = document.createElement('pre');
+        detailElement.className = 'theia-chat-session-tooltip-activity-detail';
+        detailElement.textContent = truncateSnippet(detail);
+        container.appendChild(detailElement);
+    }
+
+    container.appendChild(document.createElement('hr'));
+}
+
 function addDefinitionEntry(definitionList: HTMLDListElement, term: string, detail: string): void {
     const termElement = document.createElement('dt');
     termElement.textContent = term;
@@ -89,7 +113,7 @@ function addDefinitionEntry(definitionList: HTMLDListElement, term: string, deta
 export function buildSessionTooltip(
     session: ChatSession, metadata: ChatSessionMetadata,
     agentService: ChatAgentService, markdownRenderer: MarkdownRenderer,
-    isUnread: boolean, descendantNeedsAttention: boolean = false
+    isUnread: boolean, descendantNeedsAttention: boolean = false, activity?: ChatSessionActivity
 ): SessionTooltip {
     const toDispose = new DisposableCollection();
     const requests = session.model.getRequests();
@@ -100,8 +124,8 @@ export function buildSessionTooltip(
     container.className = 'theia-chat-session-tooltip';
 
     // Waiting on the user takes precedence over the generic running badge: it signals that the
-    // user, not the agent, needs to act.
-    if (status === 'awaitingApproval') {
+    // user, not the agent, needs to act. Some agents ask for a tool approval as a question, which the activity reveals.
+    if (status === 'awaitingApproval' || (status === 'awaitingInput' && activity?.kind === 'approval')) {
         const badge = document.createElement('div');
         badge.className = 'theia-chat-session-badge-attention-tooltip';
         badge.textContent = nls.localize('theia/ai/ide/requiresApproval', 'Requires your approval');
@@ -121,7 +145,9 @@ export function buildSessionTooltip(
     } else if (ChatSessionStatus.isInProgress(status)) {
         const badge = document.createElement('div');
         badge.className = 'theia-chat-session-badge-running-tooltip';
-        badge.textContent = nls.localizeByDefault('Running');
+        badge.textContent = session.lastInteraction
+            ? `${nls.localizeByDefault('Running')} · ${formatElapsedTime(Date.now() - session.lastInteraction.getTime())}`
+            : nls.localizeByDefault('Running');
         container.appendChild(badge);
     } else if (status === 'failed') {
         const badge = document.createElement('div');
@@ -133,6 +159,10 @@ export function buildSessionTooltip(
         badge.className = 'theia-chat-session-badge-unread-tooltip';
         badge.textContent = nls.localize('theia/ai/ide/tooltip/unread', 'Unread');
         container.appendChild(badge);
+    }
+
+    if (activity && ChatSessionStatus.isInProgress(status)) {
+        renderCurrentActivity(container, activity);
     }
 
     if (lastRequest) {
@@ -154,9 +184,7 @@ export function buildSessionTooltip(
                 : (lastRequest.request.text || undefined);
 
             if (messageText) {
-                const snippet = messageText.length > TOOLTIP_SNIPPET_MAX_LENGTH
-                    ? messageText.substring(0, TOOLTIP_SNIPPET_MAX_LENGTH) + '…'
-                    : messageText;
+                const snippet = truncateSnippet(messageText);
                 const label = document.createElement('div');
                 label.className = 'theia-chat-session-tooltip-label';
                 label.textContent = nls.localize('theia/ai/ide/tooltip/lastMessage', 'Last message');

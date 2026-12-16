@@ -14,11 +14,11 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { ChatAgentService, ChatService, ChatSessionMetadata } from '@theia/ai-chat';
+import { ChatAgentService, ChatService, ChatSessionActivity, ChatSessionActivityKind, ChatSessionActivityService, ChatSessionMetadata } from '@theia/ai-chat';
 import { AI_CHAT_OPEN_SESSION } from '@theia/ai-chat-ui/lib/browser/chat-view-commands';
 import { formatTimeAgo } from '@theia/ai-chat-ui/lib/browser/chat-date-utils';
 import { CommandRegistry, ContributionProvider } from '@theia/core';
-import { HoverService } from '@theia/core/lib/browser';
+import { codicon, HoverService } from '@theia/core/lib/browser';
 import { MarkdownRenderer, MarkdownRendererFactory } from '@theia/core/lib/browser/markdown-rendering/markdown-renderer';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
 import * as React from '@theia/core/shared/react';
@@ -26,6 +26,29 @@ import { ChatSessionItem } from './chat-session-item.js';
 import { ChatSessionItemAction, ChatSessionItemActionContribution } from './chat-session-item-action-contribution.js';
 import { ChatSessionListService } from './chat-session-list-service.js';
 import { SessionRow, SessionsList } from './chat-session-list-components.js';
+
+/** The codicon of each activity kind, for activities without an icon of their own. The row shows the generic spinner for `working` instead. */
+const ACTIVITY_ICONS: Record<ChatSessionActivityKind, string> = {
+    working: 'loading',
+    thinking: 'lightbulb',
+    writing: 'comment',
+    compacting: 'fold',
+    tool: 'tools',
+    shell: 'terminal',
+    editFile: 'edit',
+    readFile: 'file',
+    search: 'search',
+    web: 'globe',
+    delegate: 'organization',
+    mcp: 'plug',
+    plan: 'checklist',
+    task: 'play',
+    browser: 'browser',
+    context: 'library',
+    approval: 'shield',
+    question: 'question',
+    review: 'list-selection'
+};
 
 @injectable()
 export class ChatSessionListRenderer {
@@ -35,6 +58,9 @@ export class ChatSessionListRenderer {
 
     @inject(ChatAgentService)
     protected readonly chatAgentService: ChatAgentService;
+
+    @inject(ChatSessionActivityService)
+    protected readonly activityService: ChatSessionActivityService;
 
     @inject(HoverService)
     protected readonly hoverService: HoverService;
@@ -89,6 +115,8 @@ export class ChatSessionListRenderer {
                 isRestored: row.isRestored,
                 chatService: this.chatService,
                 chatAgentService: this.chatAgentService,
+                activityService: this.activityService,
+                activityIconClass: (activity: ChatSessionActivity) => this.getActivityIconClass(activity),
                 hoverService: this.hoverService,
                 markdownRenderer: this.markdownRenderer,
                 unreadState: this.sessionListService,
@@ -109,6 +137,11 @@ export class ChatSessionListRenderer {
             }),
             ...(isExpanded ? row.childSessions.map(child => this.renderSessionRowAtDepth(child, depth + 1)) : [])
         );
+    }
+
+    /** The icon class that a session row shows for the session's current activity: its own icon, or the icon of its kind. */
+    protected getActivityIconClass(activity: ChatSessionActivity): string {
+        return activity.iconClass ?? codicon(ACTIVITY_ICONS[activity.kind]);
     }
 
     protected getSessionActions(session: ChatSessionMetadata): ChatSessionItemAction[] {
