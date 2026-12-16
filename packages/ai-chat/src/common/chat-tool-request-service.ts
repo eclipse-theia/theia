@@ -110,6 +110,13 @@ export const DEFAULT_TOOL_LOOP_GUARD_CONFIG: ToolLoopGuardConfig = {
 export type LoopContinueDecision = 'continue' | 'stop';
 
 /**
+ * Synthetic tool id the loop-guard "continue?" prompt reuses to remember the user's decision through
+ * the existing `ToolConfirmationManager` machinery: ALWAYS_ALLOW means "keep going", DISABLED means
+ * "stop". It is not a real tool, so it never appears in the tool registry or the tools configuration view.
+ */
+export const LOOP_GUARD_CONTINUE_TOOL_ID = '__loopGuardContinue__';
+
+/**
  * How long a {@link LoopContinueDecision} should be remembered, so the user is not asked again.
  * - `once`: applies only to this prompt.
  * - `session`: remembered for the rest of the current chat session.

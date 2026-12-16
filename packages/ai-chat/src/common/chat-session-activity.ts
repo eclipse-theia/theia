@@ -285,6 +285,10 @@ export const ChatToolCallActivityContribution = Symbol('ChatToolCallActivityCont
  * are asked by descending {@link priority}, and the first one that knows the tool describes it. Tool calls that no
  * contribution describes get a generic description based on the tool name and arguments.
  *
+ * The `DefaultChatToolCallActivityContribution` describes the tools that the AI chat itself knows, e.g. the tools of MCP
+ * servers, with a priority of `-10`, so that contributions of the default priority can describe them differently, e.g. the
+ * tools of a particular MCP server.
+ *
  * To change the description of a tool of another contribution, contribute a description for it with a higher priority,
  * or rebind the implementation of the other contribution.
  *

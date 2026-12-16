@@ -20,6 +20,7 @@ import { bindContributionProvider, Emitter, ILogger } from '@theia/core';
 import { Container } from '@theia/core/shared/inversify';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
+import { ChatAgentService } from './chat-agent-service.js';
 import {
     CodeChatResponseContentImpl,
     MarkdownChatResponseContentImpl,
@@ -36,6 +37,7 @@ import {
     ChatSessionActivity, ChatSessionActivityChangeEvent, ChatToolCallActivityContribution, ChatToolCallActivityDescription
 } from './chat-session-activity.js';
 import { ChatSessionActivityServiceImpl } from './chat-session-activity-service-impl.js';
+import { DefaultChatToolCallActivityContribution } from './default-chat-tool-call-activity-contribution.js';
 import { ParsedChatRequest, ParsedChatRequestTextPart } from './parsed-chat-request.js';
 
 describe('ChatSessionActivityServiceImpl', () => {
@@ -92,7 +94,11 @@ describe('ChatSessionActivityServiceImpl', () => {
             getFunction: (id: string) => tools.get(id)
         } as unknown as ToolInvocationRegistry);
         container.bind(ILogger).toConstantValue({ debug: () => { } } as unknown as ILogger);
+        container.bind(ChatAgentService).toConstantValue({ getAgent: () => undefined } as unknown as ChatAgentService);
+        container.bind(DefaultChatToolCallActivityContribution).toSelf().inSingletonScope();
         bindContributionProvider(container, ChatToolCallActivityContribution);
+        // bound first, so that its lower priority rather than the binding order makes it come after the other contributions
+        container.bind(ChatToolCallActivityContribution).toService(DefaultChatToolCallActivityContribution);
         boundContributions.forEach(contribution => container.bind(ChatToolCallActivityContribution).toConstantValue(contribution));
         container.bind(ChatSessionActivityServiceImpl).toSelf().inSingletonScope();
         return container.get(ChatSessionActivityServiceImpl);
@@ -236,6 +242,21 @@ describe('ChatSessionActivityServiceImpl', () => {
             prioritizedService.dispose();
         });
 
+        it('asks the default contribution after the others, so that they can describe its tools differently', () => {
+            tools.set('mcp_github_create_issue', {
+                id: 'mcp_github_create_issue', name: 'mcp_github_create_issue', providerName: 'mcp_github', parameters: { properties: {} }, handler: async () => ''
+            });
+            const { session, request } = startRequest();
+            request.response.response.addContent(new ToolCallChatResponseContentImpl('call-1', 'mcp_github_create_issue', '{}'));
+            flush();
+            expect(activityOf(session)).to.include({ kind: 'mcp', label: 'github: create_issue' });
+
+            contributions.push({ describe: context => context.name === 'mcp_github_create_issue' ? { kind: 'mcp', label: 'Create an issue' } : undefined });
+            request.response.response.addContent(new ToolCallChatResponseContentImpl('call-2', 'mcp_github_create_issue', '{}'));
+            flush();
+            expect(activityOf(session)).to.include({ kind: 'mcp', label: 'Create an issue', toolCallId: 'call-2' });
+        });
+
         it('passes the agent that handles the request to the contributions', () => {
             const agentIds: (string | undefined)[] = [];
             contributions.push({ describe: context => { agentIds.push(context.agentId); return undefined; } });
@@ -325,7 +346,11 @@ describe('ChatSessionActivityServiceImpl', () => {
             const { session, request } = startRequest();
             request.response.response.addContent(new ServerToolCallChatResponseContentImpl('server-1', 'web_search', '', false));
             flush();
-            expect(activityOf(session)).to.include({ kind: 'tool', label: 'web_search', toolCallId: 'server-1' });
+            expect(activityOf(session)).to.include({ kind: 'web', label: 'Search the web', toolCallId: 'server-1' });
+
+            request.response.response.addContent(new ServerToolCallChatResponseContentImpl('server-2', 'code_execution', '', false));
+            flush();
+            expect(activityOf(session)).to.include({ kind: 'tool', label: 'code_execution', toolCallId: 'server-2' });
         });
     });
 

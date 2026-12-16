@@ -21,6 +21,7 @@ import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
 import {
     ChatToolRequestService,
+    LOOP_GUARD_CONTINUE_TOOL_ID,
     LoopContinueDecision,
     normalizeToolArgs,
     ToolLoopGuardConfig
@@ -36,12 +37,10 @@ import {
 } from '../common/ai-chat-preferences.js';
 import { ToolConfirmationManager } from './chat-tool-preference-bindings.js';
 
-/**
- * Synthetic tool id the loop-guard "continue?" prompt reuses to remember the user's decision through
- * the existing {@link ToolConfirmationManager} machinery: ALWAYS_ALLOW means "keep going", DISABLED means
- * "stop". It is not a real tool, so it never appears in the tool registry or the tools configuration view.
- */
-export const LOOP_GUARD_CONTINUE_TOOL_ID = '__loopGuardContinue__';
+export {
+    /** @deprecated since 1.79.0, import from `@theia/ai-chat/lib/common/chat-tool-request-service` instead. */
+    LOOP_GUARD_CONTINUE_TOOL_ID
+};
 
 /**
  * Frontend-specific implementation of ChatToolRequestService that handles tool confirmation

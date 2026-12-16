@@ -85,6 +85,7 @@ import {
     ChangeSetElementDeserializerRegistryImpl
 } from '../common/change-set-element-deserializer.js';
 import { ChangeSetFileElementDeserializerContribution } from './change-set-file-element-deserializer.js';
+import { DefaultChatToolCallActivityContribution } from '../common/default-chat-tool-call-activity-contribution.js';
 
 export default new ContainerModule(bind => {
     bindRootContributionProvider(bind, ChatAgent);
@@ -129,6 +130,8 @@ export default new ContainerModule(bind => {
     bind(ChatSessionActivityServiceImpl).toSelf().inSingletonScope();
     bind(ChatSessionActivityService).toService(ChatSessionActivityServiceImpl);
     bindRootContributionProvider(bind, ChatToolCallActivityContribution);
+    bind(DefaultChatToolCallActivityContribution).toSelf().inSingletonScope();
+    bind(ChatToolCallActivityContribution).toService(DefaultChatToolCallActivityContribution);
 
     bind(ChatServiceFactory).toDynamicValue(ctx => () =>
         ctx.container.get<ChatService>(ChatService)

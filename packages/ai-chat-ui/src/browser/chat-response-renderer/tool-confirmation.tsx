@@ -17,7 +17,7 @@
 import * as React from '@theia/core/shared/react';
 import { nls } from '@theia/core/lib/common/nls';
 import { codicon, ContextMenuRenderer, LocalizedMarkdown, MarkdownRenderer, OpenerService } from '@theia/core/lib/browser';
-import { ToolCallChatResponseContent } from '@theia/ai-chat/lib/common';
+import { LOOP_GUARD_CONTINUE_TOOL_ID, ToolCallChatResponseContent } from '@theia/ai-chat/lib/common';
 import { ToolRequest } from '@theia/ai-core';
 import { CommandMenu, ContextExpressionMatcher, MenuPath } from '@theia/core/lib/common/menu';
 import { GroupImpl } from '@theia/core/lib/browser/menu/composite-menu-node';
@@ -478,13 +478,6 @@ export interface ToolConfirmationProps extends Pick<ToolConfirmationCallbacks, '
  * string constant to keep ai-chat-ui free of an ai-ide dependency.
  */
 const OPEN_TOOLS_CONFIGURATION_COMMAND_ID = 'aiConfiguration:openTools';
-
-/**
- * Synthetic tool id used by the loop-guard "continue?" prompt (see `FrontendChatToolRequestService`).
- * Duplicated here as a string constant so the confirmation UI can show a loop-specific prompt without
- * ai-chat-ui depending on that backend module. Keep in sync with `LOOP_GUARD_CONTINUE_TOOL_ID`.
- */
-const LOOP_GUARD_CONTINUE_TOOL_ID = '__loopGuardContinue__';
 
 const ToolConfirmationIntro: React.FC<{ markdownRenderer: MarkdownRenderer }> = ({ markdownRenderer }) => (
     <div className="theia-tool-confirmation-intro">
