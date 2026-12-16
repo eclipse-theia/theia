@@ -52,4 +52,23 @@ describe('DefaultSecondaryWindowService', () => {
             window.open = open;
         }
     });
+
+    it('should update the widget after moving it back to the main window', async () => {
+        const service = new DefaultSecondaryWindowService();
+        const calls: string[] = [];
+        const widget = new Widget() as ExtractableWidget;
+        widget.id = 'test-widget';
+        widget.isExtractable = true;
+        widget.secondaryWindow = window;
+        widget.update = () => {
+            // the widget is rendered for the main window
+            expect(widget.secondaryWindow).to.be.undefined;
+            calls.push('update');
+        };
+        const shell = Object.create(ApplicationShell.prototype) as ApplicationShell;
+        shell.addWidget = async () => { calls.push('addWidget'); };
+        shell.activateWidget = async () => undefined;
+        await service.restoreWidget(widget, window, shell);
+        expect(calls).to.deep.equal(['addWidget', 'update']);
+    });
 });

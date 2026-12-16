@@ -23,7 +23,10 @@ import { Widget } from './widget.js';
 export interface ExtractableWidget extends Widget {
     /** Set to `true` to mark the widget to be extractable. */
     isExtractable: boolean;
-    /** The secondary window that the window was extracted to or `undefined` if it is not yet extracted. */
+    /**
+     * The secondary window that the window was extracted to or `undefined` if it is not yet extracted.
+     * The widget is updated after it has been moved to another window, so that it can render for the new value.
+     */
     secondaryWindow: Window | undefined;
     /** Stores the area which contained the widget before being extracted. This is undefined if the widget wasn't extracted or if the area could not be determined */
     previousArea?: ApplicationShell.Area;

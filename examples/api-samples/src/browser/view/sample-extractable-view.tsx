@@ -100,6 +100,9 @@ export class SampleExtractableView extends ReactWidget implements ExtractableWid
                 <div className='status'>
                     {this.colorsToggled ? 'Custom colours are ON' : 'Custom colours are OFF (default theme)'}
                 </div>
+                <div className='status'>
+                    {this.secondaryWindow ? 'Rendered in a secondary window' : 'Rendered in the main window'}
+                </div>
             </div>
         );
     }

@@ -229,7 +229,19 @@ export class SecondaryWindowHandler {
         this.dockPanelRendererFactory = dockPanelRendererFactory;
 
         this.secondaryWindowService.beforeWidgetRestore(([widget, window]) => this.removeWidget(widget, window));
-        this.nativeTabDragService.onDidDropTab(({ title, window: target }) => this.focusDroppedWidget(title.owner, target));
+        this.nativeTabDragService.onDidDropTab(({ title, window: target }) => this.onDidDropTab(title.owner, target));
+    }
+
+    /**
+     * Updates and focuses the widget of a dropped tab.
+     */
+    protected onDidDropTab(widget: Widget, target: Window): void {
+        if (widget.isDisposed) {
+            return;
+        }
+        // rerender on every drop, so that a widget dropped in another window can react to the move
+        widget.update();
+        this.focusDroppedWidget(widget, target);
     }
 
     /**
@@ -443,6 +455,8 @@ export class SecondaryWindowHandler {
             }
             rootWidget.restoreLayout(config);
             for (const widget of windowWidgets) {
+                // rerender, as the widget has been rendered before it was moved to the window
+                widget.update();
                 this.addWidget(widget, newWindow);
             }
         }, newWindow => {
