@@ -28,22 +28,38 @@ reproduce and solve the problem.
 
 ### Reporting Feature Requests
 
-You may want to see a feature or have an idea. You can file a request and we
-can discuss it.  If such a feature request already exists, please add a comment
-or some other form of feedback to indicate you are interested too. Also in this
-case any concrete use case scenario is appreciated to understand the motivation
-behind it.
+If you have an idea, check whether a feature request already exists. Join the
+discussion there or [open a feature request](https://github.com/eclipse-theia/theia/issues/new?template=feature_request.md).
+Describe the problem and give a concrete example of how the feature would help.
+If you plan to implement it, [discuss the change first](#discussing-changes-before-implementation).
 
 ### Pull Requests
 
-Before you get started investing significant time in something you want to get
-merged and maintained as part of Theia, you should talk with the team through
-an issue. Simply choose the issue you would want to work on, and tell everyone
-that you are willing to do so and how you would approach it. The team will be
-happy to guide you and give feedback.
+#### Discussing Changes Before Implementation
 
-We follow the contributing and reviewing pull request guidelines described
-[here](https://github.com/eclipse-theia/theia/blob/master/doc/pull-requests.md).
+For substantial changes, **discuss your proposal in a GitHub issue and wait
+for the project team to agree on the general direction before starting
+implementation or opening a pull request (PR), including a draft**. This helps
+avoid duplicate work and gives the team a chance to flag design or maintenance
+concerns early.
+
+Examples include new features, major enhancements, architectural changes,
+large refactorings, breaking API changes and changes that add significant
+maintenance work or new dependencies.
+
+Use an existing issue or [open a feature request](#reporting-feature-requests).
+Explain the use case, what you plan to change and how you would approach it.
+Opening an issue alone is not enough. Link the discussion in your PR.
+Maintainers may [close a PR without a detailed review](doc/pull-requests.md#closing-pr-reasons)
+if you skip this discussion.
+
+Small, self-contained changes such as straightforward bug fixes, documentation
+improvements and minor corrections generally do not require prior discussion.
+When in doubt, ask in an issue first.
+
+#### Opening a Pull Request
+
+Follow the [pull request guidelines](doc/pull-requests.md) when opening or reviewing a PR.
 
 AI-powered tools may support the review of pull requests. See the
 [review flow](doc/pull-requests.md#review-flow) for details.
