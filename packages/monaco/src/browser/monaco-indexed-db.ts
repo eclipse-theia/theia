@@ -16,8 +16,10 @@
 
 import * as idb from 'idb';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
-import { ThemeService } from '@theia/core/lib/browser/theming';
+import { BuiltinThemeProvider, ThemeService } from '@theia/core/lib/browser/theming';
+import { DEFAULT_BACKGROUND_COLOR_STORAGE_KEY } from '@theia/core/lib/browser/frontend-application-config-provider';
 import * as monaco from '@theia/monaco-editor-core';
+import { Color } from '@theia/monaco-editor-core/esm/vs/base/common/color.js';
 import { injectable } from '@theia/core/shared/inversify';
 import type { ThemeMix } from './textmate/monaco-theme-types.js';
 import { Theme } from '@theia/core/lib/common/theme';
@@ -113,6 +115,11 @@ export class ThemeServiceWithDB extends ThemeService {
 
     protected async loadUserThemeWithDB(): Promise<void> {
         const themeId = window.localStorage.getItem(ThemeService.STORAGE_KEY) ?? this.defaultTheme.id;
+        if (!this.themes[themeId]) {
+            // Until the stored theme is read from the database, the active theme would be the dark placeholder,
+            // which startup contributions apply, e.g. to the loading screen: show a built-in theme of the right type meanwhile.
+            this.setCurrentTheme(this.getProvisionalTheme().id, false);
+        }
         const theme = this.themes[themeId] ?? await getThemes().then(themes => {
             const matchingTheme = themes.find(candidate => candidate.id === themeId);
             if (matchingTheme) {
@@ -126,5 +133,18 @@ export class ThemeServiceWithDB extends ThemeService {
         }
         this.setCurrentTheme(theme.id, false);
         this.deferredInitializer.resolve();
+    }
+
+    /**
+     * The theme to show while the stored theme is read from the database: the built-in light or dark theme,
+     * whichever matches the editor background of the last session, which the loading screen is drawn with too.
+     */
+    protected getProvisionalTheme(): Theme {
+        const background = window.localStorage.getItem(DEFAULT_BACKGROUND_COLOR_STORAGE_KEY);
+        const color = background ? Color.Format.CSS.parse(background) : undefined;
+        if (color) {
+            return color.isDarker() ? BuiltinThemeProvider.darkTheme : BuiltinThemeProvider.lightTheme;
+        }
+        return this.defaultTheme;
     }
 }
