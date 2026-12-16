@@ -14,7 +14,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { ChatAgent } from '@theia/ai-chat';
+import { ChatAgent, ChatToolCallActivityContribution } from '@theia/ai-chat';
 import { ChatResponsePartRenderer } from '@theia/ai-chat-ui/lib/browser/chat-response-part-renderer';
 import { Agent } from '@theia/ai-core';
 import { PreferenceContribution } from '@theia/core';
@@ -27,6 +27,7 @@ import {
 } from '../common/codex-service.js';
 import { CodexPreferencesSchema } from '../common/codex-preferences.js';
 import { CodexChatAgent } from './codex-chat-agent.js';
+import { CodexToolCallActivityContribution } from './codex-tool-call-activity-contribution.js';
 import { CodexClientImpl, CodexFrontendService } from './codex-frontend-service.js';
 import { CommandExecutionRenderer } from './renderers/command-execution-renderer.js';
 import { TodoListRenderer } from './renderers/todo-list-renderer.js';
@@ -49,6 +50,9 @@ export default new ContainerModule(bind => {
     bind(CodexChatAgent).toSelf().inSingletonScope();
     bind(Agent).toService(CodexChatAgent);
     bind(ChatAgent).toService(CodexChatAgent);
+
+    bind(CodexToolCallActivityContribution).toSelf().inSingletonScope();
+    bind(ChatToolCallActivityContribution).toService(CodexToolCallActivityContribution);
 
     bind(CommandExecutionRenderer).toSelf().inSingletonScope();
     bind(ChatResponsePartRenderer).toService(CommandExecutionRenderer);
