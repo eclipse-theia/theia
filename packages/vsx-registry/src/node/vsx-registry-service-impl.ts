@@ -94,8 +94,8 @@ export class VSXRegistryServiceImpl implements VSXRegistryService {
                 response
             );
             const localizations = manifest.contributes?.localizations ?? [];
-            return localizations.map(e => ({
-                languageId: e.languageId,
+            return localizations.filter(e => typeof e.languageId === 'string').map(e => ({
+                languageId: e.languageId.toLowerCase(),
                 languageName: e.languageName,
                 localizedLanguageName: e.localizedLanguageName,
                 languagePack: true

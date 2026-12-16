@@ -436,23 +436,25 @@ export function readLocalizations(
         return undefined;
     }
     const readLocalizationFn = ctx?.readLocalization ?? ((entry, pluginPath) => readLocalization(entry, pluginPath, ctx));
+    const pluginId = `${(pck.publisher ?? UNPUBLISHED).toLowerCase()}.${pck.name.toLowerCase()}`;
     return localizations
         .filter(isRawLocalization)
         .filter(entry => {
             if (isValidLanguageId(entry.languageId)) {
                 return true;
             }
-            ctx?.onWarn(`'contributes.localizations.languageId' of '${pck.name}' must be a valid locale, e.g. 'de' or 'zh-cn'. Provided value: ${entry.languageId}`);
+            ctx?.onWarn(`'contributes.localizations.languageId' of '${pluginId}' must not be empty or contain path separators. Provided value: '${entry.languageId}'`);
             return false;
         })
-        .map(entry => readLocalizationFn(entry, pck.packagePath));
+        // Language IDs are case-insensitive, VS Code uses them in lower case
+        .map(entry => readLocalizationFn({ ...entry, languageId: entry.languageId.toLowerCase() }, pck.packagePath));
 }
 
 /**
- * Checks whether the given value is a valid language ID, e.g. `de`, `zh-cn` or `qps-ploc`.
+ * Checks whether the given language ID can safely be used as a file or directory name.
  */
 function isValidLanguageId(languageId: string): boolean {
-    return /^[a-z]{2,3}(-[a-z0-9]{1,8})*$/i.test(languageId);
+    return languageId !== '' && languageId !== '.' && languageId !== '..' && !/[\\/:\0]/.test(languageId);
 }
 
 export function readLocalization(

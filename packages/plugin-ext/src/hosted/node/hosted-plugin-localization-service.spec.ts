@@ -28,13 +28,13 @@ describe('HostedPluginLocalizationService', () => {
     let configDir: string;
     let service: HostedPluginLocalizationService;
 
-    function createPlugin(...languageIds: string[]): DeployedPlugin {
+    function createPlugin(languageIds: string[], translationPath = './translations/git.i18n.json'): DeployedPlugin {
         return {
             metadata: { model: { id: 'publisher.language-pack', packageUri: FileUri.create(path.join(tmpDir, 'plugin')).toString() } },
             contributes: {
                 localizations: languageIds.map(languageId => ({
                     languageId,
-                    translations: [{ id: 'vscode.git', path: './translations/git.i18n.json' }]
+                    translations: [{ id: 'vscode.git', path: translationPath }]
                 }))
             }
         } as unknown as DeployedPlugin;
@@ -55,15 +55,21 @@ describe('HostedPluginLocalizationService', () => {
     afterEach(() => fs.remove(tmpDir));
 
     it('writes a translation config for a valid language ID', async () => {
-        await service.buildTranslationConfig([createPlugin('zh-cn')]);
+        await service.buildTranslationConfig([createPlugin(['zh-cn'])]);
         const configFile = path.join(configDir, 'localization-cache', 'zh-cn', 'nls.config.zh-cn.json');
         expect(await fs.pathExists(configFile)).to.be.true;
     });
 
     it('ignores localizations with an invalid language ID', async () => {
-        await service.buildTranslationConfig([createPlugin('../../outside', 'de')]);
+        await service.buildTranslationConfig([createPlugin(['../../outside', 'de/', 'de'])]);
         expect(await fs.pathExists(path.join(configDir, 'outside'))).to.be.false;
         expect(await fs.pathExists(path.join(tmpDir, 'outside'))).to.be.false;
         expect(await fs.readdir(path.join(configDir, 'localization-cache'))).to.deep.equal(['de']);
+    });
+
+    it('ignores translations outside of the plugin folder', async () => {
+        await service.buildTranslationConfig([createPlugin(['de'], '../../outside.json')]);
+        const configFile = path.join(configDir, 'localization-cache', 'de', 'nls.config.de.json');
+        expect(await fs.readJson(configFile)).to.deep.equal({});
     });
 });
