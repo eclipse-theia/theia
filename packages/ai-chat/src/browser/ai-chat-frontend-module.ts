@@ -30,7 +30,10 @@ import {
     ServerToolCallResponseContentFactory,
     PinChatAgent,
     ChatServiceFactory,
-    ChatAgentServiceFactory
+    ChatAgentServiceFactory,
+    ChatSessionActivityService,
+    ChatSessionActivityServiceImpl,
+    ChatToolCallActivityContribution
 } from '../common/index.js';
 import { ChatAgentsVariableContribution } from '../common/chat-agents-variable-contribution.js';
 import { CustomChatAgent } from '../common/custom-chat-agent.js';
@@ -122,6 +125,10 @@ export default new ContainerModule(bind => {
 
     bind(FrontendChatServiceImpl).toSelf().inSingletonScope();
     bind(ChatService).toService(FrontendChatServiceImpl);
+
+    bind(ChatSessionActivityServiceImpl).toSelf().inSingletonScope();
+    bind(ChatSessionActivityService).toService(ChatSessionActivityServiceImpl);
+    bindRootContributionProvider(bind, ChatToolCallActivityContribution);
 
     bind(ChatServiceFactory).toDynamicValue(ctx => () =>
         ctx.container.get<ChatService>(ChatService)

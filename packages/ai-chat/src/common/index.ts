@@ -22,6 +22,8 @@ export * from './chat-content-deserializer.js';
 export * from './chat-model-util.js';
 export * from './chat-request-parser.js';
 export * from './chat-service.js';
+export * from './chat-session-activity.js';
+export * from './chat-session-activity-service-impl.js';
 export * from './chat-session-compaction.js';
 export * from './chat-session-store.js';
 export * from './custom-chat-agent.js';

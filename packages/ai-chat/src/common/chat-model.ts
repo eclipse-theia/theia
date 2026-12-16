@@ -1109,6 +1109,21 @@ export interface QuestionResponseContent extends ChatResponseContent, Interactiv
      * When true, the UI should disable option selection.
      */
     readonly isReadOnly: boolean;
+    /**
+     * Set if the question asks the user to approve a tool call, for agents that ask for approvals as questions rather
+     * than through a tool call confirmation. Not persisted.
+     */
+    readonly toolApproval?: QuestionToolApproval;
+}
+
+/**
+ * The tool call that a {@link QuestionResponseContent} asks the user to approve.
+ */
+export interface QuestionToolApproval {
+    /** The name of the tool. */
+    readonly name: string;
+    /** The arguments of the call as a JSON string. */
+    readonly arguments?: string;
 }
 
 export namespace QuestionResponseContent {
@@ -3177,6 +3192,8 @@ export interface QuestionResponseContentOptions {
     header?: string;
     /** Called when the user dismisses a single-select question without choosing an option. */
     onSkip?: () => void;
+    /** The tool call the question asks the user to approve, see {@link QuestionResponseContent.toolApproval}. */
+    toolApproval?: QuestionToolApproval;
 }
 
 /**
@@ -3188,6 +3205,7 @@ export class QuestionResponseContentImpl implements QuestionResponseContent, Int
     public multiSelect?: boolean;
     public header?: string;
     public onSkip?: () => void;
+    readonly toolApproval?: QuestionToolApproval;
     protected _selectedOptions: { text: string; value?: string }[] | undefined;
     protected _resolvedResolver?: () => void;
     readonly whenResolved: Promise<void>;
@@ -3216,6 +3234,7 @@ export class QuestionResponseContentImpl implements QuestionResponseContent, Int
         this.multiSelect = questionOptions?.multiSelect;
         this.header = questionOptions?.header;
         this.onSkip = questionOptions?.onSkip;
+        this.toolApproval = questionOptions?.toolApproval;
         this._selectedOptions = questionOptions?.selectedOptions ??
             (questionOptions?.selectedOption ? [questionOptions.selectedOption] : undefined);
         if (this._selectedOptions) {
