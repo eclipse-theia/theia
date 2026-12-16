@@ -18,6 +18,7 @@ import { inject, injectable, postConstruct } from '@theia/core/shared/inversify'
 import { TabBarToolbarContribution, TabBarToolbarRegistry } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
 import { AIChatContribution } from './ai-chat-ui-contribution.js';
 import { Emitter, InMemoryResources, URI, nls } from '@theia/core';
+import { CHAT_VIEW_CONVERSATION_OVERVIEW_ENABLED, ChatViewPreferences } from './chat-view-preferences.js';
 import { ChatCommands } from './chat-view-commands.js';
 import { CommandRegistry } from '@theia/core/lib/common/command';
 import { SessionSettingsDialog } from './session-settings-dialog.js';
@@ -42,6 +43,9 @@ export class ChatViewWidgetToolbarContribution implements TabBarToolbarContribut
     @inject(AIActivationService)
     protected readonly activationService: AIActivationService;
 
+    @inject(ChatViewPreferences)
+    protected readonly chatViewPreferences: ChatViewPreferences;
+
     protected readonly onChatWidgetStateChangedEmitter = new Emitter<void>();
     protected readonly onChatWidgetStateChanged = this.onChatWidgetStateChangedEmitter.event;
 
@@ -57,6 +61,12 @@ export class ChatViewWidgetToolbarContribution implements TabBarToolbarContribut
         // The lock/unlock toolbar items hide on the overview (empty active session), so we need
         // to refresh them whenever that state flips.
         this.chatContribution.onActiveSessionEmptyChanged(() => this.onChatWidgetStateChangedEmitter.fire());
+        // The conversation overview item shows the state of its preference.
+        this.chatViewPreferences.onPreferenceChanged(event => {
+            if (event.preferenceName === CHAT_VIEW_CONVERSATION_OVERVIEW_ENABLED) {
+                this.onChatWidgetStateChangedEmitter.fire();
+            }
+        });
 
         this.commandRegistry.registerCommand(ChatCommands.EDIT_SESSION_SETTINGS, {
             execute: () => this.openJsonDataDialog(),
@@ -78,6 +88,13 @@ export class ChatViewWidgetToolbarContribution implements TabBarToolbarContribut
             id: ChatCommands.SCROLL_UNLOCK_WIDGET.id,
             command: ChatCommands.SCROLL_UNLOCK_WIDGET.id,
             tooltip: nls.localizeByDefault('Turn Auto Scrolling On'),
+            onDidChange: this.onChatWidgetStateChanged,
+            priority: 2,
+            when: ENABLE_AI_CONTEXT_KEY
+        });
+        registry.registerItem({
+            id: ChatCommands.TOGGLE_CONVERSATION_OVERVIEW.id,
+            command: ChatCommands.TOGGLE_CONVERSATION_OVERVIEW.id,
             onDidChange: this.onChatWidgetStateChanged,
             priority: 2,
             when: ENABLE_AI_CONTEXT_KEY

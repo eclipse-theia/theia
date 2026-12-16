@@ -29,6 +29,7 @@ import {
     AI_CHAT_SHOW_CHATS_COMMAND,
     ChatCommands
 } from './chat-view-commands.js';
+import { CHAT_VIEW_CONVERSATION_OVERVIEW_ENABLED, ChatViewPreferences } from './chat-view-preferences.js';
 import { ChatAgent, ChatAgentLocation, ChatService, ChatSessionMetadata, isActiveSessionChangedEvent } from '@theia/ai-chat';
 import { ChatAgentService } from '@theia/ai-chat/lib/common/chat-agent-service';
 import { EditorManager } from '@theia/editor/lib/browser/editor-manager';
@@ -79,6 +80,8 @@ export class AIChatContribution extends AbstractViewContribution<ChatViewWidget>
     protected readonly logger: ILogger;
     @inject(PreferenceService)
     protected readonly preferenceService: PreferenceService;
+    @inject(ChatViewPreferences)
+    protected readonly chatViewPreferences: ChatViewPreferences;
 
     /**
      * Store whether there are persisted sessions to make this information available in
@@ -222,6 +225,15 @@ export class AIChatContribution extends AbstractViewContribution<ChatViewWidget>
                 chatWidget.unlock();
                 return true;
             })
+        });
+        registry.registerCommand(ChatCommands.TOGGLE_CONVERSATION_OVERVIEW, {
+            isEnabled: widget => this.withWidget(widget),
+            isVisible: widget => this.withWidget(widget),
+            isToggled: () => this.chatViewPreferences[CHAT_VIEW_CONVERSATION_OVERVIEW_ENABLED],
+            execute: () => this.preferenceService.updateValue(
+                CHAT_VIEW_CONVERSATION_OVERVIEW_ENABLED,
+                !this.chatViewPreferences[CHAT_VIEW_CONVERSATION_OVERVIEW_ENABLED]
+            )
         });
         registry.registerCommand(AI_CHAT_HOME, {
             execute: async () => {

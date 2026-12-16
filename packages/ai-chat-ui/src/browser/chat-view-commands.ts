@@ -35,6 +35,13 @@ export namespace ChatCommands {
         label: 'Unlock Scroll'
     }, 'theia/ai-chat-ui/scroll-unlock', CHAT_CATEGORY_KEY);
 
+    export const TOGGLE_CONVERSATION_OVERVIEW = Command.toLocalizedCommand({
+        id: 'chat:widget:toggle-conversation-overview',
+        category: CHAT_CATEGORY,
+        iconClass: codicon('list-selection'),
+        label: 'Toggle Conversation Overview'
+    }, 'theia/ai-chat-ui/toggle-conversation-overview', CHAT_CATEGORY_KEY);
+
     export const EDIT_SESSION_SETTINGS = Command.toLocalizedCommand({
         id: 'chat:widget:session-settings',
         category: CHAT_CATEGORY,
