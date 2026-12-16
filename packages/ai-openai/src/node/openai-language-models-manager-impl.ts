@@ -121,7 +121,9 @@ export class OpenAiLanguageModelsManagerImpl implements OpenAiLanguageModelsMana
      * `chatgpt-*` and `o1`/`o3`/`o4`-style families, minus the variants that speak a different API
      * than chat completions: audio, realtime, live, transcription, speech, image, embeddings,
      * moderation, the search and computer-use tool endpoints, and the legacy `-instruct` completion
-     * models.
+     * models. The `-healthcare` configurations of the chat models are dropped as well: they serve a
+     * domain an IDE has no use for, and as each is released after the model it configures, they would
+     * otherwise push the general-purpose models out of the newest few offered by default.
      *
      * The terms match anywhere in the id, so a family that carries one in a longer word goes with it
      * (`o3-deep-research`, which speaks the responses API and not this one). Anything this drops or
@@ -131,7 +133,7 @@ export class OpenAiLanguageModelsManagerImpl implements OpenAiLanguageModelsMana
         if (!/^(gpt|chatgpt|o\d)/.test(id)) {
             return false;
         }
-        return !/(audio|realtime|-live|transcribe|tts|image|embedding|moderation|search|computer-use|-instruct)/.test(id);
+        return !/(audio|realtime|-live|transcribe|tts|image|embedding|moderation|search|computer-use|-instruct|healthcare)/.test(id);
     }
 
     /** Iterates the (auto-paginated) `/v1/models` endpoint. Overridable for testing. */
