@@ -18,7 +18,7 @@ import { interfaces } from '@theia/core/shared/inversify';
 import {
     MessageClient, MessageService,
     ProgressClient, ProgressService,
-    bindRootContributionProvider
+    bindContributionProvider
 } from '@theia/core';
 import { MainPluginApiProvider, PluginDeployerDirectoryHandler } from '@theia/plugin-ext';
 import { PluginTheiaHeadlessDirectoryHandler } from './handlers/plugin-theia-headless-directory-handler.js';
@@ -29,7 +29,9 @@ export function bindHeadlessMain(bind: interfaces.Bind): void {
 }
 
 export function bindBackendMain(bind: interfaces.Bind, unbind: interfaces.Unbind, isBound: interfaces.IsBound, rebind: interfaces.Rebind): void {
-    bindRootContributionProvider(bind, MainPluginApiProvider);
+    // Loaded only into the headless host's child container, which lives as long as the backend.
+    // The providers must be resolved there, where the host binds the RPCProtocol their services need.
+    bindContributionProvider(bind, MainPluginApiProvider);
 
     //
     // Main API dependencies
