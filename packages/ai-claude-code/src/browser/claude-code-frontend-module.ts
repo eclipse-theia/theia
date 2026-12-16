@@ -14,7 +14,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { ChatAgent } from '@theia/ai-chat';
+import { ChatAgent, ChatToolCallActivityContribution } from '@theia/ai-chat';
 import { ChatResponsePartRenderer } from '@theia/ai-chat-ui/lib/browser/chat-response-part-renderer';
 import { Agent } from '@theia/ai-core';
 import { CommandContribution, PreferenceContribution } from '@theia/core';
@@ -28,6 +28,7 @@ import {
 } from '../common/claude-code-service.js';
 import { ClaudeCodePreferencesSchema } from '../common/claude-code-preferences.js';
 import { ClaudeCodeChatAgent } from './claude-code-chat-agent.js';
+import { ClaudeCodeToolCallActivityContribution } from './claude-code-tool-call-activity-contribution.js';
 import { ClaudeCodeEditToolService, ClaudeCodeEditToolServiceImpl } from './claude-code-edit-tool-service.js';
 import { FileEditBackupService, FileEditBackupServiceImpl } from './claude-code-file-edit-backup-service.js';
 import { ClaudeCodeClientImpl, ClaudeCodeFrontendService } from './claude-code-frontend-service.js';
@@ -67,6 +68,9 @@ export default new ContainerModule(bind => {
     bind(ClaudeCodeChatAgent).toSelf().inSingletonScope();
     bind(Agent).toService(ClaudeCodeChatAgent);
     bind(ChatAgent).toService(ClaudeCodeChatAgent);
+
+    bind(ClaudeCodeToolCallActivityContribution).toSelf().inSingletonScope();
+    bind(ChatToolCallActivityContribution).toService(ClaudeCodeToolCallActivityContribution);
 
     bind(TodoWriteRenderer).toSelf().inSingletonScope();
     bind(ChatResponsePartRenderer).toService(TodoWriteRenderer);

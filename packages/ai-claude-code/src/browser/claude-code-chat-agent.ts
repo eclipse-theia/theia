@@ -381,7 +381,10 @@ export class ClaudeCodeChatAgent implements ChatAgent {
             APPROVAL_OPTIONS,
             request,
             selectedOption => this.handleApprovalResponse(selectedOption, approvalRequest.requestId, approvalRequest.toolName, request),
-            { onSkip: () => this.handleApprovalSkip(approvalRequest.requestId, request) }
+            {
+                onSkip: () => this.handleApprovalSkip(approvalRequest.requestId, request),
+                toolApproval: { name: approvalRequest.toolName, arguments: JSON.stringify(approvalRequest.toolInput) }
+            }
         );
 
         // Store references for this specific approval request
