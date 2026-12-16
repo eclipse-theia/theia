@@ -14,6 +14,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { ChatToolCallActivityContribution } from '@theia/ai-chat/lib/common/chat-session-activity';
 import { ChatResponsePartRenderer } from '@theia/ai-chat-ui/lib/browser/chat-response-part-renderer';
 import { Agent, AIVariableContribution } from '@theia/ai-core/lib/common';
 import { bindToolProvider } from '@theia/ai-core/lib/common/tool-invocation-registry';
@@ -24,6 +25,7 @@ import { AiTerminalAgent } from './ai-terminal-agent.js';
 import { AiTerminalCommandContribution } from './ai-terminal-contribution.js';
 import { ShellExecutionTool } from './shell-execution-tool.js';
 import { ShellExecutionToolRenderer } from './shell-execution-tool-renderer.js';
+import { ShellToolCallActivityContribution } from './shell-tool-call-activity-contribution.js';
 import { ShellExecutionServer, shellExecutionPath } from '../common/shell-execution-server.js';
 import { ShellCommandPermissionService } from './shell-command-permission-service.js';
 import { shellCommandPreferences } from '../common/shell-command-preferences.js';
@@ -51,6 +53,9 @@ export default new ContainerModule(bind => {
     }).inSingletonScope();
 
     bind(ChatResponsePartRenderer).to(ShellExecutionToolRenderer).inSingletonScope();
+
+    bind(ShellToolCallActivityContribution).toSelf().inSingletonScope();
+    bind(ChatToolCallActivityContribution).toService(ShellToolCallActivityContribution);
 
     bind(ShellCommandPermissionService).toSelf().inSingletonScope();
 
