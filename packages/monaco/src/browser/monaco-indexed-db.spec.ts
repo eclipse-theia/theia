@@ -84,6 +84,18 @@ describe('ThemeServiceWithDB', () => {
             service.loadUserTheme();
             expect(service.getCurrentTheme().id).to.equal('light');
         });
+
+        it('shows the default theme for a background it cannot parse, and still loads', async () => {
+            // Monaco's parser throws on these, instead of returning `undefined`.
+            for (const background of ['rgba(0, 0, 0, .5)', 'rgb(30 30 30)']) {
+                window.localStorage.clear();
+                storeLastSession('Default Dark Modern', background);
+                const { service } = createService();
+                service.loadUserTheme();
+                expect(service.getCurrentTheme().id).to.equal('light');
+                await service.initialized;
+            }
+        });
     });
 
     it('applies a stored built-in theme directly', async () => {

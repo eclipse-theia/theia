@@ -140,11 +140,22 @@ export class ThemeServiceWithDB extends ThemeService {
      * whichever matches the editor background of the last session, which the loading screen is drawn with too.
      */
     protected getProvisionalTheme(): Theme {
-        const background = window.localStorage.getItem(DEFAULT_BACKGROUND_COLOR_STORAGE_KEY);
-        const color = background ? Color.Format.CSS.parse(background) : undefined;
+        const color = this.parseColor(window.localStorage.getItem(DEFAULT_BACKGROUND_COLOR_STORAGE_KEY));
         if (color) {
             return color.isDarker() ? BuiltinThemeProvider.darkTheme : BuiltinThemeProvider.lightTheme;
         }
         return this.defaultTheme;
+    }
+
+    protected parseColor(value: string | null): Color | undefined {
+        if (!value) {
+            return undefined;
+        }
+        try {
+            return Color.Format.CSS.parse(value) ?? undefined;
+        } catch {
+            // Monaco's parser throws on some CSS syntax, e.g. `rgba(0, 0, 0, .5)` or `rgb(30 30 30)`.
+            return undefined;
+        }
     }
 }
