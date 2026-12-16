@@ -17,6 +17,7 @@
 import { enableJSDOM } from '../test/jsdom.js';
 let disableJSDOM = enableJSDOM();
 import { expect } from 'chai';
+import { ContextMenuRenderer } from '../context-menu-renderer.js';
 import * as sinon from 'sinon';
 
 import { MessageLoop } from '@lumino/messaging';
@@ -28,7 +29,9 @@ import { NativeTabDragService } from './native-tab-drag-service.js';
 import { TabBarToolbar, TabBarToolbarRegistry } from './tab-bar-toolbar/index.js';
 import { ScrollableTabBar, SideTabBar, TabBarRenderer, ToolbarAwareTabBar } from './tab-bars.js';
 import { isPinned, pin, PINNED_CLASS } from '../widgets/widget.js';
-import { Disposable } from '../../common/index.js';
+import { CommandService, Disposable, Event } from '../../common/index.js';
+import { HoverService } from '../hover-service.js';
+import { MAIN_AREA_ID, TheiaDockPanel } from './theia-dock-panel.js';
 import { CorePreferences } from '../../common/core-preferences.js';
 
 disableJSDOM();
@@ -79,6 +82,82 @@ describe('tab bar', () => {
         expect(pathMap.get(tabPaths[4])).to.be.equal('root1/aaa/bbb');
         expect(pathMap.get(tabPaths[5])).to.be.equal('.../ccc');
         expect(pathMap.get(tabPaths[6])).to.be.equal(undefined);
+    });
+
+    it('opens the context menu from a tab created in a secondary document', () => {
+        const iframe = document.createElement('iframe');
+        document.body.appendChild(iframe);
+        const tab = iframe.contentDocument!.createElement('li');
+        const render = sinon.stub();
+        class TestTabBarRenderer extends TabBarRenderer {
+            readonly onContextMenu = this.handleContextMenuEvent;
+        }
+        const renderer = new TestTabBarRenderer({ render } as unknown as ContextMenuRenderer);
+        renderer.contextMenuPath = ['test'];
+        tab.addEventListener('contextmenu', renderer.onContextMenu);
+        try {
+            const event = new MouseEvent('contextmenu', { cancelable: true });
+
+            expect(tab.dispatchEvent(event)).to.equal(false);
+            expect(render.calledOnce).to.equal(true);
+            expect(render.firstCall.args[0].context).to.equal(tab);
+        } finally {
+            renderer.dispose();
+            iframe.remove();
+        }
+    });
+
+    it('handles hover, unpin and maximize for a tab created in a secondary document', () => {
+        const iframe = document.createElement('iframe');
+        document.body.appendChild(iframe);
+        const secondaryDocument = iframe.contentDocument!;
+        const tab = secondaryDocument.createElement('li');
+        const close = secondaryDocument.createElement('span');
+        tab.appendChild(close);
+        const requestHover = sinon.stub();
+        const executeCommand = sinon.stub().resolves();
+        const preferences = { get: () => true, onPreferenceChanged: Event.None, 'window.tabbar.enhancedPreview': 'classic' };
+        class TestTabBarRenderer extends TabBarRenderer {
+            readonly onHover = this.handleMouseEnterEvent;
+            readonly onClose = this.handleCloseClickEvent;
+            readonly onDoubleClick = this.handleDblClickEvent;
+
+            constructor() {
+                super(undefined, undefined, undefined, undefined, { executeCommand } as unknown as CommandService,
+                    preferences as unknown as CorePreferences, { requestHover } as unknown as HoverService);
+                this._tabBar = new TabBar<Widget>({ renderer: this });
+            }
+        }
+        const renderer = new TestTabBarRenderer();
+        const dock = new TheiaDockPanel();
+        const toggleMaximized = sinon.stub(dock, 'toggleMaximized');
+        const widget = new Widget();
+        widget.title.caption = 'Secondary tab';
+        dock.id = MAIN_AREA_ID;
+        dock.addWidget(widget);
+        renderer.tabBar!.addTab(widget.title);
+        tab.id = renderer.createTabId(widget.title);
+        pin(widget.title);
+        tab.addEventListener('mouseenter', renderer.onHover);
+        close.addEventListener('click', renderer.onClose);
+        tab.addEventListener('dblclick', renderer.onDoubleClick);
+        try {
+            tab.dispatchEvent(new MouseEvent('mouseenter'));
+            expect(requestHover.calledOnce).to.equal(true);
+            expect(requestHover.firstCall.args[0].target).to.equal(tab);
+
+            const click = new MouseEvent('click');
+            close.dispatchEvent(click);
+            expect(executeCommand.calledOnceWithExactly('workbench.action.unpinEditor', click)).to.equal(true);
+
+            tab.dispatchEvent(new MouseEvent('dblclick'));
+            expect(toggleMaximized.calledOnce).to.equal(true);
+        } finally {
+            renderer.tabBar!.dispose();
+            renderer.dispose();
+            dock.dispose();
+            iframe.remove();
+        }
     });
 
     it('should only render a close icon for closable or pinned tabs', () => {

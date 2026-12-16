@@ -18,7 +18,7 @@ import { enableJSDOM } from '../test/jsdom.js';
 const disableJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
-import { Widget } from '../../../shared/@lumino/widgets/index.cjs';
+import { TabBar, Widget } from '../../../shared/@lumino/widgets/index.cjs';
 import * as sinon from 'sinon';
 import { DisposableCollection } from '../../common/disposable.js';
 import { ApplicationShell } from './application-shell.js';
@@ -34,6 +34,39 @@ describe('ApplicationShell', () => {
     afterEach(() => {
         sinon.restore();
         toTearDown();
+    });
+
+    it('finds the clicked title and tab bar in a secondary document', () => {
+        const iframe = document.createElement('iframe');
+        document.body.appendChild(iframe);
+        const secondaryDocument = iframe.contentDocument!;
+        const bar = new TabBar<Widget>();
+        const active = new Widget();
+        const clicked = new Widget();
+        const shell = Object.create(ApplicationShell.prototype) as ApplicationShell;
+        Object.defineProperty(shell, 'currentTabBar', { value: undefined });
+        sinon.stub(shell, 'findWidgetForElement').returns(bar);
+        try {
+            bar.addTab(active.title);
+            bar.addTab(clicked.title);
+            bar.currentIndex = 0;
+            const activeTab = document.createElement('li');
+            const clickedTab = document.createElement('li');
+            const label = secondaryDocument.createElement('span');
+            activeTab.className = clickedTab.className = 'lm-TabBar-tab';
+            clickedTab.appendChild(label);
+            bar.contentNode.append(activeTab, clickedTab);
+            const event = new MouseEvent('contextmenu', { bubbles: true });
+            label.dispatchEvent(event);
+
+            expect(shell.findTabBar(event)).to.equal(bar);
+            expect(shell.findTitle(bar, event)).to.equal(clicked.title);
+        } finally {
+            bar.dispose();
+            active.dispose();
+            clicked.dispose();
+            iframe.remove();
+        }
     });
 
     it('cancels the previous activation check', () => {

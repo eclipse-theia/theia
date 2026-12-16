@@ -238,6 +238,12 @@ export function onDomEvent<K extends keyof HTMLElementEventMap>(
     return { dispose: () => element.removeEventListener(type, listener, options) };
 }
 
+/** Identifies HTML elements even when their prototype comes from a different window. */
+export function isHTMLElement(target: EventTarget | undefined): target is HTMLElement {
+    const element = target as Partial<Element> | undefined;
+    return element?.nodeType === Node.ELEMENT_NODE && element.namespaceURI === 'http://www.w3.org/1999/xhtml';
+}
+
 /** Is a mouse `event` the pointer event that triggers the context menu on this platform? */
 export function isContextMenuEvent(event: MouseEvent): boolean {
     return isOSX && event.ctrlKey && event.button === 0 || event.button === 2;
