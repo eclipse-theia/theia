@@ -139,6 +139,8 @@ export interface PreferenceService extends Disposable {
      * @param value the new value of the preference.
      * @param scope the scope for which the value shall be set, i.e. user, workspace etc.
      * When the folder scope is specified a resourceUri must be provided.
+     * When omitted, the value is set in folder scope if a resourceUri is given and the preference is valid in folder scope,
+     * otherwise in workspace scope. A key inside a section, such as `launch.configurations`, takes the scope of its section.
      * @param resourceUri the uri of the resource for which the preference is stored. This used to store
      * a potentially different value for the same preference for different resources, for example `files.encoding`.
      * @param overrideIdentifier the identifier of the override to use.
@@ -443,7 +445,7 @@ export class PreferenceServiceImpl implements PreferenceService {
     }
 
     async set(preferenceName: string, value: any, scope: PreferenceScope | undefined, resourceUri?: string, overrideIdentifier?: string): Promise<void> {
-        const resolvedScope = scope ?? (resourceUri && this.schemaService.isValidInScope(preferenceName, PreferenceScope.Folder)
+        const resolvedScope = scope ?? (resourceUri && this.isValidInFolder(preferenceName)
             ? PreferenceScope.Folder
             : PreferenceScope.Workspace);
         if (resolvedScope === PreferenceScope.Folder && !resourceUri) {
@@ -455,6 +457,13 @@ export class PreferenceServiceImpl implements PreferenceService {
             return;
         }
         throw new Error(`Unable to write to ${PreferenceScope[resolvedScope]} Settings.`);
+    }
+
+    /** A key inside a section such as `launch` or `tasks` is not registered itself, so the section's scope applies to it. */
+    protected isValidInFolder(preferenceName: string): boolean {
+        const section = preferenceName.split('.', 1)[0];
+        const name = !this.schemaService.getSchemaProperty(preferenceName) && this.configurations.isSectionName(section) ? section : preferenceName;
+        return this.schemaService.isValidInScope(name, PreferenceScope.Folder);
     }
 
     /**

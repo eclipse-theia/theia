@@ -19,7 +19,8 @@ import {
     PreferenceServiceImpl,
     PreferenceScope,
     PreferenceProviderProvider,
-    PreferenceSchemaService
+    PreferenceSchemaService,
+    PreferenceConfigurations
 } from '@theia/core/lib/common/preferences';
 import { interfaces } from '@theia/core/shared/inversify';
 import {
@@ -66,6 +67,7 @@ export class PreferenceRegistryMainImpl implements PreferenceRegistryMain, Dispo
     private readonly proxy: PreferenceRegistryExt;
     private readonly preferenceService: PreferenceService;
     private readonly schemaService: PreferenceSchemaService;
+    private readonly configurations: PreferenceConfigurations;
 
     protected readonly toDispose = new DisposableCollection();
 
@@ -73,6 +75,7 @@ export class PreferenceRegistryMainImpl implements PreferenceRegistryMain, Dispo
         this.proxy = prc.getProxy(MAIN_RPC_CONTEXT.PREFERENCE_REGISTRY_EXT);
         this.preferenceService = container.get(PreferenceService);
         this.schemaService = container.get(PreferenceSchemaService);
+        this.configurations = container.get(PreferenceConfigurations);
         const preferenceProviderProvider = container.get<PreferenceProviderProvider>(PreferenceProviderProvider);
         const preferenceServiceImpl = container.get(PreferenceServiceImpl);
         const workspaceService = container.get(WorkspaceService);
@@ -127,10 +130,17 @@ export class PreferenceRegistryMainImpl implements PreferenceRegistryMain, Dispo
             case ConfigurationTarget.WorkspaceFolder:
                 return PreferenceScope.Folder;
             default:
-                return resource && this.schemaService.isValidInScope(key, PreferenceScope.Folder)
+                return resource && this.isValidInFolder(key)
                     ? PreferenceScope.Folder
                     : PreferenceScope.Workspace;
         }
+    }
+
+    /** A key inside a section such as `launch` or `tasks` is not registered itself, so the section's scope applies to it. */
+    private isValidInFolder(key: string): boolean {
+        const section = key.split('.', 1)[0];
+        const name = !this.schemaService.getSchemaProperty(key) && this.configurations.isSectionName(section) ? section : key;
+        return this.schemaService.isValidInScope(name, PreferenceScope.Folder);
     }
 
     // If the caller does not set `withLanguageOverride = true`, we have to check whether the setting exists with that override already.

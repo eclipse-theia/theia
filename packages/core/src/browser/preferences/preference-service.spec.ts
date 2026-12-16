@@ -24,6 +24,7 @@ import * as assert from 'assert';
 import { Container } from 'inversify';
 import { PreferenceChange, PreferenceChanges, PreferenceProvider, PreferenceScope, PreferenceService, PreferenceServiceImpl } from '../../common/preferences/index.js';
 import { PreferenceSchema, PreferenceSchemaService } from '../../common/preferences/preference-schema.js';
+import { PreferenceConfiguration } from '../../common/preferences/preference-configurations.js';
 import { FrontendApplicationConfigProvider } from '../frontend-application-config-provider.js';
 import { bindMockPreferenceProviders, MockPreferenceProvider } from './test/index.js';
 import { PreferenceChangeEvent, createPreferenceProxy } from '../../common/preferences/preference-proxy.js';
@@ -123,6 +124,30 @@ describe('Preference Service', () => {
 
         expect(getProvider(PreferenceScope.Folder).getPreferences()).to.deep.equal({ 'test.folderScoped': 'a' });
         expect(getProvider(PreferenceScope.Workspace).getPreferences()).to.deep.equal({ 'test.workspaceScoped': 'b', 'test.unregistered': 'c' });
+    });
+
+    it('writes a key inside a section to Folder settings without a scope when the section is valid in Folder scope', async () => {
+        testContainer.bind(PreferenceConfiguration).toConstantValue({ name: 'launch' });
+        prefSchema.addSchema({ scope: PreferenceScope.Folder, properties: { 'launch': { type: 'object' } } });
+        await prefService.set('launch.configurations', [], undefined, 'file:///folder');
+
+        expect(getProvider(PreferenceScope.Folder).getPreferences()).to.deep.equal({ 'launch.configurations': [] });
+    });
+
+    it('writes a key inside a section to Workspace settings without a scope when the key or the section is not valid in Folder scope', async () => {
+        testContainer.bind(PreferenceConfiguration).toConstantValue({ name: 'launch' });
+        testContainer.bind(PreferenceConfiguration).toConstantValue({ name: 'tasks' });
+        prefSchema.addSchema({ scope: PreferenceScope.Folder, properties: { 'launch': { type: 'object' } } });
+        prefSchema.addSchema({
+            properties: {
+                'launch.registered': { type: 'string', scope: PreferenceScope.Workspace },
+                'tasks': { type: 'object', scope: PreferenceScope.Workspace }
+            }
+        });
+        await prefService.set('launch.registered', 'a', undefined, 'file:///folder');
+        await prefService.set('tasks.tasks', [], undefined, 'file:///folder');
+
+        expect(getProvider(PreferenceScope.Workspace).getPreferences()).to.deep.equal({ 'launch.registered': 'a', 'tasks.tasks': [] });
     });
 
     it('should return the schema default right after construction', () => {

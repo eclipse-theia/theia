@@ -22,10 +22,10 @@ import { DisposableCollection } from '@theia/core/lib/common/disposable';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
 import { WorkspaceFilePreferenceProviderFactory, WorkspaceFilePreferenceProvider } from './workspace-file-preference-provider.js';
 import { Deferred } from '@theia/core/lib/common/promise-util';
-import { Emitter, Event, PreferenceProvider, PreferenceProviderDataChanges, PreferenceProviderProvider, PreferenceScope } from '@theia/core';
+import {
+    Emitter, Event, PreferenceLanguageOverrideService, PreferenceProvider, PreferenceProviderDataChanges, PreferenceProviderProvider, PreferenceScope
+} from '@theia/core';
 import { JSONObject, JSONValue } from '@theia/core/shared/@lumino/coreutils';
-
-const OVERRIDDEN_PREFERENCE_PATTERN = /^((?:\[[^\]]+\])+)\.(.+)$/;
 
 @injectable()
 export class WorkspacePreferenceProvider implements PreferenceProvider {
@@ -38,6 +38,9 @@ export class WorkspacePreferenceProvider implements PreferenceProvider {
 
     @inject(PreferenceProviderProvider)
     protected readonly preferenceProviderProvider: PreferenceProviderProvider;
+
+    @inject(PreferenceLanguageOverrideService)
+    protected readonly preferenceOverrideService: PreferenceLanguageOverrideService;
 
     protected readonly onDidPreferencesChangedEmitter = new Emitter<PreferenceProviderDataChanges>();
     readonly onDidPreferencesChanged: Event<PreferenceProviderDataChanges> = this.onDidPreferencesChangedEmitter.event;
@@ -131,9 +134,7 @@ export class WorkspacePreferenceProvider implements PreferenceProvider {
         const changes: PreferenceProviderDataChanges = [];
         for (const [key, oldValue] of Object.entries(previous)) {
             if (current[key] === undefined) {
-                const match = OVERRIDDEN_PREFERENCE_PATTERN.exec(key);
-                const preferenceName = match ? match[2] : key;
-                const overrideIdentifier = match ? match[1].slice(1, -1) : undefined;
+                const { preferenceName, overrideIdentifier } = this.preferenceOverrideService.parseOverridePreferenceName(key);
                 changes.push({ preferenceName, overrideIdentifier, oldValue, newValue: undefined, scope: PreferenceScope.Workspace, domain });
             }
         }

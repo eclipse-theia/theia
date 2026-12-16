@@ -9,7 +9,7 @@
 <a name="breaking_changes_1.79.0">[Breaking Changes:](#breaking_changes_1.79.0)</a>
 
 - [application-manager, core] without a `preloadTemplate`, the generated page paints a skeleton of the last session's workbench from inline styles and a script, and preloads `bundle.css` instead of linking it. Style the default loading indicator with `.theia-preload-spinner` instead of `.theia-preload::after`. For a strict `Content-Security-Policy` or an override of `FrontendGenerator.compileIndexHead`, see the [migration guide](https://github.com/eclipse-theia/theia/blob/master/doc/Migration.md#start-up-skeleton-in-the-generated-page-18206) [#18206](https://github.com/eclipse-theia/theia/pull/18206)
-- [core] `window.title` and `window.titleSeparator` have Workspace scope instead of User scope, so workspace settings apply them and folder settings of a multi-root workspace don't. `PreferenceService.set` with a resource and no scope, and a plugin's `configuration.update` with a resource and no target, write to folder settings only a preference valid there, and to workspace settings otherwise, as in VS Code [#18476](https://github.com/eclipse-theia/theia/pull/18476)
+- [core] `window.title` and `window.titleSeparator` have Workspace scope instead of User scope, so workspace settings apply them and folder settings of a multi-root workspace don't. `PreferenceService.set` with a resource and no scope, and a plugin's `configuration.update` with a resource and no target, write to folder settings only a preference valid there, and to workspace settings otherwise, as in VS Code for preferences that declare a Theia scope [#18476](https://github.com/eclipse-theia/theia/pull/18476)
 
 ## 1.78.0 - 12/11/2026
 

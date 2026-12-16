@@ -32,6 +32,7 @@ export namespace OverridePreferenceName {
 const OVERRIDE_PROPERTY = '\\[(.*)\\]$';
 export const OVERRIDE_PROPERTY_PATTERN = new RegExp(OVERRIDE_PROPERTY);
 export const getOverridePattern = (identifier: string) => `\\[(${identifier})\\]$`;
+const OVERRIDDEN_PREFERENCE_NAME_PATTERN = /^((?:\[[^\]]+\])+)\.(.+)$/;
 
 @injectable()
 export class PreferenceLanguageOverrideService {
@@ -55,5 +56,13 @@ export class PreferenceLanguageOverrideService {
      */
     overridePreferenceName({ preferenceName, overrideIdentifier }: OverridePreferenceName): string {
         return `${this.markLanguageOverride(overrideIdentifier)}.${preferenceName}`;
+    }
+
+    /**
+     * @returns the preference name and language of a flat JSON path, e.g. `editor.tabSize` and `typescript` for `[typescript].editor.tabSize`.
+     */
+    parseOverridePreferenceName(key: string): { preferenceName: string, overrideIdentifier?: string } {
+        const match = OVERRIDDEN_PREFERENCE_NAME_PATTERN.exec(key);
+        return match ? { preferenceName: match[2], overrideIdentifier: match[1].slice(1, -1) } : { preferenceName: key };
     }
 }

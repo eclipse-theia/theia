@@ -22,7 +22,7 @@ FrontendApplicationConfigProvider.set({});
 
 import { expect } from 'chai';
 import { Container } from '@theia/core/shared/inversify';
-import { Emitter, PreferenceProviderDataChange, PreferenceProviderProvider, PreferenceScope, URI } from '@theia/core/lib/common';
+import { Emitter, PreferenceLanguageOverrideService, PreferenceProviderDataChange, PreferenceProviderProvider, PreferenceScope, URI } from '@theia/core/lib/common';
 import { JSONObject } from '@theia/core/shared/@lumino/coreutils';
 import { MockPreferenceProvider } from '@theia/core/lib/browser/preferences/test';
 import { FileStat } from '@theia/filesystem/lib/common/files';
@@ -57,8 +57,8 @@ class TestWorkspaceFile extends WorkspaceFilePreferenceProvider {
 
 describe('WorkspacePreferenceProvider', () => {
 
-    const isWorkspaceFile = (uri: string) => uri.endsWith('.theia-workspace');
-    const fileStat = (uri: string) => ({ resource: new URI(uri), isDirectory: !isWorkspaceFile(uri) } as FileStat);
+    const isWorkspaceFile = (uri: string): boolean => uri.endsWith('.theia-workspace');
+    const fileStat = (uri: string): FileStat => ({ resource: new URI(uri), isDirectory: !isWorkspaceFile(uri) } as FileStat);
 
     /** `settings` holds the values of each folder and workspace file; a workspace file listed in `notReady` stays loading. */
     function createProvider(workspaceUri: string, settings: Record<string, JSONObject>, options: { ready?: Promise<void>, notReady?: string[] } = {}): {
@@ -89,6 +89,7 @@ describe('WorkspacePreferenceProvider', () => {
             files.set(uri, file);
             return file;
         });
+        container.bind(PreferenceLanguageOverrideService).toConstantValue(new PreferenceLanguageOverrideService());
         container.bind(WorkspacePreferenceProvider).toSelf().inSingletonScope();
         return {
             provider: container.get(WorkspacePreferenceProvider), createdFor, files,
@@ -106,7 +107,7 @@ describe('WorkspacePreferenceProvider', () => {
         return changes;
     }
 
-    const settle = () => new Promise(resolve => setTimeout(resolve));
+    const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve));
 
     it('reads the workspace file once a single folder becomes a workspace file', async () => {
         const { provider, setWorkspace } = createProvider('file:///folder', {
