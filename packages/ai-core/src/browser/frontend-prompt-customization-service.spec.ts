@@ -1109,13 +1109,12 @@ describe('DefaultPromptFragmentCustomizationService - custom agent prompt overri
                 const overrideContent = '---\ndescription: override metadata\n---\nmerged prompt\nsecond line';
                 fileService.write(override, overrideContent);
 
-                const reports = await service.mergeCustomAgentPromptOverrides();
+                const report = await service.mergeCustomAgentPromptOverrides();
 
                 expect(fileService.files.get(fooMd.toString())).to.equal(`${header('Foo')}merged prompt\nsecond line\n`);
                 expect(fileService.files.has(override.toString())).to.be.false;
                 expect(fileService.files.get(override.toString() + '.bak')).to.equal(overrideContent);
-                expect(reports.map(r => ({ scope: r.scope.toString(), merged: r.merged, failed: r.failed })))
-                    .to.deep.equal([{ scope: agents.toString(), merged: 1, failed: 0 }]);
+                expect(report).to.deep.equal({ merged: 1, failed: 0 });
             });
         }
 
@@ -1137,9 +1136,9 @@ describe('DefaultPromptFragmentCustomizationService - custom agent prompt overri
             fileService.write(fooFolder.resolve('Foo_prompt.prompttemplate'), 'two');
             const filesBefore = new Map(fileService.files);
 
-            const reports = await service.mergeCustomAgentPromptOverrides();
+            const report = await service.mergeCustomAgentPromptOverrides();
 
-            expect(reports.map(r => ({ merged: r.merged, failed: r.failed }))).to.deep.equal([{ merged: 0, failed: 1 }]);
+            expect(report).to.deep.equal({ merged: 0, failed: 1 });
             expect(fileService.files).to.deep.equal(filesBefore);
             expect(warnings.some(w => w.includes('prompt.prompttemplate') && w.includes('Foo_prompt.prompttemplate'))).to.be.true;
         });
@@ -1160,22 +1159,33 @@ describe('DefaultPromptFragmentCustomizationService - custom agent prompt overri
             expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.false;
         });
 
-        it('reports one entry per scope with overrides', async () => {
+        it('sums up the merges of all scopes', async () => {
             fileService.write(fooFolder.resolve('prompt.prompttemplate'), 'foo override');
             fileService.write(agentFolder(prompts, 'old').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Old'));
             fileService.write(agentFolder(prompts, 'old').resolve('Old_prompt.prompttemplate'), 'old override');
             fileService.write(agentFolder(prompts, 'clean').resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Clean'));
 
-            const reports = await service.mergeCustomAgentPromptOverrides();
+            const report = await service.mergeCustomAgentPromptOverrides();
 
-            expect(reports.map(r => ({ scope: r.scope.toString(), merged: r.merged, failed: r.failed }))).to.deep.equal([
-                { scope: agents.toString(), merged: 1, failed: 0 },
-                { scope: prompts.toString(), merged: 1, failed: 0 }
-            ]);
+            expect(report).to.deep.equal({ merged: 2, failed: 0 });
         });
 
-        it('returns no reports when nothing is pending', async () => {
-            expect(await service.mergeCustomAgentPromptOverrides()).to.be.empty;
+        it('reports nothing merged or failed when nothing is pending', async () => {
+            expect(await service.mergeCustomAgentPromptOverrides()).to.deep.equal({ merged: 0, failed: 0 });
+        });
+
+        it('counts a failure and changes nothing for the override of a shadowed agent, which applies to the agent in effect', async () => {
+            const shadowed = agentFolder(prompts, 'foo');
+            fileService.write(shadowed.resolve(CUSTOM_AGENT_FILE_NAME), agentFile('Foo'));
+            fileService.write(shadowed.resolve('prompt.prompttemplate'), 'leaked override');
+            const filesBefore = new Map(fileService.files);
+
+            expect(await service.hasPendingCustomAgentPromptOverrides()).to.be.false;
+            const report = await service.mergeCustomAgentPromptOverrides();
+
+            expect(report).to.deep.equal({ merged: 0, failed: 1 });
+            expect(fileService.files).to.deep.equal(filesBefore);
+            expect(warnings.some(w => w.includes(shadowed.toString()) && w.includes(fooFolder.toString()))).to.be.true;
         });
 
         it('counts a failed write, leaves the override in place and goes on with other agents', async () => {
@@ -1185,9 +1195,9 @@ describe('DefaultPromptFragmentCustomizationService - custom agent prompt overri
             fileService.write(agentFolder(agents, 'bar').resolve('prompt.prompttemplate'), 'bar override');
             fileService.failing.add(fooMd.toString());
 
-            const reports = await service.mergeCustomAgentPromptOverrides();
+            const report = await service.mergeCustomAgentPromptOverrides();
 
-            expect(reports.map(r => ({ merged: r.merged, failed: r.failed }))).to.deep.equal([{ merged: 1, failed: 1 }]);
+            expect(report).to.deep.equal({ merged: 1, failed: 1 });
             expect(fileService.files.get(fooMd.toString())).to.equal(agentFile('Foo'));
             expect(fileService.files.get(override.toString())).to.equal('foo override');
             expect(fileService.files.has(override.toString() + '.bak')).to.be.false;
@@ -1199,9 +1209,9 @@ describe('DefaultPromptFragmentCustomizationService - custom agent prompt overri
             fileService.write(override, 'foo override');
             fileService.failing.add(override.toString());
 
-            const reports = await service.mergeCustomAgentPromptOverrides();
+            const report = await service.mergeCustomAgentPromptOverrides();
 
-            expect(reports.map(r => ({ merged: r.merged, failed: r.failed }))).to.deep.equal([{ merged: 0, failed: 1 }]);
+            expect(report).to.deep.equal({ merged: 0, failed: 1 });
             expect(fileService.files.get(fooMd.toString())).to.equal(agentFile('Foo'));
             expect(fileService.files.get(override.toString())).to.equal('foo override');
         });
@@ -1211,9 +1221,9 @@ describe('DefaultPromptFragmentCustomizationService - custom agent prompt overri
             fileService.write(override, 'new override');
             fileService.write(fooFolder.resolve('prompt.prompttemplate.bak'), 'older backup');
 
-            const reports = await service.mergeCustomAgentPromptOverrides();
+            const report = await service.mergeCustomAgentPromptOverrides();
 
-            expect(reports.map(r => ({ merged: r.merged, failed: r.failed }))).to.deep.equal([{ merged: 0, failed: 1 }]);
+            expect(report).to.deep.equal({ merged: 0, failed: 1 });
             expect(fileService.files.get(fooMd.toString())).to.equal(agentFile('Foo'));
             expect(fileService.files.get(override.toString())).to.equal('new override');
             expect(fileService.files.get(fooFolder.resolve('prompt.prompttemplate.bak').toString())).to.equal('older backup');

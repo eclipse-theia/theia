@@ -56,10 +56,12 @@ const LEGACY_CUSTOM_AGENTS_FILE_NAME = 'customAgents.yml';
  */
 export const CUSTOM_AGENT_DEFAULT_PROMPT_STEM = 'prompt';
 
-/** The prompt overrides of the custom agents in one scope. */
-interface CustomAgentScopePromptOverrides {
-    scope: URI;
-    agents: { folder: URI, overrides: URI[] }[];
+/** A custom-agent folder with a valid agent file. */
+interface CustomAgentFolder {
+    folder: URI;
+    metadata: CustomAgentFrontmatter;
+    /** The folder of the agent with the same id in an earlier scope, which is loaded instead of this one. */
+    shadowedBy?: URI;
 }
 
 /** Suffix appended to a prompt override's filename when it is merged into its agent file. */
@@ -68,7 +70,7 @@ const CUSTOM_AGENT_PROMPT_OVERRIDE_BACKUP_SUFFIX = '.bak';
 /**
  * Workspace-relative parent folder whose `agents/` folder is deprecated as a custom-agent
  * location. Agents there are still loaded, with a warning, but it is no longer offered as a
- * creation location. Discovery is removed in 1.79.
+ * creation location. Discovery is removed in 1.80.
  */
 export const DEPRECATED_CUSTOM_AGENT_WORKSPACE_DIRECTORY = '.prompts';
 
@@ -744,7 +746,7 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
             if (!agentChild.isDirectory) {
                 continue;
             }
-            const agentName = (await this.readCustomAgentFrontmatter(agentChild.resource))?.name;
+            const agentName = (await this.parseCustomAgentFile(agentChild.resource))?.metadata.name;
             const folderStat = await this.fileService.resolve(agentChild.resource).catch(() => undefined);
             if (!folderStat?.children?.length) {
                 continue;
@@ -807,7 +809,7 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
         priority: number,
         customizationSource: CustomizationSource
     ): Promise<string[]> {
-        const agentName = (await this.readCustomAgentFrontmatter(agentFolderURI))?.name;
+        const agentName = (await this.parseCustomAgentFile(agentFolderURI))?.metadata.name;
         const folderStat = await this.fileService.resolve(agentFolderURI).catch(() => undefined);
         const existingTemplates = new Set<string>();
         const templateURIs = new Map<string, URI>();
@@ -1056,7 +1058,7 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
             const parsed = this.parseTemplateWithMetadata(fileContent.value);
             let fragmentId: string | undefined;
             if (agentFolderURI) {
-                const agentName = (await this.readCustomAgentFrontmatter(agentFolderURI))?.name;
+                const agentName = (await this.parseCustomAgentFile(agentFolderURI))?.metadata.name;
                 fragmentId = this.getCustomAgentFolderFragmentId(agentFolderURI, addedFile.resource, agentName);
             } else {
                 fragmentId = this.removePromptTemplateSuffix(addedFile.resource.path.name);
@@ -1651,26 +1653,14 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
     }
 
     protected async readCustomAgentFile(agentFolderURI: URI): Promise<CustomAgentDescription | undefined> {
-        const id = agentFolderURI.path.base;
-        const fileURI = agentFolderURI.resolve(CUSTOM_AGENT_FILE_NAME);
-        let content: string;
-        try {
-            content = (await this.fileService.read(fileURI, { encoding: 'utf-8' })).value;
-        } catch {
+        const parsed = await this.parseCustomAgentFile(agentFolderURI);
+        if (!parsed) {
             return undefined;
         }
-        const { metadata, body } = parseFrontmatter<CustomAgentFrontmatter>(content, { isValid: CustomAgentFrontmatter.is });
-        if (!metadata) {
-            this.logger.debug(`Invalid or missing frontmatter in ${fileURI.toString()}`);
-            return undefined;
-        }
-        if (metadata.id !== undefined && metadata.id !== id) {
-            this.logger.debug(`Frontmatter id '${metadata.id}' in ${fileURI.toString()} does not match folder name '${id}'. Skipping.`);
-            return undefined;
-        }
+        const { metadata, body } = parsed;
         const promptVariants = await this.readCustomAgentPromptVariants(agentFolderURI, metadata.name);
         return {
-            id,
+            id: agentFolderURI.path.base,
             name: metadata.name,
             description: metadata.description,
             prompt: body,
@@ -1743,7 +1733,7 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
         }
         this.logger.warn(
             `Ignoring '${key}': the ${LEGACY_CUSTOM_AGENTS_FILE_NAME} format is no longer supported. ` +
-            `Migrate it to '${CUSTOM_AGENTS_DIRECTORY}/<id>/${CUSTOM_AGENT_FILE_NAME}' with Theia 1.77 or earlier, or by hand.`
+            `Migrate it to '${CUSTOM_AGENTS_DIRECTORY}/<id>/${CUSTOM_AGENT_FILE_NAME}' with Theia 1.78 or earlier, or by hand.`
         );
     }
 
@@ -1773,7 +1763,7 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
         }
         this.warnedDeprecatedCustomAgentDirectories.add(agentsDir);
         this.logger.warn(
-            `Custom agents in '${agentsDir}' are deprecated and will no longer be loaded in Theia 1.79. ` +
+            `Custom agents in '${agentsDir}' are deprecated and will no longer be loaded in Theia 1.80. ` +
             `Move each agent folder to '.agents/${CUSTOM_AGENTS_DIRECTORY}/' in the same workspace root.`
         );
     }
@@ -1796,11 +1786,11 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
     }
 
     async openCustomAgentFile(agentId: string): Promise<URI | undefined> {
-        const agentFolder = await this.findCustomAgentFolder(id => id === agentId);
-        if (!agentFolder) {
+        const agent = await this.findCustomAgentFolder(id => id === agentId);
+        if (!agent) {
             return undefined;
         }
-        const fileURI = agentFolder.resolve(CUSTOM_AGENT_FILE_NAME);
+        const fileURI = agent.folder.resolve(CUSTOM_AGENT_FILE_NAME);
         await this.openFile(fileURI);
         return fileURI;
     }
@@ -1813,16 +1803,12 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
      * @returns `true` if the fragment is the default prompt of a custom agent and a file was opened
      */
     protected async openCustomAgentPrompt(fragmentId: string): Promise<boolean> {
-        let agentName: string | undefined;
-        const agentFolder = await this.findCustomAgentFolder((id, metadata) => {
-            agentName = metadata.name;
-            return this.getCustomAgentPromptId(id) === fragmentId;
-        });
-        if (!agentFolder || agentName === undefined) {
+        const agent = await this.findCustomAgentFolder(id => this.getCustomAgentPromptId(id) === fragmentId);
+        if (!agent) {
             return false;
         }
-        const [override] = await this.findCustomAgentPromptOverrides(agentFolder, agentName);
-        await this.openFile(override ?? agentFolder.resolve(CUSTOM_AGENT_FILE_NAME));
+        const [override] = await this.findCustomAgentPromptOverrides(agent.folder, agent.metadata.name);
+        await this.openFile(override ?? agent.folder.resolve(CUSTOM_AGENT_FILE_NAME));
         return true;
     }
 
@@ -1853,56 +1839,34 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
             Number(b.path.name === CUSTOM_AGENT_DEFAULT_PROMPT_STEM) - Number(a.path.name === CUSTOM_AGENT_DEFAULT_PROMPT_STEM));
     }
 
-    /**
-     * Returns the agent folders that hold prompt overrides, grouped by scope in precedence order. Unlike
-     * {@link findCustomAgentFolder}, agents shadowed by one with the same id in an earlier scope are included,
-     * so that their overrides can be merged as well.
-     */
-    protected async findPendingCustomAgentPromptOverrides(): Promise<CustomAgentScopePromptOverrides[]> {
-        const result: CustomAgentScopePromptOverrides[] = [];
-        for (const scope of await this.getCustomAgentScopes()) {
-            let agentsStat;
-            try {
-                agentsStat = await this.fileService.resolve(scope.resolve(CUSTOM_AGENTS_DIRECTORY));
-            } catch {
+    async hasPendingCustomAgentPromptOverrides(): Promise<boolean> {
+        for (const { folder, metadata, shadowedBy } of await this.listCustomAgentFolders()) {
+            if (!shadowedBy && (await this.findCustomAgentPromptOverrides(folder, metadata.name)).length > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    async mergeCustomAgentPromptOverrides(): Promise<CustomAgentPromptOverrideMergeReport> {
+        const report: CustomAgentPromptOverrideMergeReport = { merged: 0, failed: 0 };
+        for (const { folder, metadata, shadowedBy } of await this.listCustomAgentFolders()) {
+            const overrides = await this.findCustomAgentPromptOverrides(folder, metadata.name);
+            if (overrides.length === 0) {
                 continue;
             }
-            const agents: CustomAgentScopePromptOverrides['agents'] = [];
-            for (const child of agentsStat.children ?? []) {
-                if (!child.isDirectory) {
-                    continue;
-                }
-                const metadata = await this.readCustomAgentFrontmatter(child.resource);
-                const overrides = metadata ? await this.findCustomAgentPromptOverrides(child.resource, metadata.name) : [];
-                if (overrides.length > 0) {
-                    agents.push({ folder: child.resource, overrides });
-                }
-            }
-            if (agents.length > 0) {
-                result.push({ scope, agents });
+            if (shadowedBy) {
+                // The agent file next to the override is not loaded, so merging into it would drop the prompt in effect.
+                this.logger.warn(`Not merging the prompt override in '${folder.toString()}': the agent is shadowed by '${shadowedBy.toString()}', ` +
+                    'to which the override applies. Move the override there and merge again, or delete it.');
+                report.failed++;
+            } else if (await this.mergePromptOverrideIntoAgentFile(folder, overrides)) {
+                report.merged++;
+            } else {
+                report.failed++;
             }
         }
-        return result;
-    }
-
-    async hasPendingCustomAgentPromptOverrides(): Promise<boolean> {
-        return (await this.findPendingCustomAgentPromptOverrides()).length > 0;
-    }
-
-    async mergeCustomAgentPromptOverrides(): Promise<CustomAgentPromptOverrideMergeReport[]> {
-        const reports: CustomAgentPromptOverrideMergeReport[] = [];
-        for (const { scope, agents } of await this.findPendingCustomAgentPromptOverrides()) {
-            const report: CustomAgentPromptOverrideMergeReport = { scope, merged: 0, failed: 0 };
-            for (const { folder, overrides } of agents) {
-                if (await this.mergePromptOverrideIntoAgentFile(folder, overrides)) {
-                    report.merged++;
-                } else {
-                    report.failed++;
-                }
-            }
-            reports.push(report);
-        }
-        return reports;
+        return report;
     }
 
     /**
@@ -1955,12 +1919,20 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
     }
 
     /**
-     * Returns the folder of the first custom agent in effect that satisfies `matches`. Scopes are visited in
-     * precedence order, and an agent shadowed by one with the same id in an earlier scope is skipped, as in
-     * {@link getCustomAgents}.
+     * Returns the folder of the first custom agent in effect whose id satisfies `matches`. An agent shadowed by one
+     * with the same id in an earlier scope is skipped, as in {@link getCustomAgents}.
      */
-    protected async findCustomAgentFolder(matches: (id: string, metadata: CustomAgentFrontmatter) => boolean): Promise<URI | undefined> {
-        const seenIds = new Set<string>();
+    protected async findCustomAgentFolder(matches: (id: string) => boolean): Promise<CustomAgentFolder | undefined> {
+        return (await this.listCustomAgentFolders()).find(agent => !agent.shadowedBy && matches(agent.folder.path.base));
+    }
+
+    /**
+     * Returns the folders of all custom agents with a valid agent file. Scopes are visited in precedence order, so
+     * an agent is shadowed by the first one with the same id.
+     */
+    protected async listCustomAgentFolders(): Promise<CustomAgentFolder[]> {
+        const result: CustomAgentFolder[] = [];
+        const inEffect = new Map<string, URI>();
         for (const scope of await this.getCustomAgentScopes()) {
             let agentsStat;
             try {
@@ -1969,35 +1941,42 @@ export class DefaultPromptFragmentCustomizationService implements PromptFragment
                 continue;
             }
             for (const child of agentsStat.children ?? []) {
-                const id = child.resource.path.base;
-                if (!child.isDirectory || seenIds.has(id)) {
-                    continue;
-                }
-                const metadata = await this.readCustomAgentFrontmatter(child.resource);
+                const metadata = child.isDirectory ? (await this.parseCustomAgentFile(child.resource))?.metadata : undefined;
                 if (!metadata) {
                     continue;
                 }
-                seenIds.add(id);
-                if (matches(id, metadata)) {
-                    return child.resource;
+                const id = child.resource.path.base;
+                result.push({ folder: child.resource, metadata, shadowedBy: inEffect.get(id) });
+                if (!inEffect.has(id)) {
+                    inEffect.set(id, child.resource);
                 }
             }
         }
-        return undefined;
+        return result;
     }
 
     /**
-     * Reads the header of the agent file in `agentFolderURI`. Returns `undefined` if the file is missing or
-     * invalid, or if its `id` does not match the folder name, i.e. whenever {@link readCustomAgentFile} skips the agent.
+     * Reads and parses the agent file in `agentFolderURI`. Returns `undefined` if the file is missing or invalid,
+     * or if its `id` does not match the folder name.
      */
-    protected async readCustomAgentFrontmatter(agentFolderURI: URI): Promise<CustomAgentFrontmatter | undefined> {
+    protected async parseCustomAgentFile(agentFolderURI: URI): Promise<{ metadata: CustomAgentFrontmatter, body: string } | undefined> {
+        const fileURI = agentFolderURI.resolve(CUSTOM_AGENT_FILE_NAME);
+        let content: string;
         try {
-            const content = (await this.fileService.read(agentFolderURI.resolve(CUSTOM_AGENT_FILE_NAME), { encoding: 'utf-8' })).value;
-            const { metadata } = parseFrontmatter<CustomAgentFrontmatter>(content, { isValid: CustomAgentFrontmatter.is });
-            return metadata && (metadata.id === undefined || metadata.id === agentFolderURI.path.base) ? metadata : undefined;
+            content = (await this.fileService.read(fileURI, { encoding: 'utf-8' })).value;
         } catch {
             return undefined;
         }
+        const { metadata, body } = parseFrontmatter<CustomAgentFrontmatter>(content, { isValid: CustomAgentFrontmatter.is });
+        if (!metadata) {
+            this.logger.debug(`Invalid or missing frontmatter in ${fileURI.toString()}`);
+            return undefined;
+        }
+        if (metadata.id !== undefined && metadata.id !== agentFolderURI.path.base) {
+            this.logger.debug(`Frontmatter id '${metadata.id}' in ${fileURI.toString()} does not match folder name '${agentFolderURI.path.base}'. Skipping.`);
+            return undefined;
+        }
+        return { metadata, body };
     }
 
     /** Opens the given file with its preferred opener. */

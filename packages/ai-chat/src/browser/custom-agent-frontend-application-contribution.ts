@@ -105,7 +105,7 @@ export class AICustomAgentsFrontendApplicationContribution implements FrontendAp
     /**
      * Offers, at most once per session, to merge the custom agents' prompt overrides into their `agent.md`.
      * Nothing is written unless the user chooses "Merge". "Don't Show Again" is persisted in local storage rather
-     * than a preference, because prompt-override support is transitional and removed in 1.79.
+     * than a preference, because prompt-override support is transitional and removed in 1.80.
      */
     protected offerPromptOverrideMerge(): void {
         if (!this.customizationService || !this.messageService || this.promptOverrideMergeOffered || this.promptOverrideMergeOfferInProgress) {
@@ -156,13 +156,11 @@ export class AICustomAgentsFrontendApplicationContribution implements FrontendAp
         }
     }
 
-    protected showPromptOverrideMergeSummary(reports: CustomAgentPromptOverrideMergeReport[]): void {
-        if (reports.length === 0) {
+    protected showPromptOverrideMergeSummary({ merged, failed }: CustomAgentPromptOverrideMergeReport): void {
+        if (merged + failed === 0) {
             this.messageService?.info(nls.localize('theia/ai/chat/customAgents/mergePromptOverrides/empty', 'No custom-agent prompt overrides to merge.'));
             return;
         }
-        const merged = reports.reduce((sum, r) => sum + r.merged, 0);
-        const failed = reports.reduce((sum, r) => sum + r.failed, 0);
         const message = nls.localize(
             'theia/ai/chat/customAgents/mergePromptOverrides/result',
             'Custom-agent prompt overrides: {0} merged into agent.md, {1} failed.',

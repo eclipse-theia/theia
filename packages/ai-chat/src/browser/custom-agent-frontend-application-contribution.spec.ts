@@ -20,7 +20,7 @@ const disableJSDOM = enableJSDOM();
 import 'reflect-metadata';
 
 import { expect } from 'chai';
-import { CommandRegistry, Emitter, URI } from '@theia/core';
+import { CommandRegistry, Emitter } from '@theia/core';
 import { CustomAgentPromptOverrideMergeReport } from '@theia/ai-core';
 import {
     AICustomAgentsFrontendApplicationContribution, MERGE_CUSTOM_AGENT_PROMPT_OVERRIDES_COMMAND
@@ -44,7 +44,7 @@ describe('AICustomAgentsFrontendApplicationContribution - prompt override merge'
     const DONT_SHOW_AGAIN = "Don't Show Again";
 
     let pending: boolean;
-    let mergeReports: CustomAgentPromptOverrideMergeReport[];
+    let mergeReport: CustomAgentPromptOverrideMergeReport;
     let merges: number;
     let choice: string | undefined;
     let offers: { message: string, actions: string[] }[];
@@ -52,10 +52,6 @@ describe('AICustomAgentsFrontendApplicationContribution - prompt override merge'
     let stored: Map<string, unknown>;
     let changed: Emitter<void>;
     let contribution: TestContribution;
-
-    function report(merged: number, failed: number): CustomAgentPromptOverrideMergeReport {
-        return { scope: new URI('file:///ws/.agents'), merged, failed };
-    }
 
     function createContribution(): TestContribution {
         const result = new TestContribution();
@@ -82,7 +78,7 @@ describe('AICustomAgentsFrontendApplicationContribution - prompt override merge'
                 mergeCustomAgentPromptOverrides: async () => {
                     merges++;
                     pending = false;
-                    return mergeReports;
+                    return mergeReport;
                 }
             },
             messageService,
@@ -102,7 +98,7 @@ describe('AICustomAgentsFrontendApplicationContribution - prompt override merge'
 
     beforeEach(() => {
         pending = true;
-        mergeReports = [report(1, 0)];
+        mergeReport = { merged: 1, failed: 0 };
         merges = 0;
         choice = undefined;
         offers = [];
@@ -149,7 +145,7 @@ describe('AICustomAgentsFrontendApplicationContribution - prompt override merge'
 
     it('merges and shows a summary on Merge', async () => {
         choice = MERGE;
-        mergeReports = [report(2, 0), report(1, 0)];
+        mergeReport = { merged: 3, failed: 0 };
 
         await refresh();
 
@@ -161,7 +157,7 @@ describe('AICustomAgentsFrontendApplicationContribution - prompt override merge'
 
     it('shows a warning summary when a merge fails', async () => {
         choice = MERGE;
-        mergeReports = [report(1, 2)];
+        mergeReport = { merged: 1, failed: 2 };
 
         await refresh();
 
@@ -230,7 +226,7 @@ describe('AICustomAgentsFrontendApplicationContribution - prompt override merge'
 
         it('reports that there is nothing to merge', async () => {
             pending = false;
-            mergeReports = [];
+            mergeReport = { merged: 0, failed: 0 };
 
             await registerCommand().executeCommand(MERGE_CUSTOM_AGENT_PROMPT_OVERRIDES_COMMAND.id);
 
