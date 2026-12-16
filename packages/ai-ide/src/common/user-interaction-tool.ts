@@ -14,6 +14,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { mayBeCompleteJson } from '@theia/ai-chat/lib/common/toolcall-utils';
 import { nls } from '@theia/core/lib/common/nls';
 
 export const USER_INTERACTION_FUNCTION_ID = 'userInteraction';
@@ -125,15 +126,18 @@ export function parseUserInteractionInput(args: string | undefined): UserInterac
     if (!args) {
         return { title: '', stepCount: 0 };
     }
-    try {
-        const parsed = JSON.parse(args);
-        const interactions = Array.isArray(parsed.interactions) ? parsed.interactions : [];
-        const firstTitle = typeof interactions[0]?.title === 'string' ? interactions[0].title : '';
-        return { title: firstTitle, stepCount: interactions.length };
-    } catch {
-        const match = /"title"\s*:\s*"([^"]*)"?/.exec(args);
-        return { title: match?.[1] ?? '', stepCount: 0 };
+    if (mayBeCompleteJson(args)) {
+        try {
+            const parsed = JSON.parse(args);
+            const interactions = Array.isArray(parsed.interactions) ? parsed.interactions : [];
+            const firstTitle = typeof interactions[0]?.title === 'string' ? interactions[0].title : '';
+            return { title: firstTitle, stepCount: interactions.length };
+        } catch {
+            // fall through to the streaming extraction
+        }
     }
+    const match = /"title"\s*:\s*"([^"]*)"?/.exec(args);
+    return { title: match?.[1] ?? '', stepCount: 0 };
 }
 
 export function parseUserInteractionResult(raw: unknown): UserInteractionResult | undefined {
