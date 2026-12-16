@@ -169,6 +169,31 @@ describe('Path', () => {
     });
 
     assertNormalize({
+        from: '//',
+        expectation: '/'
+    });
+
+    assertNormalize({
+        from: '/.',
+        expectation: '/'
+    });
+
+    assertNormalize({
+        from: '/..',
+        expectation: '/'
+    });
+
+    assertNormalize({
+        from: '/foo/..',
+        expectation: '/'
+    });
+
+    assertNormalize({
+        from: '/foo/../..',
+        expectation: '/'
+    });
+
+    assertNormalize({
         from: '/c://',
         expectation: '/c:/'
     });
@@ -256,6 +281,12 @@ describe('Path', () => {
             assert.deepStrictEqual(new Path(from).normalize().toString(), expectation);
         });
     }
+
+    it('resolve to root from /foo with ..', () => {
+        const resolved = new Path('/foo').resolve('..');
+        assert.deepStrictEqual(resolved?.toString(), '/');
+        assert.deepStrictEqual(resolved?.isAbsolute, true);
+    });
 
     describe('Normalize path separator', () => {
         it('should handle windows styled paths', async () => {
