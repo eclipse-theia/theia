@@ -17,7 +17,7 @@
 import '../../src/browser/style/index.css';
 
 import { ContainerModule } from '@theia/core/shared/inversify';
-import { ChatAgent, ChatAgentRecommendationService } from '@theia/ai-chat/lib/common';
+import { ChatAgent, ChatAgentRecommendationService, ChatToolCallActivityContribution } from '@theia/ai-chat/lib/common';
 import { Agent, AIVariableContribution, bindToolProvider } from '@theia/ai-core/lib/common';
 import { ArchitectAgent } from './architect-agent.js';
 import { CoderAgent } from './coder-agent.js';
@@ -127,6 +127,7 @@ import { CreateSkillAgent } from './create-skill-agent.js';
 import { SuggestTerminalCommand } from './ai-terminal-functions.js';
 import { TodoWriteTool } from './todo-tool.js';
 import { TodoToolRenderer } from './todo-tool-renderer.js';
+import { IdeToolCallActivityContribution } from './ide-tool-call-activity-contribution.js';
 import { UserInteractionTool } from './user-interaction-tool.js';
 import { UserInteractionToolRenderer } from './user-interaction-tool-renderer.js';
 import { ChatResponsePartRenderer } from '@theia/ai-chat-ui/lib/browser/chat-response-part-renderer';
@@ -380,6 +381,9 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     bindToolProvider(UserInteractionTool, bind);
     bind(ChatResponsePartRenderer).to(TodoToolRenderer).inSingletonScope();
     bind(ChatResponsePartRenderer).to(UserInteractionToolRenderer).inSingletonScope();
+
+    bind(IdeToolCallActivityContribution).toSelf().inSingletonScope();
+    bind(ChatToolCallActivityContribution).toService(IdeToolCallActivityContribution);
 
     bind(ContextFileValidationServiceImpl).toSelf().inSingletonScope();
     bind(ContextFileValidationService).toService(ContextFileValidationServiceImpl);
