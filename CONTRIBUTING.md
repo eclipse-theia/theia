@@ -57,6 +57,14 @@ Small, self-contained changes such as straightforward bug fixes, documentation
 improvements and minor corrections generally do not require prior discussion.
 When in doubt, ask in an issue first.
 
+#### Pull Request Limits
+
+To keep the review workload manageable, the default limit for contributors
+without write access is **5 open PRs at a time**, including drafts.
+
+If you reach the limit, please focus on addressing feedback and completing
+your open PRs. Keep unrelated changes in separate PRs.
+
 #### Opening a Pull Request
 
 Follow the [pull request guidelines](doc/pull-requests.md) when opening or reviewing a PR.

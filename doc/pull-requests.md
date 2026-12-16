@@ -19,27 +19,31 @@ If a rule causes distress during discussions itself, it has to be reviewed on [t
 
 - [1.](#prior-discussion) For [substantial changes](../CONTRIBUTING.md#discussing-changes-before-implementation), discuss the proposal in a GitHub issue and wait for the project team to agree on the general direction before starting implementation or opening a PR, including a draft. Link the issue in the PR description.
 
+<a name="pr-limits"></a>
+
+- [2.](#pr-limits) GitHub enforces [limits on open PRs](../CONTRIBUTING.md#pull-request-limits), including drafts.
+
 <a name="pr-template"></a>
 
-- [2.](#pr-template) Each PR description has to follow the [PR template](https://github.com/eclipse-theia/theia/blob/master/.github/PULL_REQUEST_TEMPLATE.md)
+- [3.](#pr-template) Each PR description has to follow the [PR template](https://github.com/eclipse-theia/theia/blob/master/.github/PULL_REQUEST_TEMPLATE.md)
 
 <a name="human-in-the-loop"></a>
 
-- [3.](#human-in-the-loop) Contributors can use whatever tools they would like to craft their contributions, but there must be a human in the loop. Contributors must read and review all LLM-generated code or text before they ask other project members to review it. The contributor is always the author and is fully accountable for their contributions. Contributors should be sufficiently confident that the contribution is high enough quality that asking for a review is a good use of scarce maintainer time, and they should be able to answer questions about their work themselves during review.
+- [4.](#human-in-the-loop) Contributors can use whatever tools they would like to craft their contributions, but there must be a human in the loop. Contributors must read and review all LLM-generated code or text before they ask other project members to review it. The contributor is always the author and is fully accountable for their contributions. Contributors should be sufficiently confident that the contribution is high enough quality that asking for a review is a good use of scarce maintainer time, and they should be able to answer questions about their work themselves during review.
 
 <a name="design-review"></a>
 
-- [4.](#design-review) You can open a draft PR for design review before detailed implementation. A draft does not replace the [prior discussion](#prior-discussion) required for substantial changes.
+- [5.](#design-review) You can open a draft PR for design review before detailed implementation. A draft does not replace the [prior discussion](#prior-discussion) required for substantial changes.
   - Request a design review explicitly in a comment.
   - Drafts get no automatic [AI review](#review-flow).
 
 <a name="fixups"></a>
 
-- [5.](#fixups) Changes done _after_ the PR has been opened should be kept in separate commits until the review process is finished. This allows reviewers to re-review only the updated parts of the PR and to determine what needs to be tested again. The "fixup" commits must be squashed before merging in order to keep a clean history.
+- [6.](#fixups) Changes done _after_ the PR has been opened should be kept in separate commits until the review process is finished. This allows reviewers to re-review only the updated parts of the PR and to determine what needs to be tested again. The "fixup" commits must be squashed before merging in order to keep a clean history.
 
 <a name="changelog-entry"></a>
 
-- [6.](#changelog-entry) A changelog entry is only mandatory for [breaking changes](#checklist-breaking-changes), which are declared in the `Breaking changes` section of the PR description. PRs with non-breaking changes should _not_ add an entry to [CHANGELOG.md](https://github.com/eclipse-theia/theia/blob/master/CHANGELOG.md); their entries are collected at [release time](Publishing.md#15-update-changelog).
+- [7.](#changelog-entry) A changelog entry is only mandatory for [breaking changes](#checklist-breaking-changes), which are declared in the `Breaking changes` section of the PR description. PRs with non-breaking changes should _not_ add an entry to [CHANGELOG.md](https://github.com/eclipse-theia/theia/blob/master/CHANGELOG.md); their entries are collected at [release time](Publishing.md#15-update-changelog).
 
   > Why? It avoids the frequent merge conflicts in `CHANGELOG.md` that a manual entry per PR causes.
 
@@ -155,7 +159,7 @@ sequenceDiagram
 
 <a name="flow-external-welcome"></a>
 
-- [1.](#flow-external-welcome) A GitHub Action welcomes the author with a summary of this flow. On drafts, it notes that the review starts once the PR is marked as ready for review. For first-time contributors, a second comment lists failed basic checks: a missing [ECA](https://github.com/eclipse-theia/theia/blob/master/CONTRIBUTING.md#eclipse-contributor-agreement), lint errors, more than one failed CI job or an incomplete [PR template](#pr-template). The comment is removed once they pass.
+- [1.](#flow-external-welcome) A GitHub Action welcomes the author with a summary of this flow. If the author has at least 3 open PRs (including drafts) at submission, the welcome comment also shows that count and links to the [default PR limit](../CONTRIBUTING.md#pull-request-limits). On drafts, it notes that the review starts once the PR is marked as ready for review. For first-time contributors, a second comment lists failed basic checks: a missing [ECA](https://github.com/eclipse-theia/theia/blob/master/CONTRIBUTING.md#eclipse-contributor-agreement), lint errors, more than one failed CI job or an incomplete [PR template](#pr-template). The comment is removed once they pass.
 <a name="flow-external-classification"></a>
 - [2.](#flow-external-classification) The PR steward approves pending CI runs before or with the high level classification. The classification is one comment on the approach, no line comments:
   - Go: The steward requests the AI review or, if it is skipped, a review from a maintainer
