@@ -16,11 +16,12 @@
 import { Container } from '@theia/core/shared/inversify';
 import { DebugSession } from '@theia/plugin';
 import * as chai from 'chai';
+import { Breakpoint } from '../../../common/plugin-api-rpc-model.js';
 import { DebugConfigurationProviderTriggerKind } from '../../../common/plugin-api-rpc.js';
 import { ProxyIdentifier, RPCProtocol } from '../../../common/rpc-protocol.js';
 
 import { DebugExtImpl } from '../../debug/debug-ext.js';
-import { URI } from '../../types-impl.js';
+import { FunctionBreakpoint, Location, Position, SourceBreakpoint, URI } from '../../types-impl.js';
 import { WorkspaceExtImpl } from '../../workspace.js';
 
 const expect = chai.expect;
@@ -147,6 +148,71 @@ describe('Debug API', () => {
             }, DebugConfigurationProviderTriggerKind.Initial);
             await debug.$resolveDebugConfigurationByHandle(0, 'file:///other/shared', { type: 'node', name: 'Launch', request: 'launch' });
             expect(folders).to.deep.equal([undefined]);
+        });
+    });
+
+    describe('#addBreakpoints', () => {
+
+        // Issue: #10664
+        const createDebug = (): { debug: DebugExtImpl, sent: Breakpoint[] } => {
+            const sent: Breakpoint[] = [];
+            const mockRPCProtocol = {
+                getProxy: () => ({
+                    // breakpoints are serialized on their way to the frontend
+                    $addBreakpoints: (breakpoints: Breakpoint[]) => sent.push(...JSON.parse(JSON.stringify(breakpoints)))
+                }),
+                set: <T, R extends T>(_id: ProxyIdentifier<T>, instance: R): R => instance,
+                dispose: () => { }
+            } as unknown as RPCProtocol;
+            const container = new Container();
+            container.bind(RPCProtocol).toConstantValue(mockRPCProtocol);
+            container.bind(WorkspaceExtImpl).toConstantValue({} as WorkspaceExtImpl);
+            container.bind(DebugExtImpl).toSelf().inSingletonScope();
+            return { debug: container.get(DebugExtImpl), sent };
+        };
+
+        it('should send the ID and the position of each source breakpoint to the frontend', () => {
+            const { debug, sent } = createDebug();
+            const uri = URI.parse('file:///project/test.txt');
+            const first = new SourceBreakpoint(new Location(uri, new Position(2, 0)));
+            const second = new SourceBreakpoint(new Location(uri, new Position(1, 4)), false, 'x > 1', '3', 'x is {x}');
+
+            debug.addBreakpoints([first, second]);
+
+            const serializedUri = JSON.parse(JSON.stringify(uri));
+            expect(sent).to.deep.equal([
+                {
+                    id: first.id, enabled: true,
+                    location: { uri: serializedUri, range: { startLineNumber: 2, startColumn: 0, endLineNumber: 2, endColumn: 0 } }
+                },
+                {
+                    id: second.id, enabled: false, condition: 'x > 1', hitCondition: '3', logMessage: 'x is {x}',
+                    location: { uri: serializedUri, range: { startLineNumber: 1, startColumn: 4, endLineNumber: 1, endColumn: 4 } }
+                }
+            ]);
+        });
+
+        it('should send the ID and the name of a function breakpoint to the frontend', () => {
+            const { debug, sent } = createDebug();
+            const breakpoint = new FunctionBreakpoint('main');
+
+            debug.addBreakpoints([breakpoint]);
+
+            expect(sent).to.deep.equal([{ id: breakpoint.id, enabled: true, functionName: 'main' }]);
+        });
+
+        it('should not add or report a breakpoint again when the frontend reports it back', async () => {
+            const { debug, sent } = createDebug();
+            const events: unknown[] = [];
+            debug.onDidChangeBreakpoints(event => events.push(event));
+            const breakpoint = new SourceBreakpoint(new Location(URI.parse('file:///project/test.txt'), new Position(2, 0)));
+
+            debug.addBreakpoints([breakpoint]);
+            await debug.$breakpointsDidChange(sent, [], []);
+
+            expect(events).to.have.length(1);
+            expect(debug.breakpoints).to.have.length(1);
+            expect(debug.breakpoints[0]).to.equal(breakpoint);
         });
     });
 });
