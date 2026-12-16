@@ -22,7 +22,8 @@ import { ReactNode } from '@theia/core/shared/react';
 import { nls } from '@theia/core/lib/common/nls';
 import { HoverService, OpenerService } from '@theia/core/lib/browser';
 import { renderToolCallResult } from './toolcall-result.js';
-import { condenseArguments, formatArgsForTooltip } from './toolcall-utils.js';
+import { condenseArguments } from '@theia/ai-chat/lib/common/toolcall-utils';
+import { formatArgsForTooltip } from './toolcall-utils.js';
 import { Spinner } from './spinner.js';
 
 /**

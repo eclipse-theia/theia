@@ -25,7 +25,7 @@ import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { WorkspaceFunctionScope } from './workspace-functions.js';
 
 import { nls, ILogger, PreferenceService } from '@theia/core';
-import { extractJsonStringField } from '@theia/ai-chat-ui/lib/browser/chat-response-renderer/toolcall-utils';
+import { extractJsonStringField } from '@theia/ai-chat/lib/common/toolcall-utils';
 import {
     CLEAR_FILE_CHANGES_ID,
     GET_PROPOSED_CHANGES_ID,

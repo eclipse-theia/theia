@@ -28,7 +28,7 @@ import {
     GET_WORKSPACE_DIRECTORY_STRUCTURE_FUNCTION_ID,
     GET_WORKSPACE_FILE_LIST_FUNCTION_ID, FIND_FILES_BY_PATTERN_FUNCTION_ID
 } from '../common/workspace-functions.js';
-import { extractJsonStringField } from '@theia/ai-chat-ui/lib/browser/chat-response-renderer/toolcall-utils';
+import { extractJsonStringField } from '@theia/ai-chat/lib/common/toolcall-utils';
 import ignore from 'ignore';
 import { Minimatch } from 'minimatch';
 import {

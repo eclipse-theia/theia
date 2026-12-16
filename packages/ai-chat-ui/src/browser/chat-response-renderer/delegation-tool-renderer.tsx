@@ -30,7 +30,7 @@ import {
     APPROVE_LATEST_TOOL_CONFIRMATION_COMMAND,
     DENY_LATEST_TOOL_CONFIRMATION_COMMAND
 } from '../tool-confirmation-keybinding-contribution.js';
-import { extractJsonStringField } from './toolcall-utils.js';
+import { extractJsonStringField } from '@theia/ai-chat/lib/common/toolcall-utils';
 import { CompositeTreeNode, ContextMenuRenderer, KeybindingRegistry, MarkdownRenderer, OpenerService } from '@theia/core/lib/browser';
 import { ContributionProvider, DisposableCollection, nls } from '@theia/core';
 import * as React from '@theia/core/shared/react';

@@ -32,7 +32,8 @@ import {
     APPROVE_LATEST_TOOL_CONFIRMATION_COMMAND,
     DENY_LATEST_TOOL_CONFIRMATION_COMMAND
 } from '../tool-confirmation-keybinding-contribution.js';
-import { condenseArguments, formatArgsForTooltip } from './toolcall-utils.js';
+import { getToolArgumentsLabel } from '@theia/ai-chat/lib/common/toolcall-utils';
+import { formatArgsForTooltip } from './toolcall-utils.js';
 import { Spinner } from './spinner.js';
 
 @injectable()
@@ -137,18 +138,8 @@ export class ToolCallPartRenderer implements ChatResponsePartRenderer<ToolCallCh
         if (!args || !args.trim() || args.trim() === '{}') {
             return '';
         }
-        try {
-            const toolRequest = toolName ? this.toolInvocationRegistry.getFunction(toolName) : undefined;
-            if (toolRequest?.getArgumentsShortLabel) {
-                const result = toolRequest.getArgumentsShortLabel(args);
-                if (result) {
-                    return result.hasMore ? `${result.label} \u2026` : result.label;
-                }
-            }
-        } catch {
-            // tool not found in registry, fall through to generic condensed rendering
-        }
-        return condenseArguments(args) ?? '\u2026';
+        const toolRequest = toolName ? this.toolInvocationRegistry.getFunction(toolName) : undefined;
+        return getToolArgumentsLabel(args, toolRequest) ?? '\u2026';
     }
 
     protected showArgsTooltip(response: ToolCallChatResponseContent, target: HTMLElement | undefined): void {

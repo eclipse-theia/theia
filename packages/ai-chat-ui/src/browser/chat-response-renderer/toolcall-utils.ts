@@ -15,22 +15,20 @@
 // *****************************************************************************
 
 import { MarkdownStringImpl } from '@theia/core/lib/common/markdown-rendering/markdown-string';
-import { mayBeCompleteJson } from '../../common/toolcall-utils.js';
 
-export { extractJsonStringField } from '../../common/toolcall-utils.js';
+export {
+    /** @deprecated since 1.79.0, import from `@theia/ai-chat/lib/common/toolcall-utils` instead. */
+    condenseArguments,
+    /** @deprecated since 1.79.0, import from `@theia/ai-chat/lib/common/toolcall-utils` instead. */
+    extractJsonStringField
+} from '@theia/ai-chat/lib/common/toolcall-utils';
 
 const SHORT_STRING_THRESHOLD = 50;
-const MAX_CONDENSED_LENGTH = 80;
-const MAX_CONDENSED_VALUE_LENGTH = 30;
 
 // --- Helpers ---
 
 function escapeInline(value: string): string {
     return value.replace(/`/g, '\\`');
-}
-
-function truncateString(value: string, maxLength: number): string {
-    return value.length > maxLength ? value.substring(0, maxLength) + '\u2026' : value;
 }
 
 function isShortString(value: string): boolean {
@@ -163,48 +161,4 @@ export function formatArgsForTooltip(args: string): MarkdownStringImpl {
     const entries = Object.entries(parsed);
     formatEntries(entries, md, '---\n\n');
     return md;
-}
-
-export function condenseArguments(args: string): string | undefined {
-    if (!args || !args.trim() || args.trim() === '{}') {
-        return undefined;
-    }
-    if (!mayBeCompleteJson(args)) {
-        // still streaming: parsing could only fail, so show the raw text right away
-        return truncateString(args, MAX_CONDENSED_LENGTH);
-    }
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(args);
-    } catch {
-        return truncateString(args, MAX_CONDENSED_LENGTH);
-    }
-    if (!isRecord(parsed)) {
-        const str = JSON.stringify(parsed);
-        return truncateString(str, MAX_CONDENSED_LENGTH);
-    }
-    const entries = Object.entries(parsed);
-    if (entries.length === 0) {
-        return undefined;
-    }
-    const formatVal = (value: unknown): string => {
-        if (typeof value === 'string') {
-            return truncateString(value, MAX_CONDENSED_VALUE_LENGTH);
-        } else if (Array.isArray(value)) {
-            // Primitive arrays render inline (e.g. {"queries": ["foo"]} as `foo`) so simple
-            // single-array args carry useful information instead of a bare ellipsis.
-            if (value.every(v => typeof v !== 'object' || v === undefined)) {
-                return value.map(v => typeof v === 'string' ? v : String(v)).join(', ');
-            }
-            return '[\u2026]';
-        } else if (typeof value === 'object' && !!value) {
-            return '{\u2026}';
-        }
-        return String(value);
-    };
-    if (entries.length === 1) {
-        return truncateString(formatVal(entries[0][1]), MAX_CONDENSED_LENGTH);
-    }
-    const joined = entries.map(([key, value]) => `${key}: ${formatVal(value)}`).join(', ');
-    return truncateString(joined, MAX_CONDENSED_LENGTH);
 }
