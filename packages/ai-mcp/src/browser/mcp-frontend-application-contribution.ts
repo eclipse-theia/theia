@@ -171,9 +171,13 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
         }
         const startedServers = await this.frontendMCPService.getStartedServers();
         for (const name of this.blockedUntrustedServers) {
-            const serverDesc = await this.getServerDescriptionForAutostart(name);
-            if (serverDesc && this.isAutostartEnabled(serverDesc) && !startedServers.includes(name)) {
-                await this.attemptSilentStartOrPromptForOAuth(name, serverDesc);
+            try {
+                const serverDesc = await this.getServerDescriptionForAutostart(name);
+                if (serverDesc && this.isAutostartEnabled(serverDesc) && !startedServers.includes(name)) {
+                    await this.attemptSilentStartOrPromptForOAuth(name, serverDesc);
+                }
+            } catch (error) {
+                this.logger.error(`Failed to autostart MCP server "${name}"`, error);
             }
         }
         this.blockedUntrustedServers.clear();

@@ -640,6 +640,29 @@ describe('McpFrontendApplicationContribution workspace-trust handlers', () => {
             expect(contribution.refreshCalls).to.equal(1);
         });
 
+        it('continues after a blocked server fails and clears the blocked status', async () => {
+            const started: string[] = [];
+            const contribution = createContribution({
+                prevServers: [
+                    { name: 'failing', command: 'node', autostart: true },
+                    { name: 'working', command: 'node', autostart: true }
+                ],
+                blockedServers: ['failing', 'working'],
+                onStart: name => {
+                    if (name === 'failing') {
+                        throw new Error('start failed');
+                    }
+                    started.push(name);
+                }
+            });
+
+            await contribution.testStartPreviouslyBlockedServers();
+
+            expect(started).to.deep.equal(['working']);
+            expect(contribution.getBlockedServers()).to.deep.equal([]);
+            expect(contribution.refreshCalls).to.equal(1);
+        });
+
         it('does not restart blocked servers whose autostart was disabled in the meantime', async () => {
             const started: string[] = [];
             const contribution = createContribution({
