@@ -27,7 +27,10 @@ import { nls } from '@theia/core';
 import { codicon } from '@theia/core/lib/browser';
 import { OPEN_AI_CONFIG_VIEW } from '../ai-configuration-view-contribution.js';
 import * as React from '@theia/core/shared/react';
-import { AiConfigurationItemDetailHeader } from '@theia/ai-core-ui/lib/browser/ai-configuration/components/ai-configuration-primitives';
+import {
+    AiConfigurationIconButton,
+    AiConfigurationItemDetailHeader
+} from '@theia/ai-core-ui/lib/browser/ai-configuration/components/ai-configuration-primitives';
 import { AiConfigurationItemRow, AiConfigurationRowTag } from '@theia/ai-core-ui/lib/browser/ai-configuration/components/ai-configuration-item-row';
 import { AiConfigurationItemStatus } from '@theia/ai-core-ui/lib/browser/ai-configuration/ai-configuration-category';
 import { AiToggleSwitch } from '@theia/ai-core-ui/lib/browser/ai-configuration/components/ai-configuration-controls';
@@ -55,6 +58,8 @@ export interface AgentDetailViewProps {
     readonly onOpenPromptSnippet: (fragmentId: string) => void;
     /** Reveals a tool on the Tools page, where its confirmation mode is set. */
     readonly onOpenTool: (toolName: string) => void;
+    /** Opens the agent file (`agent.md`) of a custom agent; omitted for other agents, which have none. */
+    readonly onOpenAgentFile?: () => void;
 }
 
 /**
@@ -64,7 +69,7 @@ export interface AgentDetailViewProps {
  * settings), reloading whenever {@link AgentDetailViewProps.revision} changes.
  */
 export const AgentDetailView: React.FC<AgentDetailViewProps> = ({
-    agent, tags, services, languageModels, languageModelAliases, revision, onOpenPromptSnippet, onOpenTool
+    agent, tags, services, languageModels, languageModelAliases, revision, onOpenPromptSnippet, onOpenTool, onOpenAgentFile
 }) => {
     const { agentService, aiSettingsService, variableService, promptService, languageModelRegistry, toolInvocationRegistry, commandService, settingsRowService } = services;
     const [state, setState] = React.useState<AgentDetailState | undefined>(undefined);
@@ -109,13 +114,20 @@ export const AgentDetailView: React.FC<AgentDetailViewProps> = ({
         iconClass={getAgentIconClass(agent)}
         subtitle={nls.localizeByDefault('Id: {0}', agent.id)}
         tags={tags}
-        actions={<AgentDetailToggles
-            enabled={enabled}
-            showInChat={state?.showInChat ?? true}
-            showInChatVisible={isChatAgent(agent)}
-            onToggleEnabled={toggleEnabled}
-            onToggleShowInChat={toggleShowInChat}
-        />}
+        actions={<>
+            {onOpenAgentFile && <AiConfigurationIconButton
+                iconClass={codicon('go-to-file')}
+                title={nls.localize('theia/ai/ide/agentConfiguration/openAgentFile', 'Open agent.md')}
+                onClick={onOpenAgentFile}
+            />}
+            <AgentDetailToggles
+                enabled={enabled}
+                showInChat={state?.showInChat ?? true}
+                showInChatVisible={isChatAgent(agent)}
+                onToggleEnabled={toggleEnabled}
+                onToggleShowInChat={toggleShowInChat}
+            />
+        </>}
     />;
 
     if (!state) {

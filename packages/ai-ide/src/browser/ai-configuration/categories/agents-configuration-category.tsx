@@ -33,7 +33,7 @@ import {
 import { AGENT_SETTINGS_PREF } from '@theia/ai-core/lib/common/agent-preferences';
 import { LanguageModelAlias, LanguageModelAliasRegistry } from '@theia/ai-core/lib/common/language-model-alias';
 import { DEFAULT_CHAT_AGENT_PREF } from '@theia/ai-chat/lib/common/ai-chat-preferences';
-import { ChatAgentService, isChatAgent } from '@theia/ai-chat/lib/common';
+import { ChatAgentService, CustomChatAgent, isChatAgent } from '@theia/ai-chat/lib/common';
 import { GenericCapabilitiesService } from '@theia/ai-chat-ui/lib/browser/generic-capabilities-service';
 import { ChatCapabilitiesService } from '@theia/ai-chat-ui/lib/browser/chat-capabilities-service';
 import { CommandService, DisposableCollection, Emitter, Event, ILogger, MessageService, nls, PreferenceService, URI } from '@theia/core';
@@ -345,7 +345,16 @@ export class AgentsConfigurationCategory extends CollectionCategoryRenderer impl
             revision={this.revision}
             onOpenPromptSnippet={fragmentId => ctx.navigate(PromptSnippetsConfiguration.selectionFor(fragmentId))}
             onOpenTool={toolName => ctx.navigate(AiConfigurationTools.selectionFor(toolName))}
+            onOpenAgentFile={agent instanceof CustomChatAgent ? () => this.openCustomAgentFile(agent.id) : undefined}
         />;
+    }
+
+    protected async openCustomAgentFile(agentId: string): Promise<void> {
+        try {
+            await this.promptFragmentCustomizationService.openCustomAgentFile(agentId);
+        } catch (error) {
+            this.logger.error(`Could not open the agent file of custom agent '${agentId}'`, error);
+        }
     }
 
     protected get detailServices(): AgentDetailServices {
@@ -408,15 +417,14 @@ export class AgentsConfigurationCategory extends CollectionCategoryRenderer impl
     }
 
     /**
-     * Selects the candidate creation locations from the reported agent locations. Only `agents/`
-     * directories are considered (legacy `customAgents.yml` entries exist for discovery only). A
-     * scope is offered when it already contains an `agents/` folder; the preferred scope (the first
-     * one, i.e. `.agents`) is always kept so a fresh workspace defaults to `.agents` without
-     * surfacing empty fallback folders such as `.prompts`.
+     * Selects the candidate creation locations from the reported `agents/` directories. A scope is
+     * offered when it already contains an `agents/` folder; the preferred scope (the first one, i.e.
+     * `.agents`) is always kept so a fresh workspace defaults to `.agents` without surfacing empty
+     * fallback folders such as a configured prompt-templates directory. Deprecated scopes (`.prompts`)
+     * are never reported as locations.
      */
     protected selectAgentScopeOptions(locations: CustomAgentsLocation[]): CustomAgentScopeOption[] {
         return locations
-            .filter(location => location.kind === 'agents-dir')
             .filter((location, index) => index === 0 || location.exists)
             .map(location => ({ scopeDir: location.uri.parent, agentsDir: location.uri }));
     }
