@@ -166,7 +166,38 @@ describe('ChatGPT authentication modes', () => {
         }
     });
 
-    it('defaults to the released Codex authorize, exchange and callback protocol', async () => {
+    for (const mode of ['oss', 'codex'] as const) {
+        it(`waits for the initial ${mode} preference before answering startup auth queries`, async () => {
+            if (mode === 'oss') {
+                secrets.set(OSS_FILE, OSS_SESSION);
+            } else {
+                secrets.set(CODEX_FILE, codexSession());
+            }
+            const events: boolean[] = [];
+            router.addClient({ onAuthStateChanged: state => events.push(state.isAuthenticated) });
+            const auth = createRemoteAuthService(router);
+            const read = sinon.spy(container.get<OAuthCredentialFileStore>(OAuthCredentialFileStore), 'read');
+            const commands = auth.getAuthState();
+            const statusBar = auth.getAuthState();
+            await flush();
+            expect(read.called).to.equal(false);
+
+            await router.setAuthenticationMode(mode);
+            const state = await commands;
+            expect(state).to.include({ isAuthenticated: true, canUseChatGptPlan: true });
+            expect(await statusBar).to.deep.equal(state);
+            await router.setAuthenticationMode(mode);
+            expect(await router.getCredentials()).to.include({ authenticationMode: mode });
+            expect(events).to.deep.equal([]);
+            expect(fetchStub.called).to.equal(false);
+            await router.setAuthenticationMode(mode === 'oss' ? 'codex' : 'oss');
+            expect(events).to.deep.equal([false]);
+            expect((await auth.getAuthState()).isAuthenticated).to.equal(false);
+        });
+    }
+
+    it('uses the released Codex authorize, exchange and callback protocol when selected', async () => {
+        await router.setAuthenticationMode('codex');
         const login = await router.startLogin();
         const url = new URL(login.authorizationUrl);
         expect(url.origin + url.pathname).to.equal(codex.CHATGPT_AUTHORIZE_URL);
@@ -202,9 +233,11 @@ describe('ChatGPT authentication modes', () => {
         expect(await router.getCredentials(old.clientId, old.sessionId)).to.equal(undefined);
     });
 
-    it('retains the official OSS bootstrap and loopback protocol when selected', async () => {
+    it('uses the OSS bootstrap and loopback protocol even when login starts before mode selection', async () => {
+        const starting = router.startLogin();
+        await flush();
         await router.setAuthenticationMode('oss');
-        const login = await router.startLogin();
+        const login = await starting;
         const url = new URL(login.authorizationUrl);
         expect(url.pathname).to.equal('/api/accounts/authorize');
         expect(url.searchParams.get('client_id')).to.equal('dynamic_agent_client');
@@ -215,6 +248,7 @@ describe('ChatGPT authentication modes', () => {
 
     it('does not restore Codex credentials after signout and restart', async () => {
         secrets.set(CODEX_FILE, codexSession());
+        await router.setAuthenticationMode('codex');
         await router.getCredentials();
         await router.signOut();
         container.rebind(ChatGptCodexAuthService).to(TestCodexService).inSingletonScope();
@@ -225,6 +259,7 @@ describe('ChatGPT authentication modes', () => {
 
     it('refreshes Codex credentials only at the Codex token endpoint and keeps the account', async () => {
         secrets.set(CODEX_FILE, codexSession(Date.now() - 1));
+        await router.setAuthenticationMode('codex');
         fetchStub.resolves(grant({ access_token: 'opaque-refreshed-token' }));
         expect(await router.getCredentials()).to.include({ accessToken: 'opaque-refreshed-token', accountId: 'codex-account' });
         expect(fetchStub.firstCall.args[0]).to.equal(codex.CHATGPT_TOKEN_URL);
@@ -236,23 +271,25 @@ describe('ChatGPT authentication modes', () => {
 
     it('disconnects only Codex on a spent refresh token', async () => {
         secrets.set(CODEX_FILE, codexSession(Date.now() - 1));
+        await router.setAuthenticationMode('codex');
         await router.getAuthState();
         secrets.set(OSS_FILE, OSS_SESSION);
         fetchStub.resolves(grant({ error: 'invalid_grant' }, 400));
         await rejects(router.getCredentials());
         expect((await router.getAuthState()).isAuthenticated).to.equal(false);
-        await router.setAuthenticationMode('oss');
-        expect(await router.getCredentials()).to.include({ accessToken: 'oss-token' });
+        expect(secrets.get(OSS_FILE)).to.equal(OSS_SESSION);
     });
 
     it('preserves Codex credentials on temporary refresh failures', async () => {
         secrets.set(CODEX_FILE, codexSession(Date.now() - 1));
+        await router.setAuthenticationMode('codex');
         fetchStub.resolves(grant({ error: 'invalid_client' }, 429));
         await rejects(router.getCredentials());
         expect((await router.getAuthState()).isAuthenticated).to.equal(true);
     });
 
     it('cancels an in-flight login exchange without publishing or persisting it on a mode switch', async () => {
+        await router.setAuthenticationMode('codex');
         const response = new Deferred<Response>();
         fetchStub.returns(response.promise);
         const login = await router.startLogin();
@@ -268,6 +305,7 @@ describe('ChatGPT authentication modes', () => {
     });
 
     it('rolls back a tentative login write when the mode changes during persistence', async () => {
+        await router.setAuthenticationMode('codex');
         const login = await router.startLogin();
         const writing = new Deferred<void>();
         const finish = new Deferred<void>();
@@ -287,6 +325,7 @@ describe('ChatGPT authentication modes', () => {
 
     it('discards inactive refresh rotation after a mode switch and does not restore it', async () => {
         secrets.set(CODEX_FILE, codexSession(Date.now() - 1));
+        await router.setAuthenticationMode('codex');
         const response = new Deferred<Response>();
         fetchStub.returns(response.promise);
         const credentials = router.getCredentials();
@@ -302,6 +341,7 @@ describe('ChatGPT authentication modes', () => {
 
     it('rejects replacing a signed-in Codex account until explicit logout', async () => {
         secrets.set(CODEX_FILE, codexSession());
+        await router.setAuthenticationMode('codex');
         await router.getCredentials();
         await rejects(router.startLogin());
         await router.signOut();
@@ -338,6 +378,7 @@ describe('ChatGPT authentication modes', () => {
     });
 
     it('waits for an old-mode load and durable logout before allowing a new-mode login', async () => {
+        await router.setAuthenticationMode('codex');
         const reading = new Deferred<string | undefined>();
         const credentialFiles = container.get<OAuthCredentialFileStore>(OAuthCredentialFileStore);
         const readFile = sinon.stub(credentialFiles, 'read').callsFake(async (file: string) => secrets.get(file));
@@ -360,6 +401,7 @@ describe('ChatGPT authentication modes', () => {
     });
 
     it('serializes logout before a concurrent replacement login', async () => {
+        await router.setAuthenticationMode('codex');
         secrets.set(CODEX_FILE, codexSession());
         const old = (await router.getCredentials())!;
         const writing = new Deferred<void>();
@@ -384,6 +426,7 @@ describe('ChatGPT authentication modes', () => {
 
     it('blocks new-mode login and credentials if the former mode cannot durably sign out', async () => {
         secrets.set(CODEX_FILE, codexSession());
+        await router.setAuthenticationMode('codex');
         await router.getCredentials();
         writeFile.rejects(new Error('local persistence failure'));
         await rejects(router.setAuthenticationMode('oss'));
@@ -395,6 +438,7 @@ describe('ChatGPT authentication modes', () => {
     for (const action of ['signout', 'mode-change']) {
         it(`retries a failed ${action} before allowing another login`, async () => {
             secrets.set(CODEX_FILE, codexSession());
+            await router.setAuthenticationMode('codex');
             await router.getCredentials();
             writeFile.rejects(new Error('local persistence failure'));
             await rejects(action === 'signout' ? router.signOut() : router.setAuthenticationMode('oss'));
@@ -413,6 +457,7 @@ describe('ChatGPT authentication modes', () => {
 
     it('retries a failed previous-mode logout even when changing modes again', async () => {
         secrets.set(CODEX_FILE, codexSession());
+        await router.setAuthenticationMode('codex');
         await router.getCredentials();
         writeFile.rejects(new Error('local persistence failure'));
         await rejects(router.setAuthenticationMode('oss'));
@@ -439,12 +484,10 @@ describe('ChatGPT authentication modes', () => {
             codexService = container.get(ChatGptCodexAuthService) as TestCodexService;
             router = container.get(ChatGptAuthServiceRouter);
             writeFile.callsFake(async (file: string, value: string) => { secrets.set(file, value); });
-            if (prepare === 'mode-selection') {
-                await router.setAuthenticationMode('codex');
-                expect(JSON.parse(secrets.get(OSS_FILE)!)).to.deep.equal({ version: 1 });
-            }
-            const login = await router.startLogin();
+            const earlyLogin = prepare === 'login' ? router.startLogin() : undefined;
+            await router.setAuthenticationMode('codex');
             expect(JSON.parse(secrets.get(OSS_FILE)!)).to.deep.equal({ version: 1 });
+            const login = await (earlyLogin ?? router.startLogin());
             expect(await router.completeLogin('new-code', login.loginId)).to.equal(true);
             expect(await router.getCredentials()).to.include({ authenticationMode: 'codex' });
             await router.setAuthenticationMode('oss');
@@ -454,6 +497,7 @@ describe('ChatGPT authentication modes', () => {
     }
 
     it('cancels only the old login when its delayed startup outlives a mode switch', async () => {
+        await router.setAuthenticationMode('codex');
         const startup = new Deferred<http.Server | undefined>();
         const listener = sinon.stub(codexService as unknown as { startCallbackServer(): Promise<http.Server | undefined> }, 'startCallbackServer');
         listener.returns(startup.promise);
