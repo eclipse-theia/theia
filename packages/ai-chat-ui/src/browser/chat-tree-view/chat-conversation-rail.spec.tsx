@@ -23,7 +23,8 @@ import { Emitter } from '@theia/core/lib/common/event';
 import { flushSync } from '@theia/core/shared/react-dom';
 import { createRoot, Root } from '@theia/core/shared/react-dom/client';
 import { ChatConversationRail, getNextMarkerIndex } from './chat-conversation-rail.js';
-import { ChatConversationRailMarker } from './chat-conversation-rail-service.js';
+import { HoverRequest, HoverService } from '@theia/core/lib/browser/hover-service';
+import { ChatConversationRailMarker, ChatConversationRailPreview } from './chat-conversation-rail-service.js';
 
 disableJSDOM();
 
@@ -40,10 +41,19 @@ describe('ChatConversationRail', () => {
     let activeRequestIds: ReadonlySet<string>;
     let onDidChangeActiveRequestIdsEmitter: Emitter<void>;
     let revealed: ChatConversationRailMarker[];
+    let previews: Map<string, ChatConversationRailPreview>;
+    let hoverRequests: HoverRequest[];
+    let hoverCancelCount: number;
+    const hoverService = {
+        requestHover: (request: HoverRequest) => hoverRequests.push(request),
+        cancelHover: () => hoverCancelCount++
+    } as unknown as HoverService;
 
     const render = (): void => flushSync(() => root.render(<ChatConversationRail
         markers={markers}
         onReveal={marker => revealed.push(marker)}
+        getPreview={marker => previews.get(marker.id)}
+        hoverService={hoverService}
         getActiveRequestIds={() => activeRequestIds}
         onDidChangeActiveRequestIds={onDidChangeActiveRequestIdsEmitter.event}
     />));
@@ -67,6 +77,9 @@ describe('ChatConversationRail', () => {
         activeRequestIds = new Set();
         onDidChangeActiveRequestIdsEmitter = new Emitter<void>();
         revealed = [];
+        previews = new Map();
+        hoverRequests = [];
+        hoverCancelCount = 0;
     });
 
     afterEach(() => {
@@ -113,6 +126,49 @@ describe('ChatConversationRail', () => {
         flushSync(() => buttons[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
         expect(document.activeElement).to.equal(buttons[1]);
         expect(getTabStopIds()).to.deep.equal(['a-response:0']);
+    });
+
+    it('names the markers by the position of their request', () => {
+        render();
+        expect(getButtons().map(button => button.getAttribute('aria-label'))).to.deep.equal(['Go to request 1', 'Go to error of request 1', 'Go to request 2']);
+    });
+
+    it('shows the preview of a marker next to it when the mouse enters', () => {
+        previews.set('b', { title: 'fix the tests', detail: 'Coder' });
+        render();
+        const button = getButtons()[2];
+        // React listens for `mouseover` to detect that the mouse entered an element.
+        flushSync(() => button.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+        expect(hoverRequests).to.have.length(1);
+        expect(hoverRequests[0].target).to.equal(button);
+        expect(hoverRequests[0].position).to.equal('left');
+        const content = hoverRequests[0].content as HTMLElement;
+        expect(Array.from(content.children).map(child => child.textContent)).to.deep.equal(['fix the tests', 'Coder']);
+    });
+
+    it('shows the text of a preview as it is', () => {
+        previews.set('a', { title: '<img src=x onerror=alert(1)> **bold**' });
+        render();
+        flushSync(() => getButtons()[0].dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+        const content = hoverRequests[0].content as HTMLElement;
+        expect(content.querySelectorAll('img')).to.have.length(0);
+        expect(content.textContent).to.equal('<img src=x onerror=alert(1)> **bold**');
+    });
+
+    it('shows no hover for a marker without preview', () => {
+        render();
+        flushSync(() => getButtons()[0].dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+        expect(hoverRequests).to.deep.equal([]);
+    });
+
+    it('shows the preview without delay when a marker gets the focus of the keyboard, and hides it on blur', () => {
+        previews.set('a', { title: 'first' });
+        render();
+        const button = getButtons()[0];
+        flushSync(() => button.focus());
+        expect(hoverRequests.map(request => request.skipHoverDelay)).to.deep.equal([true]);
+        flushSync(() => button.blur());
+        expect(hoverCancelCount).to.equal(1);
     });
 
     describe('getNextMarkerIndex', () => {

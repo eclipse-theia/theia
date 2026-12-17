@@ -1892,6 +1892,15 @@ details.theia-tool-confirmation-args>summary::marker {
 }
 
 /* Markers other than requests show a codicon in place of the dot. */
+.theia-ChatConversationRail-preview {
+  max-width: 320px;
+}
+
+.theia-ChatConversationRail-preview-detail {
+  margin-top: 2px;
+  color: var(--theia-descriptionForeground);
+}
+
 .theia-ChatConversationRail-icon {
   position: relative;
   font-size: 12px !important;

@@ -59,5 +59,37 @@ describe('ShellExecutionRailContribution', () => {
 
     it('leaves other parts of a response to the rail', () => {
         expect(contribution.getContentKind(new MarkdownChatResponseContentImpl('text'))).to.equal(undefined);
+        expect(contribution.getContentPreview(new MarkdownChatResponseContentImpl('text'))).to.equal(undefined);
+    });
+
+    describe('getContentPreview', () => {
+
+        const createShellCall = (result?: ToolCallResult, finished = true): ToolCallChatResponseContentImpl =>
+            new ToolCallChatResponseContentImpl('tool-call', 'shellExecute', '{"command":"npm test","cwd":"/workspace"}', finished, result);
+
+        it('shows the command and the exit code of a shell command that failed', () => {
+            expect(contribution.getContentPreview(createShellCall(failed))).to.deep.equal({ title: 'npm test', detail: 'Exit code 1' });
+        });
+
+        it('shows the error of a shell command that failed without an exit code', () => {
+            const result: ShellExecutionToolResult = { success: false, exitCode: undefined, output: '', error: 'timed out', duration: 12 };
+            expect(contribution.getContentPreview(createShellCall(result))).to.deep.equal({ title: 'npm test', detail: 'timed out' });
+        });
+
+        it('shows only the command of a shell command that succeeded, was canceled or did not run yet', () => {
+            expect(contribution.getContentPreview(createShellCall(succeeded))).to.deep.equal({ title: 'npm test' });
+            expect(contribution.getContentPreview(createShellCall(canceled))).to.deep.equal({ title: 'npm test' });
+            expect(contribution.getContentPreview(createShellCall(undefined, false))).to.deep.equal({ title: 'npm test' });
+        });
+
+        it('leaves a tool call of another tool to the rail, also if it has a command', () => {
+            const other = new ToolCallChatResponseContentImpl('tool-call', 'runTask', '{"command":"build"}', true, 'done');
+            expect(contribution.getContentPreview(other)).to.equal(undefined);
+        });
+
+        it('leaves a shell command to the rail while its arguments are incomplete', () => {
+            const streaming = new ToolCallChatResponseContentImpl('tool-call', 'shellExecute', '{"comm', false);
+            expect(contribution.getContentPreview(streaming)).to.equal(undefined);
+        });
     });
 });

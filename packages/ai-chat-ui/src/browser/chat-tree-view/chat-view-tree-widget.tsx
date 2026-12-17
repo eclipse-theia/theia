@@ -74,7 +74,7 @@ import { AIChatTreeInputFactory, type AIChatTreeInputWidget } from './chat-view-
 import { PromptVariantBadge } from './prompt-variant-badge.js';
 import { ModelBadge } from './model-badge.js';
 import { ChatConversationRail } from './chat-conversation-rail.js';
-import { ChatConversationRailMarker, ChatConversationRailService } from './chat-conversation-rail-service.js';
+import { ChatConversationRailMarker, ChatConversationRailPreview, ChatConversationRailService } from './chat-conversation-rail-service.js';
 import { CHAT_VIEW_CONVERSATION_OVERVIEW_ENABLED, ChatViewPreferences } from '../chat-view-preferences.js';
 
 // TODO Instead of directly operating on the ChatRequestModel we could use an intermediate view model
@@ -177,6 +177,8 @@ export class ChatViewTreeWidget extends TreeWidget {
     protected readonly chatViewPreferences: ChatViewPreferences;
 
     protected railMarkers: ChatConversationRailMarker[] = [];
+    /** The conversation the markers of the rail were computed for. */
+    protected railChatModel: ChatModel | undefined;
 
     protected readonly onDidSubmitEditEmitter = new Emitter<ChatRequest>();
     onDidSubmitEdit = this.onDidSubmitEditEmitter.event;
@@ -353,6 +355,9 @@ export class ChatViewTreeWidget extends TreeWidget {
     }
 
     protected getActiveRailRequestIds = (): ReadonlySet<string> => this.activeRailRequestIds;
+
+    protected getRailMarkerPreview = (marker: ChatConversationRailMarker): ChatConversationRailPreview | undefined =>
+        this.railChatModel && this.chatConversationRailService.getPreview(this.railChatModel, marker);
 
     /** The number of markers that fit into the rail at their minimum spacing, which the CSS defines. */
     protected getRailCapacity(): number {
@@ -534,6 +539,8 @@ export class ChatViewTreeWidget extends TreeWidget {
                 && <ChatConversationRail
                     markers={markers}
                     onReveal={this.revealRailMarker}
+                    getPreview={this.getRailMarkerPreview}
+                    hoverService={this.hoverService}
                     getActiveRequestIds={this.getActiveRailRequestIds}
                     onDidChangeActiveRequestIds={this.onDidChangeActiveRailRequestIdsEmitter.event}
                 />}
@@ -719,6 +726,7 @@ export class ChatViewTreeWidget extends TreeWidget {
                 nodes.push(this.mapResponseToNode(request.response));
             });
             this.model.root.children = nodes;
+            this.railChatModel = chatModel;
             this.railMarkers = this.chatConversationRailService.getMarkers(chatModel);
             this.model.refresh();
         }
