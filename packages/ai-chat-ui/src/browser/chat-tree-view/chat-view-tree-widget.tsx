@@ -120,8 +120,6 @@ export class ChatViewTreeWidget extends TreeWidget {
     static readonly CONTEXT_MENU = ['chat-tree-context-menu'];
     /** How long typing in the find bar must pause before a match in a collapsed message expands it. */
     protected static readonly FIND_EXPAND_DELAY_MS = 300;
-    /** The conversation rail is only shown for conversations with at least this many requests. */
-    protected static readonly RAIL_MIN_REQUESTS = 5;
     /** Content is rendered a few frames after its row was expanded or mounted: wait at most about half a second at 60 Hz. */
     protected static readonly REVEAL_MAX_FRAMES = 30;
 
@@ -527,8 +525,7 @@ export class ChatViewTreeWidget extends TreeWidget {
         const markers = this.chatConversationRailService.fitMarkers(this.railMarkers, this.getRailCapacity());
 
         const hasMessages = CompositeTreeNode.is(model.root) && model.root.children?.length > 0;
-        const requestCount = this.railMarkers.filter(marker => marker.kind === 'request').length;
-        const showRail = hasMessages && requestCount >= ChatViewTreeWidget.RAIL_MIN_REQUESTS && this.conversationCanScroll
+        const showRail = hasMessages && this.conversationCanScroll
             && this.chatViewPreferences[CHAT_VIEW_CONVERSATION_OVERVIEW_ENABLED];
 
         return <React.Fragment>
