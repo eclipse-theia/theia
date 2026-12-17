@@ -22,7 +22,9 @@ import { DisposableCollection } from '@theia/core/lib/common/disposable';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
 import { WorkspaceFilePreferenceProviderFactory, WorkspaceFilePreferenceProvider } from './workspace-file-preference-provider.js';
 import { Deferred } from '@theia/core/lib/common/promise-util';
-import { Emitter, Event, PreferenceProvider, PreferenceProviderDataChanges, PreferenceProviderProvider, PreferenceScope } from '@theia/core';
+import {
+    Emitter, Event, PreferenceLanguageOverrideService, PreferenceProvider, PreferenceProviderDataChanges, PreferenceProviderProvider, PreferenceScope
+} from '@theia/core';
 import { JSONObject, JSONValue } from '@theia/core/shared/@lumino/coreutils';
 
 @injectable()
@@ -37,6 +39,9 @@ export class WorkspacePreferenceProvider implements PreferenceProvider {
     @inject(PreferenceProviderProvider)
     protected readonly preferenceProviderProvider: PreferenceProviderProvider;
 
+    @inject(PreferenceLanguageOverrideService)
+    protected readonly preferenceOverrideService: PreferenceLanguageOverrideService;
+
     protected readonly onDidPreferencesChangedEmitter = new Emitter<PreferenceProviderDataChanges>();
     readonly onDidPreferencesChanged: Event<PreferenceProviderDataChanges> = this.onDidPreferencesChangedEmitter.event;
 
@@ -50,6 +55,8 @@ export class WorkspacePreferenceProvider implements PreferenceProvider {
     @postConstruct()
     protected init(): void {
         this.workspaceService.ready.then(() => {
+            // Subscribed only once the roots are computed: a workspace file delegate carries them as the domain of its change events.
+            this.disposables.push(this.workspaceService.onWorkspaceLocationChanged(() => this.ensureDelegateUpToDate()));
             // If there is no workspace after the workspace service is initialized, then no more work is needed for this provider to be ready.
             // If there is a workspace, then we wait for the new delegate to be ready before declaring this provider ready.
             if (!this.workspaceService.workspace) {
@@ -78,6 +85,8 @@ export class WorkspacePreferenceProvider implements PreferenceProvider {
     }
 
     protected _delegate: PreferenceProvider | undefined;
+    /** The values of replaced workspace file delegates, until a current delegate is ready to be compared with them. */
+    protected replacedFileValues: { values: JSONObject, domain: string[] } | undefined;
     protected get delegate(): PreferenceProvider | undefined {
         return this._delegate;
     }
@@ -85,14 +94,28 @@ export class WorkspacePreferenceProvider implements PreferenceProvider {
     protected ensureDelegateUpToDate(): void {
         const delegate = this.createDelegate();
         if (this._delegate !== delegate) {
+            // A folder delegate reports its own values, so only a workspace file delegate's values need reporting here.
+            if (this._delegate instanceof WorkspaceFilePreferenceProvider) {
+                this.replacedFileValues = {
+                    values: { ...this.replacedFileValues?.values, ...this._delegate.getPreferences() },
+                    domain: this._delegate.getDomain()
+                };
+            }
             this.toDisposeOnEnsureDelegateUpToDate.dispose();
             this.disposables.push(this.toDisposeOnEnsureDelegateUpToDate);
 
             this._delegate = delegate;
 
             if (delegate) {
-                // If this provider has not yet declared itself ready, it should do so when the new delegate is ready.
-                delegate.ready.then(() => this._ready.resolve(), () => { });
+                delegate.ready.then(() => {
+                    // If this provider has not yet declared itself ready, it should do so when the new delegate is ready.
+                    this._ready.resolve();
+                    if (this._delegate === delegate && this.replacedFileValues) {
+                        const { values, domain } = this.replacedFileValues;
+                        this.replacedFileValues = undefined;
+                        this.fireRemovedValues(values, this.getPreferences(), domain);
+                    }
+                }, () => { });
             }
 
             if (delegate instanceof WorkspaceFilePreferenceProvider) {
@@ -101,6 +124,22 @@ export class WorkspacePreferenceProvider implements PreferenceProvider {
                     delegate.onDidPreferencesChanged(changes => this.onDidPreferencesChangedEmitter.fire(changes))
                 ]);
             }
+        }
+    }
+
+    /**
+     * Reports the values of a replaced delegate that the current one lacks as removed: a replaced delegate is disposed with its listener, so it reports nothing.
+     */
+    protected fireRemovedValues(previous: JSONObject, current: JSONObject, domain: string[]): void {
+        const changes: PreferenceProviderDataChanges = [];
+        for (const [key, oldValue] of Object.entries(previous)) {
+            if (current[key] === undefined) {
+                const { preferenceName, overrideIdentifier } = this.preferenceOverrideService.parseOverridePreferenceName(key);
+                changes.push({ preferenceName, overrideIdentifier, oldValue, newValue: undefined, scope: PreferenceScope.Workspace, domain });
+            }
+        }
+        if (changes.length) {
+            this.onDidPreferencesChangedEmitter.fire(changes);
         }
     }
 

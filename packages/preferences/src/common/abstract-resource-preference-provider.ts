@@ -59,7 +59,6 @@ export interface PreferenceStorage extends Disposable {
 export const PreferenceStorageFactory = Symbol('PreferenceStorageFactory');
 export type PreferenceStorageFactory = (uri: URI, scope: PreferenceScope) => PreferenceStorage;
 
-const OVERRIDDEN_PREFERENCE_PATTERN = /^((?:\[[^\]]+\])+)\.(.+)$/;
 @injectable()
 export abstract class AbstractResourcePreferenceProvider extends PreferenceProviderImpl {
     protected preferenceStorage: PreferenceStorage;
@@ -263,8 +262,7 @@ export abstract class AbstractResourcePreferenceProvider extends PreferenceProvi
     }
 
     protected parsePreferenceKey(key: string): { preferenceName: string, overrideIdentifier?: string } {
-        const match = OVERRIDDEN_PREFERENCE_PATTERN.exec(key);
-        return match ? { preferenceName: match[2], overrideIdentifier: match[1].slice(1, -1) } : { preferenceName: key };
+        return this.preferenceOverrideService.parseOverridePreferenceName(key);
     }
 
     protected parse(content: string): any {
