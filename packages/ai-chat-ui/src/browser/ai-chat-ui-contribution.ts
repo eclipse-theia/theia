@@ -366,8 +366,7 @@ export class AIChatContribution extends AbstractViewContribution<ChatViewWidget>
                         return;
                     }
 
-                    // Send the same request again using the chat service, with the model and reasoning level
-                    // selected now: switching the model is a common way to get past a failed request
+                    // Retry with the model selected now: switching it is a common way to get past a failed request
                     await this.chatService.sendRequest(node.sessionId, { ...request.request, settings: undefined });
                 } catch (error) {
                     this.logger.error('Failed to retry chat message:', error);

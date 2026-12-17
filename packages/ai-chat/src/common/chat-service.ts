@@ -527,9 +527,6 @@ export class ChatServiceImpl implements ChatService {
         };
     }
 
-    /**
-     * Sends the given request to the session right away.
-     */
     protected async doSendRequest(session: ChatSessionInternal, request: ChatRequest): Promise<ChatRequestInvocation> {
         const resolutionContext: ChatSessionContext = {
             model: session.model,

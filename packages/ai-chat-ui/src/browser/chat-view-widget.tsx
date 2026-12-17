@@ -269,7 +269,6 @@ export class ChatViewWidget extends BaseWidget implements ExtractableWidget, Sta
         const sessionId = this.chatSession.id;
         // Not awaited: the request may wait in the queue for a long time
         this.chatService.enqueueRequest(sessionId, chatRequest, this.inputWidget.takePendingImageAttachments()).then(invocation => {
-            // No invocation if the request was removed from the queue
             if (invocation) {
                 this.handleRequestInvocation(invocation);
             }

@@ -1052,7 +1052,6 @@ export class AIChatInputWidget extends ReactWidget {
      */
     protected pendingImageDisposables = new Map<string, Disposable>();
 
-    /** The queue of messages waiting to be sent in the session of the current chat model. */
     protected requestQueue: ChatRequestQueue | undefined;
 
     set chatModel(chatModel: ChatModel) {
@@ -2372,7 +2371,6 @@ const ChatInput: React.FunctionComponent<ChatInputProperties> = (props: ChatInpu
     const submit = React.useCallback(function submitCallback(value: string): void {
         let effectiveValue = value;
         if ((!value || value.trim().length === 0) && props.pending) {
-            // An empty input does nothing while a request is running
             return;
         }
         if ((!value || value.trim().length === 0) && shouldUseTaskPlaceholder) {
@@ -3160,9 +3158,6 @@ interface ChatInputQueueProps {
     onResume: () => void;
 }
 
-/**
- * Shows the messages queued while a request is running.
- */
 const ChatInputQueue: React.FunctionComponent<ChatInputQueueProps> = ({ requests, paused, onRemove, onClear, onResume }) => (
     <div className='theia-ChatInput-Queue'>
         <div className='theia-ChatInput-Queue-Header'>
