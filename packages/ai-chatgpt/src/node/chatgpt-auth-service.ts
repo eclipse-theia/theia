@@ -28,6 +28,7 @@ export interface ChatGptBackendAuthSession extends ChatGptAuthService {
 
 /** Routes backend consumers to the selected authentication mode. */
 export interface ChatGptBackendAuthService extends ChatGptBackendAuthSession {
+    /** Select a mode at startup to release pending auth requests. Later mode changes sign out the previous session. */
     setAuthenticationMode(mode: ChatGptAuthenticationMode): Promise<void>;
 }
 
