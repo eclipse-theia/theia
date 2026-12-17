@@ -15,12 +15,9 @@
 // *****************************************************************************
 
 import { Disposable, Emitter, Event, generateUuid } from '@theia/core';
-import type { ChatRequest, CommonChatSessionSettings } from './chat-model.js';
-
-/**
- * The session settings a queued request is sent with.
- */
-export type QueuedChatRequestSettings = Pick<CommonChatSessionSettings, 'modelId' | 'reasoning'>;
+import { Deferred } from '@theia/core/lib/common/promise-util';
+import type { ChatRequest } from './chat-model.js';
+import type { ChatRequestInvocation } from './chat-service.js';
 
 /**
  * A chat request waiting in the queue of a chat session.
@@ -31,10 +28,13 @@ export interface QueuedChatRequest {
     readonly request: ChatRequest;
     /** The agent pinned to the session when the request was queued. */
     readonly pinnedAgentId?: string;
-    /** The model and reasoning level selected in the session when the request was queued. */
-    readonly settings?: QueuedChatRequestSettings;
     /** Resources the request needs until it is sent, e.g. pending images. Disposed once it is sent or removed. */
     readonly attachments?: Disposable;
+    /**
+     * Resolves with the invocation once the request has been sent, or with `undefined` if it was removed from the queue.
+     * Rejects if the request could not be sent.
+     */
+    readonly sent: Deferred<ChatRequestInvocation | undefined>;
 }
 
 /**
@@ -58,15 +58,18 @@ export class ChatRequestQueue implements Disposable {
         return this._paused;
     }
 
-    enqueue(request: ChatRequest, pinnedAgentId?: string, attachments?: Disposable, settings?: QueuedChatRequestSettings): QueuedChatRequest {
-        const item: QueuedChatRequest = { id: generateUuid(), request, pinnedAgentId, settings, attachments };
+    enqueue(request: ChatRequest, pinnedAgentId?: string, attachments?: Disposable): QueuedChatRequest {
+        const sent = new Deferred<ChatRequestInvocation | undefined>();
+        // Whoever queued the request may not follow it; a request that could not be sent is reported by the sender
+        sent.promise.catch(() => undefined);
+        const item: QueuedChatRequest = { id: generateUuid(), request, pinnedAgentId, attachments, sent };
         this._items.push(item);
         this.onDidChangeEmitter.fire();
         return item;
     }
 
     /**
-     * Removes the first queued request and returns it. The caller takes over its attachments.
+     * Removes the first queued request and returns it. The caller takes over its attachments and settles `sent`.
      */
     shift(): QueuedChatRequest | undefined {
         const item = this._items.shift();
@@ -80,7 +83,7 @@ export class ChatRequestQueue implements Disposable {
         const index = this._items.findIndex(item => item.id === id);
         if (index !== -1) {
             const [removed] = this._items.splice(index, 1);
-            removed.attachments?.dispose();
+            this.discard(removed);
             this.onDidChangeEmitter.fire();
         }
     }
@@ -92,7 +95,7 @@ export class ChatRequestQueue implements Disposable {
         const removed = this._items;
         this._items = [];
         this._paused = false;
-        removed.forEach(item => item.attachments?.dispose());
+        removed.forEach(item => this.discard(item));
         this.onDidChangeEmitter.fire();
     }
 
@@ -111,8 +114,13 @@ export class ChatRequestQueue implements Disposable {
     }
 
     dispose(): void {
-        this._items.forEach(item => item.attachments?.dispose());
+        this._items.forEach(item => this.discard(item));
         this._items = [];
         this.onDidChangeEmitter.dispose();
+    }
+
+    protected discard(item: QueuedChatRequest): void {
+        item.attachments?.dispose();
+        item.sent.resolve(undefined);
     }
 }

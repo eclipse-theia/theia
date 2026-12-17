@@ -39,7 +39,7 @@ import {
     MutableChatRequestModel,
     ChatSessionStatus,
 } from './chat-model.js';
-import { ChatRequestQueue, QueuedChatRequest, QueuedChatRequestSettings } from './chat-request-queue.js';
+import { ChatRequestQueue, QueuedChatRequest } from './chat-request-queue.js';
 import { ChatRequestParser } from './chat-request-parser.js';
 import { ChatSessionNamingService } from './chat-session-naming-service.js';
 import { ParsedChatRequest, ParsedChatRequestAgentPart } from './parsed-chat-request.js';
@@ -66,15 +66,6 @@ export class NoChatAgentError extends Error {
     static is(error: unknown): error is NoChatAgentError {
         return error instanceof Error && error.name === 'NoChatAgentError';
     }
-}
-
-/**
- * Fired when a queued request has been sent.
- */
-export interface QueuedChatRequestSentEvent {
-    readonly sessionId: string;
-    readonly item: QueuedChatRequest;
-    readonly invocation: ChatRequestInvocation;
 }
 
 export interface ChatRequestInvocation {
@@ -182,13 +173,10 @@ export interface ChatService {
      * Adds the request to the queue of the given session. It is sent once the session has finished
      * its current request, or right away if the session is free.
      * @param attachments resources the request needs until it is sent, e.g. pending images
+     * @returns the invocation once the request has been sent, or `undefined` if it was removed from the queue
+     * or the session does not exist. Rejects if the request could not be sent.
      */
-    enqueueRequest(sessionId: string, request: ChatRequest, attachments?: Disposable): void;
-
-    /**
-     * Fires when a queued request has been sent.
-     */
-    readonly onDidSendQueuedRequest: Event<QueuedChatRequestSentEvent>;
+    enqueueRequest(sessionId: string, request: ChatRequest, attachments?: Disposable): Promise<ChatRequestInvocation | undefined>;
 
     /**
      * Returns the queue of requests waiting to be sent in the given session.
@@ -220,9 +208,6 @@ interface ChatSessionInternal extends ChatSession {
 export class ChatServiceImpl implements ChatService {
     protected readonly onSessionEventEmitter = new Emitter<ActiveSessionChangedEvent | SessionCreatedEvent | SessionDeletedEvent | SessionRenamedEvent>();
     onSessionEvent = this.onSessionEventEmitter.event;
-
-    protected readonly onDidSendQueuedRequestEmitter = new Emitter<QueuedChatRequestSentEvent>();
-    readonly onDidSendQueuedRequest: Event<QueuedChatRequestSentEvent> = this.onDidSendQueuedRequestEmitter.event;
 
     @inject(ChatAgentService)
     protected chatAgentService: ChatAgentService;
@@ -405,21 +390,16 @@ export class ChatServiceImpl implements ChatService {
         return invocation;
     }
 
-    enqueueRequest(sessionId: string, request: ChatRequest, attachments?: Disposable): void {
+    enqueueRequest(sessionId: string, request: ChatRequest, attachments?: Disposable): Promise<ChatRequestInvocation | undefined> {
         const queue = this.requestQueues.get(sessionId);
         if (!queue) {
             attachments?.dispose();
-            return;
+            return Promise.resolve(undefined);
         }
         const session = this.getSession(sessionId);
         // Sending a new message continues a paused queue; the queued messages go first
         queue.resume();
-        const commonSettings = session?.model.settings?.commonSettings;
-        const settings: QueuedChatRequestSettings = {
-            modelId: commonSettings?.modelId,
-            reasoning: commonSettings?.reasoning && { ...commonSettings.reasoning }
-        };
-        queue.enqueue(request, session?.pinnedAgent?.id, attachments, settings);
+        return queue.enqueue(this.withCurrentSettings(session, request), session?.pinnedAgent?.id, attachments).sent.promise;
     }
 
     getRequestQueue(sessionId: string): ChatRequestQueue | undefined {
@@ -452,7 +432,7 @@ export class ChatServiceImpl implements ChatService {
 
     /**
      * Sends the next queued request of the session, if the session is free and the queue is not paused.
-     * Runs in the background and reports its own errors.
+     * Runs in the background; whoever queued the request learns the outcome from the promise of `enqueueRequest`.
      */
     protected dispatchQueuedRequests(session: ChatSessionInternal): void {
         if (this.pendingSends.has(session.id) || !this.isReadyToDispatch(session)) {
@@ -470,14 +450,12 @@ export class ChatServiceImpl implements ChatService {
             }
             // Use the agent that was pinned when the message was queued, not the one pinned by the previous request
             session.pinnedAgent = item.pinnedAgentId ? this.chatAgentService.getAgent(item.pinnedAgentId, true) : undefined;
-            this.applyQueuedSettings(session, item.settings);
             return this.doSendRequest(session, this.withSessionContext(session, item.request));
         }).then(invocation => {
-            if (item && invocation) {
-                this.onDidSendQueuedRequestEmitter.fire({ sessionId: session.id, item, invocation });
-            }
+            item?.sent.resolve(invocation);
         }, error => {
             this.logger.error('Failed to send queued chat request', error);
+            item?.sent.reject(error);
         }).finally(() => {
             if (item) {
                 // The request has been parsed and its attachments resolved
@@ -521,27 +499,21 @@ export class ChatServiceImpl implements ChatService {
     }
 
     /**
-     * Selects the model and reasoning level a request was queued with in the session, as the agent reads them from there.
-     * The other settings of the session are kept.
+     * Adds the model and reasoning level currently selected in the session to the request, unless it brings its own,
+     * so that the request is handled with them even if the selection changes before it is sent.
      */
-    protected applyQueuedSettings(session: ChatSessionInternal, settings: QueuedChatRequestSettings | undefined): void {
-        if (!settings) {
-            return;
+    protected withCurrentSettings(session: ChatSession | undefined, request: ChatRequest): ChatRequest {
+        if (request.settings || !session) {
+            return request;
         }
-        const currentSettings = session.model.settings ?? {};
-        const currentCommon = currentSettings.commonSettings ?? {};
-        if (currentCommon.modelId === settings.modelId && currentCommon.reasoning?.level === settings.reasoning?.level) {
-            return;
-        }
-        const { modelId, reasoning, ...otherCommon } = currentCommon;
-        session.model.setSettings({
-            ...currentSettings,
-            commonSettings: {
-                ...otherCommon,
-                ...(settings.modelId && { modelId: settings.modelId }),
-                ...(settings.reasoning && { reasoning: { ...settings.reasoning } })
+        const commonSettings = session.model.settings?.commonSettings;
+        return {
+            ...request,
+            settings: {
+                modelId: commonSettings?.modelId,
+                reasoning: commonSettings?.reasoning && { ...commonSettings.reasoning }
             }
-        });
+        };
     }
 
     /**

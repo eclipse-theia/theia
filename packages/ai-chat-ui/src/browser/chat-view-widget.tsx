@@ -186,7 +186,6 @@ export class ChatViewWidget extends BaseWidget implements ExtractableWidget, Sta
 
     protected initListeners(): void {
         this.toDispose.pushAll([
-            this.chatService.onDidSendQueuedRequest(event => this.handleRequestInvocation(event.invocation)),
             this.chatService.onSessionEvent(event => {
                 if (!isActiveSessionChangedEvent(event)) {
                     return;
@@ -267,7 +266,19 @@ export class ChatViewWidget extends BaseWidget implements ExtractableWidget, Sta
         }
         // Sent right away if the session is free, otherwise once it has finished. The session context is added
         // when the request is sent, so the queued request only takes over the pending images of the input.
-        this.chatService.enqueueRequest(this.chatSession.id, chatRequest, this.inputWidget.takePendingImageAttachments());
+        const sessionId = this.chatSession.id;
+        // Not awaited: the request may wait in the queue for a long time
+        this.chatService.enqueueRequest(sessionId, chatRequest, this.inputWidget.takePendingImageAttachments()).then(invocation => {
+            // No invocation if the request was removed from the queue
+            if (invocation) {
+                this.handleRequestInvocation(invocation);
+            }
+        }, () => this.reportRequestNotSent(chatRequest, sessionId));
+    }
+
+    protected reportRequestNotSent(chatRequest: ChatRequest, sessionId: string): void {
+        this.messageService.error(nls.localize('theia/ai/chat-ui/couldNotSendRequestToSession',
+            'Was not able to send request "{0}" to session {1}', chatRequest.text, sessionId));
     }
 
     protected async sendRequestNow(chatRequest: ChatRequest): Promise<void> {
@@ -285,8 +296,7 @@ export class ChatViewWidget extends BaseWidget implements ExtractableWidget, Sta
             this.inputWidget.clearPendingImageAttachments();
         }
         if (!requestProgress) {
-            this.messageService.error(nls.localize('theia/ai/chat-ui/couldNotSendRequestToSession',
-                'Was not able to send request "{0}" to session {1}', chatRequest.text, this.chatSession.id));
+            this.reportRequestNotSent(chatRequest, this.chatSession.id);
             return;
         }
         this.handleRequestInvocation(requestProgress);

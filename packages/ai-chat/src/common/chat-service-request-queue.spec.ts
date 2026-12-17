@@ -25,15 +25,13 @@ import { ChatContentDeserializerRegistry, ChatContentDeserializerRegistryImpl, D
 import { ChangeSetElementDeserializerRegistry, ChangeSetElementDeserializerRegistryImpl } from './change-set-element-deserializer.js';
 import { ChatAgent, ChatAgentLocation } from './chat-agents.js';
 import { ParsedChatRequest, ParsedChatRequestTextPart } from './parsed-chat-request.js';
-import { ChatRequest, CommonChatSessionSettings, MutableChatModel, MutableChatRequestModel } from './chat-model.js';
+import { ChatRequest, MutableChatModel, MutableChatRequestModel } from './chat-model.js';
 
 describe('ChatService request queue', () => {
     let chatService: ChatServiceImpl;
     let session: ChatSession;
     /** The requests the agent was invoked with, in order. */
     let invoked: MutableChatRequestModel[];
-    /** The common session settings at the time the agent was invoked, in order. */
-    let invokedSettings: (CommonChatSessionSettings | undefined)[];
 
     function createAgent(id: string): ChatAgent {
         return {
@@ -41,10 +39,7 @@ describe('ChatService request queue', () => {
             name: id,
             description: id,
             locations: [ChatAgentLocation.Panel],
-            invoke: async (request: MutableChatRequestModel) => {
-                invoked.push(request);
-                invokedSettings.push(request.session.settings?.commonSettings);
-            },
+            invoke: async (request: MutableChatRequestModel) => { invoked.push(request); },
             languageModelRequirements: [],
             tags: [],
             variables: [],
@@ -54,12 +49,23 @@ describe('ChatService request queue', () => {
         };
     }
 
+    /** A request with this text fails to be sent. */
+    const UNPARSABLE = 'unparsable';
+
+    function createParsedRequest(request: ChatRequest): ParsedChatRequest {
+        return {
+            request,
+            parts: [new ParsedChatRequestTextPart({ start: 0, endExclusive: request.text.length }, request.text)],
+            toolRequests: new Map(),
+            variables: []
+        };
+    }
+
     const defaultAgent = createAgent('default-agent');
     const otherAgent = createAgent('other-agent');
 
     beforeEach(() => {
         invoked = [];
-        invokedSettings = [];
         const agents = new Map([[defaultAgent.id, defaultAgent], [otherAgent.id, otherAgent]]);
         const container = new Container();
         container.bind(ChatAgentService).toConstantValue({
@@ -67,12 +73,12 @@ describe('ChatService request queue', () => {
             resolveAgent: () => defaultAgent
         } as unknown as ChatAgentService);
         container.bind(ChatRequestParser).toConstantValue({
-            parseChatRequest: async (request: ChatRequest): Promise<ParsedChatRequest> => ({
-                request,
-                parts: [new ParsedChatRequestTextPart({ start: 0, endExclusive: request.text.length }, request.text)],
-                toolRequests: new Map(),
-                variables: []
-            })
+            parseChatRequest: async (request: ChatRequest): Promise<ParsedChatRequest> => {
+                if (request.text === UNPARSABLE) {
+                    throw new Error('Cannot parse');
+                }
+                return createParsedRequest(request);
+            }
         } as unknown as ChatRequestParser);
         container.bind(AIVariableService).toConstantValue({ resolveVariable: async () => undefined } as unknown as AIVariableService);
         container.bind(ToolInvocationRegistry).toConstantValue({});
@@ -205,24 +211,72 @@ describe('ChatService request queue', () => {
 
     it('sends a queued request with the model and reasoning level selected when it was queued', async () => {
         const model = session.model as MutableChatModel;
-        model.setSettings({ temperature: 0, commonSettings: { modelId: 'model-a', reasoning: { level: 'high' }, confirmationTimeout: 5 } });
+        model.setSettings({ commonSettings: { modelId: 'model-a', reasoning: { level: 'high' } } });
         chatService.enqueueRequest(session.id, { text: 'first' });
+        model.setSettings({ commonSettings: {} });
         chatService.enqueueRequest(session.id, { text: 'second' });
-        model.setSettings({ temperature: 1, commonSettings: { confirmationTimeout: 10 } });
-        chatService.enqueueRequest(session.id, { text: 'third' });
-        // The other settings are not captured and apply as they are when the request is sent
-        model.setSettings({ temperature: 1, commonSettings: { modelId: 'model-b', confirmationTimeout: 10 } });
+        const selectedLater = { commonSettings: { modelId: 'model-b' } };
+        model.setSettings(selectedLater);
         await settle();
         invoked[0].response.complete();
         await settle();
-        invoked[1].response.complete();
+
+        expect(invoked.map(request => request.request.settings)).to.deep.equal([
+            { modelId: 'model-a', reasoning: { level: 'high' } },
+            { modelId: undefined, reasoning: undefined }
+        ]);
+        // The selection of the session is left alone
+        expect(session.model.settings).to.equal(selectedLater);
+    });
+
+    it('keeps the model and reasoning level a queued request brings along', async () => {
+        (session.model as MutableChatModel).setSettings({ commonSettings: { modelId: 'model-a' } });
+        chatService.enqueueRequest(session.id, { text: 'first', settings: { modelId: 'model-b' } });
         await settle();
 
-        expect(invokedSettings).to.deep.equal([
-            { modelId: 'model-a', reasoning: { level: 'high' }, confirmationTimeout: 10 },
-            { modelId: 'model-a', reasoning: { level: 'high' }, confirmationTimeout: 10 },
-            { confirmationTimeout: 10 }
-        ]);
-        expect(session.model.settings).to.deep.equal({ temperature: 1, commonSettings: { confirmationTimeout: 10 } });
+        expect(invoked[0].request.settings).to.deep.equal({ modelId: 'model-b' });
+    });
+
+    it('tells whoever queued a request once it has been sent', async () => {
+        const first = chatService.enqueueRequest(session.id, { text: 'first' });
+        const second = chatService.enqueueRequest(session.id, { text: 'second' });
+        let secondSent = false;
+        second.then(() => secondSent = true);
+        await settle();
+
+        expect(await (await first)?.requestCompleted).to.equal(invoked[0]);
+        expect(secondSent).to.be.false;
+
+        invoked[0].response.complete();
+        await settle();
+
+        expect(await (await second)?.requestCompleted).to.equal(invoked[1]);
+    });
+
+    it('resolves without an invocation for a request removed from the queue', async () => {
+        chatService.enqueueRequest(session.id, { text: 'first' });
+        const removed = chatService.enqueueRequest(session.id, { text: 'removed' });
+        const cleared = chatService.enqueueRequest(session.id, { text: 'cleared' });
+        await settle();
+        const queue = chatService.getRequestQueue(session.id)!;
+        queue.remove(queue.items[0].id);
+        queue.clear();
+
+        expect(await removed).to.be.undefined;
+        expect(await cleared).to.be.undefined;
+    });
+
+    it('rejects for a request that could not be sent and continues with the next one', async () => {
+        chatService.enqueueRequest(session.id, { text: 'first' });
+        const failing = chatService.enqueueRequest(session.id, { text: UNPARSABLE });
+        chatService.enqueueRequest(session.id, { text: 'third' });
+        await settle();
+        invoked[0].response.complete();
+        await settle();
+
+        let error: Error | undefined;
+        await failing.catch(e => error = e);
+        expect(error?.message).to.equal('Cannot parse');
+        expect(sentTexts()).to.deep.equal(['first', 'third']);
     });
 });
