@@ -48,7 +48,7 @@ export class SampleExtractableViewContribution extends AbstractViewContribution<
         super.registerCommands(registry);
         registry.registerCommand(SampleToggleColorsCommand, {
             execute: async () => {
-                const widget = await this.openView({ activate: true });
+                const widget = await this.openView({ reveal: true });
                 widget.toggleColors();
             },
             isEnabled: widget => this.withWidget(widget, () => true),
