@@ -227,7 +227,8 @@ export class ChatViewTreeWidget extends TreeWidget {
         @inject(TreeModel) model: TreeModel,
         @inject(ContextMenuRenderer) contextMenuRenderer: ContextMenuRenderer
     ) {
-        super(props, model, contextMenuRenderer);
+        // Virtuoso mounts rows on its own, e.g. after a jump over a long distance: measure the rail again then.
+        super({ ...props, viewProps: { ...props.viewProps, itemsRendered: () => this.scheduleRailUpdate() } }, model, contextMenuRenderer);
 
         this.id = ChatViewTreeWidget.ID;
         this.title.closable = false;
