@@ -242,6 +242,32 @@ describe('ChatConversationRailServiceImpl', () => {
             expect(kinds(markers)).to.deep.equal(['request', 'error']);
         });
 
+        it('marks a tool call as error whose result has an error property, as object or as JSON string', () => {
+            const asString = createToolCall();
+            asString.complete(JSON.stringify({ error: 'File not found' }));
+            const asObject = createToolCall();
+            asObject.complete({ error: 'File not found' });
+            expect(kinds(service.getMarkers(createModel({ content: [asString, asObject] })))).to.deep.equal(['request', 'error', 'error']);
+        });
+
+        it('marks a failed tool call as error also if the user allowed it', () => {
+            const toolCall = createToolCall();
+            toolCall.requestUserConfirmation();
+            toolCall.confirm();
+            toolCall.complete(JSON.stringify({ error: 'File not found' }));
+            expect(kinds(service.getMarkers(createModel({ content: [toolCall] })))).to.deep.equal(['request', 'error']);
+        });
+
+        it('does not mark a tool call as error whose result only mentions an error', () => {
+            const text = createToolCall();
+            text.complete('error: this is the content of a log file');
+            const empty = createToolCall();
+            empty.complete(JSON.stringify({ error: '', files: [] }));
+            const list = createToolCall();
+            list.complete(JSON.stringify(['error']));
+            expect(kinds(service.getMarkers(createModel({ content: [text, empty, list] })))).to.deep.equal(['request']);
+        });
+
         it('marks an answered question as decision', () => {
             const markers = service.getMarkers(createModel({ content: [createQuestion({ text: 'a' })] }));
             expect(kinds(markers)).to.deep.equal(['request', 'decision']);
@@ -402,6 +428,12 @@ describe('ChatConversationRailServiceImpl', () => {
             const toolCall = createToolCall();
             toolCall.complete({ content: [{ type: 'error', data: 'file not found' }] });
             expect(partPreview({ content: [toolCall] })).to.deep.equal({ title: 'tool', detail: 'file not found' });
+        });
+
+        it('shows the error property of the result of a tool call that failed', () => {
+            const toolCall = createToolCall();
+            toolCall.complete(JSON.stringify({ error: 'File not found' }));
+            expect(partPreview({ content: [toolCall] })).to.deep.equal({ title: 'tool', detail: 'File not found' });
         });
 
         it('shows a question with its answer', () => {

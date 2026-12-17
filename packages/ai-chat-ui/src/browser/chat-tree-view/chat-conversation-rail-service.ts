@@ -144,6 +144,7 @@ export class ChatConversationRailServiceImpl implements ChatConversationRailServ
         return preview;
     }
 
+    /** The preview of a part of a response as far as the rail knows it, without the contributions. */
     protected getDefaultContentPreview(content: ChatResponseContent, inProgress: boolean): ChatConversationRailPreview | undefined {
         if (ToolCallChatResponseContent.is(content)) {
             const args = content.arguments && condenseArguments(content.arguments);
@@ -175,11 +176,37 @@ export class ChatConversationRailServiceImpl implements ChatConversationRailServ
                 ? nls.localize('theia/ai/chat-ui/conversationOverviewDeniedWithReason', 'Denied: {0}', this.shorten(toolCall.result.reason))
                 : nls.localize('theia/ai/chat-ui/conversationOverviewDenied', 'Denied');
         }
-        if (ToolCallChatResponseContent.isErrorResult(toolCall.result)) {
-            const message = ToolCallChatResponseContent.getErrorMessage(toolCall.result);
-            return message ? this.shorten(message) : nls.localize('theia/ai/chat-ui/conversationOverviewToolCallFailed', 'Failed');
+        const error = this.getToolCallError(toolCall);
+        if (error !== undefined) {
+            return error ? this.shorten(error) : nls.localize('theia/ai/chat-ui/conversationOverviewToolCallFailed', 'Failed');
         }
         return toolCall.confirmationRequested ? nls.localize('theia/ai/chat-ui/conversationOverviewAllowed', 'Allowed') : undefined;
+    }
+
+    /**
+     * Returns the message of the error that the result of a tool call reports, an empty string if it reports one without
+     * a message, and `undefined` if the tool call did not fail.
+     *
+     * Besides the error results of the tool call protocol, this recognizes the convention of many tools to return an
+     * object with an `error` property, as it is or as its JSON string, e.g. `{ "error": "File not found" }`.
+     */
+    protected getToolCallError(toolCall: ToolCallChatResponseContent): string | undefined {
+        const result = toolCall.result;
+        if (ToolCallChatResponseContent.isErrorResult(result)) {
+            return ToolCallChatResponseContent.getErrorMessage(result) ?? '';
+        }
+        let parsed: unknown = result;
+        if (typeof result === 'string') {
+            try {
+                parsed = JSON.parse(result);
+            } catch {
+                return undefined;
+            }
+        }
+        if (!parsed || typeof parsed !== 'object' || !('error' in parsed)) {
+            return undefined;
+        }
+        return typeof parsed.error === 'string' && parsed.error ? parsed.error : undefined;
     }
 
     /** The answer to a question, or that it still waits for one. */
@@ -259,7 +286,7 @@ export class ChatConversationRailServiceImpl implements ChatConversationRailServ
             if (!content.finished) {
                 return undefined;
             }
-            if (ToolCallChatResponseContent.isErrorResult(content.result)) {
+            if (this.getToolCallError(content) !== undefined) {
                 return 'error';
             }
             // Only a tool call the user was asked about is a decision: one that was allowed or denied automatically is not.
