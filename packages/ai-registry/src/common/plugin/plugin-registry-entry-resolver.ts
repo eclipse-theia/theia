@@ -50,6 +50,7 @@ export class PluginRegistryEntryResolverImpl implements PluginRegistryEntryResol
             ...(raw.version !== undefined && { version: raw.version }),
             sourceUrl: raw.source.url,
             ...(raw.source.path !== undefined && { sourcePath: raw.source.path }),
+            ...(raw.source.commit !== undefined && { sourceCommit: raw.source.commit }),
             contentHash: raw.contentHash,
             // Every endorsing organization stays visible: the install dialog names all of them, and an
             // approval whose install configs were filtered out of the per-tool view still endorses.

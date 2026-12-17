@@ -67,12 +67,12 @@ export interface PluginTarballRequest {
     sourceUrl: string;
     /** Path within the repository pointing at the plugin root. Omitted means the repository root. */
     sourcePath?: string;
+    sourceCommit?: string;
     /** Directory the plugin tree is extracted into; it becomes the plugin root. */
     destination: string;
 }
 
 export interface ExtractedPluginTree {
-    /** Read from the trailing SHA of `<owner>-<repo>-<sha>/`; a pin the registry feed cannot give us. */
     /** So a caller can tell an empty `source.path` subtree from a populated one. */
     fileCount: number;
     /** Links not created because their target lies outside the plugin; empty is the normal case. */
@@ -111,13 +111,16 @@ export class GitHubTarballSourceImpl implements GitHubTarballSource {
 
     async fetch(request: PluginTarballRequest): Promise<ExtractedPluginTree> {
         const { owner, repo } = this.parseGitHub(request.sourceUrl);
-        const archive = await this.downloadTarball(owner, repo);
+        const archive = await this.downloadTarball(owner, repo, request.sourceCommit);
         return this.extractTarball(archive, request);
     }
 
     /** One request; the GitHub API redirects to `codeload`, which the request service follows. */
-    protected async downloadTarball(owner: string, repo: string): Promise<Uint8Array> {
-        const url = `https://api.github.com/repos/${owner}/${repo}/tarball`;
+    protected async downloadTarball(owner: string, repo: string, commit?: string): Promise<Uint8Array> {
+        if (commit !== undefined && (typeof commit !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(commit))) {
+            throw new Error(nls.localize('theia/ai-registry/plugin/invalidSourceCommit', 'The plugin source commit is invalid.'));
+        }
+        const url = `https://api.github.com/repos/${owner}/${repo}/tarball${commit === undefined ? '' : `/${commit}`}`;
         const context = await this.requestService.request({ url, headers: this.headers(this.resolveToken()) });
         if (!RequestContext.isSuccess(context)) {
             throw new Error(nls.localize('theia/ai-registry/plugin/tarballDownloadFailed',
