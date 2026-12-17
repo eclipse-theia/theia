@@ -157,7 +157,8 @@ export interface ChatService {
 
     /**
      * Sends the request right away and cancels the running request of the session.
-     * The queued requests are sent after it, unless the request is an edited one, which drops them.
+     * The queued requests are kept and sent after it. Whoever sends an edited request, which starts a new branch,
+     * clears the queue beforehand, see {@link getRequestQueue}.
      */
     sendRequest(
         sessionId: string,
@@ -375,10 +376,6 @@ export class ChatServiceImpl implements ChatService {
             return undefined;
         }
         const queue = this.requestQueues.get(sessionId);
-        if (request.referencedRequestId !== undefined) {
-            // An edited request starts a new branch, so the messages queued in the current one are dropped
-            queue?.clear();
-        }
         // The running request is replaced, also if it is a queued one that is just being sent
         const invocation = await this.sendExclusively(sessionId, () => {
             this.cancelIncompleteRequests(session);

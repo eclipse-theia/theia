@@ -170,19 +170,25 @@ describe('ChatService request queue', () => {
         expect(sentTexts()).to.deep.equal(['first', 'first', 'second']);
     });
 
-    it('drops the queued requests when an edited request is sent', async () => {
+    it('keeps the queue when a failed edited request is retried', async () => {
         chatService.enqueueRequest(session.id, { text: 'first' });
+        await settle();
+        invoked[0].response.complete();
+        const edited: ChatRequest = { text: 'edited', referencedRequestId: invoked[0].id };
+        await chatService.sendRequest(session.id, edited);
         chatService.enqueueRequest(session.id, { text: 'second' });
         await settle();
 
-        await chatService.sendRequest(session.id, { text: 'edited', referencedRequestId: invoked[0].id });
+        invoked[1].response.error(new Error('failed'));
         await settle();
+        // The retried request still refers to the request it was an edit of
+        await chatService.sendRequest(session.id, edited);
+        await settle();
+        expect(queuedTexts()).to.deep.equal(['second']);
 
-        expect(queuedTexts()).to.be.empty;
-        expect(invoked[0].response.isCanceled).to.be.true;
-        invoked[1].response.complete();
+        invoked[2].response.complete();
         await settle();
-        expect(sentTexts()).to.deep.equal(['first', 'edited']);
+        expect(sentTexts()).to.deep.equal(['first', 'edited', 'edited', 'second']);
     });
 
     it('does not run a queued request alongside a request sent while it was being sent', async () => {

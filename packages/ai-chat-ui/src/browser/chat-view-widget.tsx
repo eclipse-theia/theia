@@ -261,7 +261,8 @@ export class ChatViewWidget extends BaseWidget implements ExtractableWidget, Sta
         if (chatRequest.text.length === 0) { return; }
 
         if (chatRequest.referencedRequestId !== undefined) {
-            // An edited request replaces the running request and the queued ones, so it is sent right away
+            // An edited request starts a new branch: it replaces the running request and drops the messages queued in the current one
+            this.chatService.getRequestQueue(this.chatSession.id)?.clear();
             return this.sendRequestNow(chatRequest);
         }
         // Sent right away if the session is free, otherwise once it has finished. The session context is added
