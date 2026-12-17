@@ -102,6 +102,10 @@ div:last-child>.theia-ChatNode {
   color: var(--theia-progressBar-background);
 }
 
+.theia-ChatNodeHeader .theia-ChatContentInProgress.waiting {
+  color: var(--theia-editorWarning-foreground);
+}
+
 .theia-ChatNode .codicon {
   text-align: left;
 }

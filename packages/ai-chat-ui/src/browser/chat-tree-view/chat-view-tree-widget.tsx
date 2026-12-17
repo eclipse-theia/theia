@@ -853,8 +853,9 @@ export class ChatViewTreeWidget extends TreeWidget {
                         {nls.localize('theia/ai/chat-ui/chat-view-tree-widget/generating', 'Generating')}
                     </span>}
                 {inProgress && waitingForInput &&
-                    <span className='theia-ChatContentInProgress' role='status' aria-live='polite'>
-                        <span className={`${codicon('loading')} codicon-modifier-spin`} aria-hidden={true}></span>
+                    // The same icon and color as the marker of the conversation rail and the session view use for a session that waits for the user.
+                    <span className='theia-ChatContentInProgress waiting' role='status' aria-live='polite'>
+                        <span className={codicon('bell')} aria-hidden={true}></span>
                         {nls.localizeByDefault('Waiting for input')}
                     </span>}
                 {!inProgress &&
