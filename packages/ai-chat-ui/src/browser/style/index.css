@@ -1823,6 +1823,12 @@ details.theia-tool-confirmation-args>summary::marker {
   bottom: 0;
   right: 0;
   width: var(--chat-conversation-rail-width);
+}
+
+.theia-ChatConversationRail-markers {
+  /* The offsets of the markers are measured from here. */
+  position: relative;
+  height: 100%;
   display: flex;
   flex-direction: column;
   /* Scrolls when the markers do not fit at their minimum spacing; the chat view keeps the active ones in view. */
@@ -1830,8 +1836,49 @@ details.theia-tool-confirmation-args>summary::marker {
   scrollbar-width: none;
 }
 
-.theia-ChatConversationRail::-webkit-scrollbar {
+.theia-ChatConversationRail-markers::-webkit-scrollbar {
   display: none;
+}
+
+/* Lies over the first or last marker on screen, so the markers keep their room. */
+.theia-ChatConversationRail-indicator {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  height: 14px;
+  padding: 0;
+  border: none;
+  background: var(--chat-ambient-background);
+  color: var(--theia-descriptionForeground);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.theia-ChatConversationRail-indicator.above {
+  top: 0;
+}
+
+.theia-ChatConversationRail-indicator.below {
+  bottom: 0;
+}
+
+.theia-ChatConversationRail-indicator .codicon {
+  font-size: 12px;
+}
+
+.theia-ChatConversationRail-indicator:hover {
+  color: var(--theia-foreground);
+}
+
+.theia-ChatConversationRail-indicator.waiting {
+  color: var(--theia-editorWarning-foreground);
+}
+
+.theia-ChatConversationRail-indicator.error {
+  color: var(--theia-errorForeground);
 }
 
 /* Each marker is a slot of equal height with its dot in the center, so the dots are evenly spaced. */
@@ -1846,11 +1893,6 @@ details.theia-tool-confirmation-args>summary::marker {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-}
-
-/* The focus ring is drawn around the dot, not around the whole slot. */
-.theia-ChatConversationRail-marker:focus {
-  outline: none;
 }
 
 /* The band behind the markers of the messages on screen: every active slot draws its part of it. */
@@ -1878,33 +1920,28 @@ details.theia-tool-confirmation-args>summary::marker {
   border-bottom-right-radius: 4px;
 }
 
+/* A request is shown as a dot. */
 .theia-ChatConversationRail-dot {
   position: relative;
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--theia-descriptionForeground);
+}
+
+/* Any other marker shows a codicon. At this size the circle of an icon is as large as the dot of a request. */
+.theia-ChatConversationRail-icon {
+  position: relative;
+  width: 11px;
+  height: 11px;
+  font-size: 11px !important;
+  line-height: 11px;
+  color: var(--theia-descriptionForeground);
 }
 
 .theia-ChatConversationRail-marker.active .theia-ChatConversationRail-dot,
 .theia-ChatConversationRail-marker:hover .theia-ChatConversationRail-dot {
   background: var(--theia-foreground);
-}
-
-/* Markers other than requests show a codicon in place of the dot. */
-.theia-ChatConversationRail-preview {
-  max-width: 320px;
-}
-
-.theia-ChatConversationRail-preview-detail {
-  margin-top: 2px;
-  color: var(--theia-descriptionForeground);
-}
-
-.theia-ChatConversationRail-icon {
-  position: relative;
-  font-size: 12px !important;
-  color: var(--theia-descriptionForeground);
 }
 
 .theia-ChatConversationRail-marker.active .theia-ChatConversationRail-icon,
@@ -1920,10 +1957,31 @@ details.theia-tool-confirmation-args>summary::marker {
   color: var(--theia-errorForeground);
 }
 
+/* A marker that points into a collapsed message. */
+.theia-ChatConversationRail-marker.dimmed:not(:hover):not(:focus-visible) .theia-ChatConversationRail-dot,
+.theia-ChatConversationRail-marker.dimmed:not(:hover):not(:focus-visible) .theia-ChatConversationRail-icon {
+  opacity: 0.4;
+}
+
+/* The focus ring is drawn around the dot or the icon, not around the whole slot. */
+.theia-ChatConversationRail-marker:focus {
+  outline: none;
+}
+
 .theia-ChatConversationRail-marker:focus-visible .theia-ChatConversationRail-dot,
 .theia-ChatConversationRail-marker:focus-visible .theia-ChatConversationRail-icon {
   outline: 1px solid var(--theia-focusBorder);
   outline-offset: 2px;
+}
+
+/* The hover of a marker. */
+.theia-ChatConversationRail-preview {
+  max-width: 320px;
+}
+
+.theia-ChatConversationRail-preview-detail {
+  margin-top: 2px;
+  color: var(--theia-descriptionForeground);
 }
 
 .theia-blocked-resource-wrapper {

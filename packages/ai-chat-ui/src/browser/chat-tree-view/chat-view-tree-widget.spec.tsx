@@ -157,6 +157,10 @@ describe('chat-view-tree-widget conversation rail', () => {
             return super.isCollapsed(node);
         }
 
+        override isMessageCollapsed(nodeId: string): boolean {
+            return super.isMessageCollapsed(nodeId);
+        }
+
         override findResponsePartElement(nodeId: string, contentIndex: number): HTMLElement | undefined {
             return super.findResponsePartElement(nodeId, contentIndex);
         }
@@ -256,6 +260,14 @@ describe('chat-view-tree-widget conversation rail', () => {
         widget.reveal(partMarker);
         expect(widget.isCollapsed(responseNode)).to.equal(false);
         expect(widget.updateCount).to.equal(1);
+    });
+
+    it('knows whether the message a marker points to is collapsed', () => {
+        expect(widget.isMessageCollapsed('response')).to.equal(false);
+        widget.collapse(responseNode);
+        expect(widget.isMessageCollapsed('response')).to.equal(true);
+        expect(widget.isMessageCollapsed('request')).to.equal(false);
+        expect(widget.isMessageCollapsed('unknown')).to.equal(false);
     });
 
     it('mounts the row of a response that is not rendered, then waits for the part', () => {

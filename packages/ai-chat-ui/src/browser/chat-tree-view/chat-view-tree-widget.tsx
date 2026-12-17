@@ -204,6 +204,8 @@ export class ChatViewTreeWidget extends TreeWidget {
     protected activeRailRequestIds: ReadonlySet<string> = new Set();
     protected readonly onDidChangeActiveRailRequestIdsEmitter = new Emitter<void>();
     protected railUpdateScheduled = false;
+    /** How often in a row the rail was measured while no message was on screen. */
+    protected railMeasureRetries = 0;
     /** Minimum height of a marker of the rail in pixels, as defined in the CSS. Read once the view is attached. */
     protected railMarkerSpacing: number | undefined;
     /** Whether the conversation is taller than the view. The rail is only shown then. */
@@ -232,8 +234,17 @@ export class ChatViewTreeWidget extends TreeWidget {
         @inject(TreeModel) model: TreeModel,
         @inject(ContextMenuRenderer) contextMenuRenderer: ContextMenuRenderer
     ) {
-        // Virtuoso mounts rows on its own, e.g. after a jump over a long distance: measure the rail again then.
-        super({ ...props, viewProps: { ...props.viewProps, itemsRendered: () => this.scheduleRailUpdate() } }, model, contextMenuRenderer);
+        super({
+            ...props,
+            viewProps: {
+                ...props.viewProps,
+                // Virtuoso mounts rows on its own, e.g. after a jump over a long distance: measure the rail again then.
+                itemsRendered: items => {
+                    props.viewProps?.itemsRendered?.(items);
+                    this.scheduleRailUpdate();
+                }
+            }
+        }, model, contextMenuRenderer);
 
         this.id = ChatViewTreeWidget.ID;
         this.title.closable = false;
@@ -341,17 +352,29 @@ export class ChatViewTreeWidget extends TreeWidget {
                 active.add(row.node.response.requestId);
             }
         }
+        // No message is on screen while virtuoso still renders the rows it scrolled to, e.g. after a jump: measure again in the next frames.
+        if (!active.size && this.railMarkers.length && viewport.height > 0 && this.railMeasureRetries < ChatViewTreeWidget.REVEAL_MAX_FRAMES) {
+            this.railMeasureRetries++;
+            this.scheduleRailUpdate();
+            return;
+        }
+        this.railMeasureRetries = 0;
         // The rail listens for the requests on screen itself: only render the view when the rail has to be shown or hidden.
         if (active.size !== this.activeRailRequestIds.size || [...active].some(id => !this.activeRailRequestIds.has(id))) {
             this.activeRailRequestIds = active;
             this.onDidChangeActiveRailRequestIdsEmitter.fire();
         }
-        const scroller = this.node.querySelector<HTMLElement>('[data-virtuoso-scroller]');
+        const scroller = this.getConversationScroller();
         const canScroll = !!scroller && scroller.scrollHeight > scroller.clientHeight;
         if (canScroll !== this.conversationCanScroll) {
             this.conversationCanScroll = canScroll;
             this.update();
         }
+    }
+
+    /** The element of virtuoso that scrolls the conversation. */
+    protected getConversationScroller(): HTMLElement | undefined {
+        return this.node.querySelector<HTMLElement>('[data-virtuoso-scroller]') ?? undefined;
     }
 
     protected getActiveRailRequestIds = (): ReadonlySet<string> => this.activeRailRequestIds;
@@ -528,6 +551,7 @@ export class ChatViewTreeWidget extends TreeWidget {
         }
 
         const markers = this.chatConversationRailService.fitMarkers(this.railMarkers, this.getRailCapacity());
+        const dimmedMarkerIds = new Set(markers.filter(marker => this.isMessageCollapsed(marker.nodeId)).map(marker => marker.id));
 
         const hasMessages = CompositeTreeNode.is(model.root) && model.root.children?.length > 0;
         const showRail = hasMessages && this.conversationCanScroll
@@ -538,6 +562,7 @@ export class ChatViewTreeWidget extends TreeWidget {
             {showRail
                 && <ChatConversationRail
                     markers={markers}
+                    dimmedMarkerIds={dimmedMarkerIds}
                     onReveal={this.revealRailMarker}
                     getPreview={this.getRailMarkerPreview}
                     hoverService={this.hoverService}
@@ -901,6 +926,12 @@ export class ChatViewTreeWidget extends TreeWidget {
         return this.collapsedNodeIds.has(node.id) && this.canCollapse(node);
     }
 
+    /** Whether the message of the node with the given id is collapsed. */
+    protected isMessageCollapsed(nodeId: string): boolean {
+        const node = this.rows.get(nodeId)?.node;
+        return !!node && (isRequestNode(node) || isResponseNode(node)) && this.isCollapsed(node);
+    }
+
     protected toggleCollapsed(node: RequestNode | ResponseNode): void {
         if (!this.canCollapse(node)) {
             return;
@@ -958,7 +989,7 @@ export class ChatViewTreeWidget extends TreeWidget {
 
     /** Scrolls the conversation so that the given part of a response starts right below the pinned header of its message. */
     protected scrollResponsePartToTop(part: HTMLElement): void {
-        const scroller = this.node.querySelector<HTMLElement>('[data-virtuoso-scroller]');
+        const scroller = this.getConversationScroller();
         if (!scroller) {
             return;
         }
