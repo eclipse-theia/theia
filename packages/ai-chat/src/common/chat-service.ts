@@ -20,7 +20,7 @@
 // Partially copied from https://github.com/microsoft/vscode/blob/a2cab7255c0df424027be05d58e1b7b941f4ea60/src/vs/workbench/contrib/chat/common/chatService.ts
 
 import { AIVariableResolutionRequest, AIVariableService, ResolvedAIContextVariable, ToolInvocationRegistry, ToolRequest } from '@theia/ai-core';
-import { Emitter, Event, ILogger, URI, generateUuid } from '@theia/core';
+import { Disposable, Emitter, Event, ILogger, URI, generateUuid } from '@theia/core';
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { inject, injectable, optional, named } from '@theia/core/shared/inversify';
 import { ChatAgentService, DefaultChatAgentId, FallbackChatAgentId } from './chat-agent-service.js';
@@ -28,6 +28,7 @@ import { ChatAgent, ChatAgentLocation, ChatSessionContext } from './chat-agents.
 import {
     ChangeSetElement,
     ChangeSetImpl,
+    ChatChangeEvent,
     ChatContext,
     ChatModel,
     ChatRequest,
@@ -36,7 +37,9 @@ import {
     ErrorChatResponseModel,
     MutableChatModel,
     MutableChatRequestModel,
+    ChatSessionStatus,
 } from './chat-model.js';
+import { ChatRequestQueue, QueuedChatRequest, QueuedChatRequestSettings } from './chat-request-queue.js';
 import { ChatRequestParser } from './chat-request-parser.js';
 import { ChatSessionNamingService } from './chat-session-naming-service.js';
 import { ParsedChatRequest, ParsedChatRequestAgentPart } from './parsed-chat-request.js';
@@ -63,6 +66,15 @@ export class NoChatAgentError extends Error {
     static is(error: unknown): error is NoChatAgentError {
         return error instanceof Error && error.name === 'NoChatAgentError';
     }
+}
+
+/**
+ * Fired when a queued request has been sent.
+ */
+export interface QueuedChatRequestSentEvent {
+    readonly sessionId: string;
+    readonly item: QueuedChatRequest;
+    readonly invocation: ChatRequestInvocation;
 }
 
 export interface ChatRequestInvocation {
@@ -152,6 +164,10 @@ export interface ChatService {
     getActiveSession(): ChatSession | undefined;
     setActiveSession(sessionId: string, options?: SessionOptions): void;
 
+    /**
+     * Sends the request right away and cancels the running request of the session.
+     * The queued requests are sent after it, unless the request is an edited one, which drops them.
+     */
     sendRequest(
         sessionId: string,
         request: ChatRequest
@@ -161,6 +177,23 @@ export interface ChatService {
     deleteChangeSetElement(sessionId: string, uri: URI): void;
 
     cancelRequest(sessionId: string, requestId: string): Promise<void>;
+
+    /**
+     * Adds the request to the queue of the given session. It is sent once the session has finished
+     * its current request, or right away if the session is free.
+     * @param attachments resources the request needs until it is sent, e.g. pending images
+     */
+    enqueueRequest(sessionId: string, request: ChatRequest, attachments?: Disposable): void;
+
+    /**
+     * Fires when a queued request has been sent.
+     */
+    readonly onDidSendQueuedRequest: Event<QueuedChatRequestSentEvent>;
+
+    /**
+     * Returns the queue of requests waiting to be sent in the given session.
+     */
+    getRequestQueue(sessionId: string): ChatRequestQueue | undefined;
 
     getAgent(parsedRequest: ParsedChatRequest, session: ChatSession): ChatAgent | undefined;
 
@@ -187,6 +220,9 @@ interface ChatSessionInternal extends ChatSession {
 export class ChatServiceImpl implements ChatService {
     protected readonly onSessionEventEmitter = new Emitter<ActiveSessionChangedEvent | SessionCreatedEvent | SessionDeletedEvent | SessionRenamedEvent>();
     onSessionEvent = this.onSessionEventEmitter.event;
+
+    protected readonly onDidSendQueuedRequestEmitter = new Emitter<QueuedChatRequestSentEvent>();
+    readonly onDidSendQueuedRequest: Event<QueuedChatRequestSentEvent> = this.onDidSendQueuedRequestEmitter.event;
 
     @inject(ChatAgentService)
     protected chatAgentService: ChatAgentService;
@@ -220,6 +256,10 @@ export class ChatServiceImpl implements ChatService {
 
     protected _sessions: ChatSessionInternal[] = [];
 
+    protected readonly requestQueues = new Map<string, ChatRequestQueue>();
+    /** Sends in progress per session, each settling once its request has been added to the session or has failed to start. */
+    protected readonly pendingSends = new Map<string, Promise<void>>();
+
     /** In-flight session restores by id, so concurrent requests for the same session share one restore. */
     protected readonly pendingSessionRestores = new Map<string, Promise<ChatSession | undefined>>();
 
@@ -242,6 +282,7 @@ export class ChatServiceImpl implements ChatService {
         };
         this._sessions.push(session);
         this.setupAutoSaveForSession(session);
+        this.setupRequestQueue(session);
         this.setActiveSession(session.id, options);
         this.onSessionEventEmitter.fire({ type: 'created', sessionId: session.id });
         return session;
@@ -295,6 +336,8 @@ export class ChatServiceImpl implements ChatService {
                 this.setActiveSession(this._sessions[this._sessions.length - 1]?.id);
             }
             session.model.dispose();
+            this.requestQueues.get(sessionId)?.dispose();
+            this.requestQueues.delete(sessionId);
             this._sessions.splice(sessionIndex, 1);
         }
 
@@ -346,9 +389,176 @@ export class ChatServiceImpl implements ChatService {
         if (!session) {
             return undefined;
         }
+        const queue = this.requestQueues.get(sessionId);
+        if (request.referencedRequestId !== undefined) {
+            // An edited request starts a new branch, so the messages queued in the current one are dropped
+            queue?.clear();
+        }
+        // The running request is replaced, also if it is a queued one that is just being sent
+        const invocation = await this.sendExclusively(sessionId, () => {
+            this.cancelIncompleteRequests(session);
+            return this.doSendRequest(session, request);
+        });
+        // The queued messages follow the request, e.g. after retrying a failed request
+        queue?.resume();
+        this.dispatchQueuedRequests(session);
+        return invocation;
+    }
 
-        this.cancelIncompleteRequests(session);
+    enqueueRequest(sessionId: string, request: ChatRequest, attachments?: Disposable): void {
+        const queue = this.requestQueues.get(sessionId);
+        if (!queue) {
+            attachments?.dispose();
+            return;
+        }
+        const session = this.getSession(sessionId);
+        // Sending a new message continues a paused queue; the queued messages go first
+        queue.resume();
+        const commonSettings = session?.model.settings?.commonSettings;
+        const settings: QueuedChatRequestSettings = {
+            modelId: commonSettings?.modelId,
+            reasoning: commonSettings?.reasoning && { ...commonSettings.reasoning }
+        };
+        queue.enqueue(request, session?.pinnedAgent?.id, attachments, settings);
+    }
 
+    getRequestQueue(sessionId: string): ChatRequestQueue | undefined {
+        return this.requestQueues.get(sessionId);
+    }
+
+    protected setupRequestQueue(session: ChatSessionInternal): void {
+        const queue = new ChatRequestQueue();
+        this.requestQueues.set(session.id, queue);
+        queue.onDidChange(() => this.dispatchQueuedRequests(session));
+        session.model.onDidChange(event => {
+            if (ChatChangeEvent.isStatusChangedEvent(event)) {
+                this.handleSessionStatusChanged(session, event.status);
+            }
+        });
+    }
+
+    protected handleSessionStatusChanged(session: ChatSessionInternal, status: ChatSessionStatus): void {
+        const queue = this.requestQueues.get(session.id);
+        if (!queue || queue.items.length === 0) {
+            return;
+        }
+        const lastRequest = session.model.getRequests().at(-1);
+        if (status === 'failed' || (status === 'idle' && lastRequest?.response.isCanceled)) {
+            queue.pause();
+            return;
+        }
+        this.dispatchQueuedRequests(session);
+    }
+
+    /**
+     * Sends the next queued request of the session, if the session is free and the queue is not paused.
+     * Runs in the background and reports its own errors.
+     */
+    protected dispatchQueuedRequests(session: ChatSessionInternal): void {
+        if (this.pendingSends.has(session.id) || !this.isReadyToDispatch(session)) {
+            return;
+        }
+        let item: QueuedChatRequest | undefined;
+        this.sendExclusively(session.id, async () => {
+            const queue = this.requestQueues.get(session.id);
+            if (!queue || !this.isReadyToDispatch(session)) {
+                return undefined;
+            }
+            item = this.takeNextRequest(queue);
+            if (!item) {
+                return undefined;
+            }
+            // Use the agent that was pinned when the message was queued, not the one pinned by the previous request
+            session.pinnedAgent = item.pinnedAgentId ? this.chatAgentService.getAgent(item.pinnedAgentId, true) : undefined;
+            this.applyQueuedSettings(session, item.settings);
+            return this.doSendRequest(session, this.withSessionContext(session, item.request));
+        }).then(invocation => {
+            if (item && invocation) {
+                this.onDidSendQueuedRequestEmitter.fire({ sessionId: session.id, item, invocation });
+            }
+        }, error => {
+            this.logger.error('Failed to send queued chat request', error);
+        }).finally(() => {
+            if (item) {
+                // The request has been parsed and its attachments resolved
+                item.attachments?.dispose();
+                // Continue if the request did not start, e.g. because no agent was found
+                this.dispatchQueuedRequests(session);
+            }
+        });
+    }
+
+    protected isReadyToDispatch(session: ChatSessionInternal): boolean {
+        const queue = this.requestQueues.get(session.id);
+        return !!queue && !queue.paused && queue.items.length > 0 && !ChatSessionStatus.isInProgress(session.model.status);
+    }
+
+    /**
+     * Runs the given send once the sends already in progress in the session have settled.
+     * `doSendRequest` awaits before it adds the request to the session, so sends started meanwhile would interleave.
+     */
+    protected async sendExclusively<T>(sessionId: string, send: () => Promise<T>): Promise<T> {
+        const previous = this.pendingSends.get(sessionId);
+        const settled = new Deferred<void>();
+        this.pendingSends.set(sessionId, settled.promise);
+        try {
+            await previous;
+            return await send();
+        } finally {
+            settled.resolve();
+            if (this.pendingSends.get(sessionId) === settled.promise) {
+                this.pendingSends.delete(sessionId);
+            }
+        }
+    }
+
+    /**
+     * Takes the next queued messages from the queue and returns what to send as one request.
+     * Sends one message per request; override to change that, e.g. to combine several messages into one request.
+     */
+    protected takeNextRequest(queue: ChatRequestQueue): QueuedChatRequest | undefined {
+        return queue.shift();
+    }
+
+    /**
+     * Selects the model and reasoning level a request was queued with in the session, as the agent reads them from there.
+     * The other settings of the session are kept.
+     */
+    protected applyQueuedSettings(session: ChatSessionInternal, settings: QueuedChatRequestSettings | undefined): void {
+        if (!settings) {
+            return;
+        }
+        const currentSettings = session.model.settings ?? {};
+        const currentCommon = currentSettings.commonSettings ?? {};
+        if (currentCommon.modelId === settings.modelId && currentCommon.reasoning?.level === settings.reasoning?.level) {
+            return;
+        }
+        const { modelId, reasoning, ...otherCommon } = currentCommon;
+        session.model.setSettings({
+            ...currentSettings,
+            commonSettings: {
+                ...otherCommon,
+                ...(settings.modelId && { modelId: settings.modelId }),
+                ...(settings.reasoning && { reasoning: { ...settings.reasoning } })
+            }
+        });
+    }
+
+    /**
+     * Adds the current session context to the attachments of a queued request,
+     * so that context changes made while the request was queued are taken into account.
+     */
+    protected withSessionContext(session: ChatSessionInternal, request: ChatRequest): ChatRequest {
+        return {
+            ...request,
+            variables: [...session.model.context.getVariables(), ...(request.variables ?? [])]
+        };
+    }
+
+    /**
+     * Sends the given request to the session right away.
+     */
+    protected async doSendRequest(session: ChatSessionInternal, request: ChatRequest): Promise<ChatRequestInvocation> {
         const resolutionContext: ChatSessionContext = {
             model: session.model,
             capabilityOverrides: request.capabilityOverrides,
@@ -627,6 +837,7 @@ export class ChatServiceImpl implements ChatService {
         session.model.parentSessionId = serialized.parentSessionId;
         this._sessions.push(session);
         this.setupAutoSaveForSession(session);
+        this.setupRequestQueue(session);
         this.onSessionEventEmitter.fire({ type: 'created', sessionId: session.id });
 
         this.logger.debug('Session successfully restored and registered', { sessionId, title: session.title });
