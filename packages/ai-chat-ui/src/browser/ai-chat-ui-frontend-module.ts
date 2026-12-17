@@ -143,7 +143,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
         showPinnedAgent: true,
         showChangeSet: true,
         showCapabilities: true,
-        enablePromptHistory: true
+        enablePromptHistory: true,
+        showRequestQueue: true
     } satisfies AIChatInputConfiguration);
     bind(WidgetFactory).toDynamicValue(({ container }) => ({
         id: AIChatInputWidget.ID,
@@ -168,7 +169,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
             showChangeSet: false,
             showSuggestions: false,
             showCapabilities: true,
-            enablePromptHistory: false
+            enablePromptHistory: false,
+            showRequestQueue: false
         } satisfies AIChatInputConfiguration);
         container.bind(AIChatTreeInputWidget).toSelf().inSingletonScope();
         const widget = container.get(AIChatTreeInputWidget);
