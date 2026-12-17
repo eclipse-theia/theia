@@ -264,17 +264,11 @@ const ShellExecutionToolComponent: React.FC<ShellExecutionToolComponentProps> = 
     let result: ShellExecutionToolResult | undefined;
     let canceledResult: ShellExecutionCanceledResult | undefined;
     if (toolFinished && response.result) {
-        try {
-            const parsed = typeof response.result === 'string'
-                ? JSON.parse(response.result)
-                : response.result;
-            if (ShellExecutionCanceledResult.is(parsed)) {
-                canceledResult = parsed;
-            } else if (ShellExecutionToolResult.is(parsed)) {
-                result = parsed;
-            }
-        } catch (err) {
-            logger.debug('Failed to parse shell execution result:', err);
+        const parsed = ShellExecutionToolResult.fromToolCallResult(response.result);
+        if (ShellExecutionCanceledResult.is(parsed)) {
+            canceledResult = parsed;
+        } else {
+            result = parsed;
         }
         if (!result && !canceledResult) {
             if (typeof response.result === 'string') {

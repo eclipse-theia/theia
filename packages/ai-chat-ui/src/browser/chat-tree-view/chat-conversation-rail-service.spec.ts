@@ -25,7 +25,11 @@ import {
     QuestionResponseContentImpl,
     ToolCallChatResponseContentImpl
 } from '@theia/ai-chat';
-import { ChatConversationRailMarker, ChatConversationRailMarkerKind, ChatConversationRailServiceImpl } from './chat-conversation-rail-service.js';
+import { Container } from '@theia/core/shared/inversify';
+import { bindContributionProvider } from '@theia/core/lib/common/contribution-provider';
+import {
+    ChatConversationRailContribution, ChatConversationRailMarker, ChatConversationRailMarkerKind, ChatConversationRailServiceImpl
+} from './chat-conversation-rail-service.js';
 
 interface TestResponseState {
     content?: ChatResponseContent[];
@@ -39,7 +43,7 @@ describe('ChatConversationRailServiceImpl', () => {
     let service: ChatConversationRailServiceImpl;
 
     beforeEach(() => {
-        service = new ChatConversationRailServiceImpl();
+        service = createService();
     });
 
     /** Creates a model with one request per given response state. The ids are `request-<n>` and `response-<n>`. */
@@ -58,6 +62,14 @@ describe('ChatConversationRailServiceImpl', () => {
             })
         }));
         return { getBranches: () => branches } as unknown as ChatModel;
+    }
+
+    function createService(...contributions: ChatConversationRailContribution[]): ChatConversationRailServiceImpl {
+        const container = new Container();
+        bindContributionProvider(container, ChatConversationRailContribution);
+        contributions.forEach(contribution => container.bind(ChatConversationRailContribution).toConstantValue(contribution));
+        container.bind(ChatConversationRailServiceImpl).toSelf();
+        return container.get(ChatConversationRailServiceImpl);
     }
 
     function createToolCall(): ToolCallChatResponseContentImpl {
@@ -271,6 +283,44 @@ describe('ChatConversationRailServiceImpl', () => {
             second.complete({ content: [{ type: 'error', data: 'failed' }] });
             const markers = service.getMarkers(createModel({ isError: true, content: [first, second] }, { content: [createQuestion({ text: 'a' })] }));
             expect(new Set(markers.map(marker => marker.id)).size).to.equal(markers.length);
+        });
+    });
+
+    describe('contributions', () => {
+
+        const markEverythingAsError: ChatConversationRailContribution = { getContentKind: () => 'error' };
+
+        it('uses the kind of a contribution for a part the rail would not mark', () => {
+            const markers = createService(markEverythingAsError).getMarkers(createModel({ content: [new MarkdownChatResponseContentImpl('text')] }));
+            expect(markers[1]).to.deep.equal({ id: 'response-0:0', kind: 'error', nodeId: 'response-0', requestId: 'request-0', contentIndex: 0 });
+        });
+
+        it('prefers the kind of a contribution over its own', () => {
+            const toolCall = createToolCall();
+            toolCall.requestUserConfirmation();
+            toolCall.confirm();
+            toolCall.complete({ content: [{ type: 'text', text: 'done' }] });
+            expect(kinds(createService(markEverythingAsError).getMarkers(createModel({ content: [toolCall] })))).to.deep.equal(['request', 'error']);
+        });
+
+        it('falls back to its own kind when no contribution returns one', () => {
+            const toolCall = createToolCall();
+            toolCall.requestUserConfirmation();
+            toolCall.deny();
+            const railService = createService({ getContentKind: () => undefined });
+            expect(kinds(railService.getMarkers(createModel({ content: [toolCall] })))).to.deep.equal(['request', 'decision']);
+        });
+
+        it('uses the first kind that a contribution returns', () => {
+            const railService = createService({ getContentKind: () => undefined }, { getContentKind: () => 'decision' }, markEverythingAsError);
+            expect(kinds(railService.getMarkers(createModel({ content: [new MarkdownChatResponseContentImpl('text')] })))).to.deep.equal(['request', 'decision']);
+        });
+
+        it('marks a part that waits for the user as waiting, whatever a contribution returns', () => {
+            const toolCall = createToolCall();
+            toolCall.requestUserConfirmation();
+            const markers = createService(markEverythingAsError).getMarkers(createModel({ isComplete: false, content: [toolCall] }));
+            expect(kinds(markers)).to.deep.equal(['request', 'waiting']);
         });
     });
 

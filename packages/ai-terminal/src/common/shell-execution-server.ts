@@ -68,6 +68,22 @@ export namespace ShellExecutionToolResult {
             'success' in obj && typeof (obj as ShellExecutionToolResult).success === 'boolean' &&
             'duration' in obj && typeof (obj as ShellExecutionToolResult).duration === 'number';
     }
+
+    /**
+     * Reads the result of a shell execution from the result of a tool call, which holds it as an object or as its JSON string.
+     * Returns `undefined` for any other result, e.g. the error of a tool call that could not be executed.
+     */
+    export function fromToolCallResult(result: unknown): ShellExecutionToolResult | ShellExecutionCanceledResult | undefined {
+        let parsed = result;
+        if (typeof result === 'string') {
+            try {
+                parsed = JSON.parse(result);
+            } catch {
+                return undefined;
+            }
+        }
+        return ShellExecutionCanceledResult.is(parsed) || is(parsed) ? parsed : undefined;
+    }
 }
 
 export namespace ShellExecutionCanceledResult {

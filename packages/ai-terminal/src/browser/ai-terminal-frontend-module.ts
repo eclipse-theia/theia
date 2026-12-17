@@ -15,6 +15,7 @@
 // *****************************************************************************
 
 import { ChatResponsePartRenderer } from '@theia/ai-chat-ui/lib/browser/chat-response-part-renderer';
+import { ChatConversationRailContribution } from '@theia/ai-chat-ui/lib/browser/chat-tree-view/chat-conversation-rail-service';
 import { Agent, AIVariableContribution } from '@theia/ai-core/lib/common';
 import { bindToolProvider } from '@theia/ai-core/lib/common/tool-invocation-registry';
 import { CommandContribution, MenuContribution, PreferenceContribution } from '@theia/core';
@@ -24,6 +25,7 @@ import { AiTerminalAgent } from './ai-terminal-agent.js';
 import { AiTerminalCommandContribution } from './ai-terminal-contribution.js';
 import { ShellExecutionTool } from './shell-execution-tool.js';
 import { ShellExecutionToolRenderer } from './shell-execution-tool-renderer.js';
+import { ShellExecutionRailContribution } from './shell-execution-rail-contribution.js';
 import { ShellExecutionServer, shellExecutionPath } from '../common/shell-execution-server.js';
 import { ShellCommandPermissionService } from './shell-command-permission-service.js';
 import { shellCommandPreferences } from '../common/shell-command-preferences.js';
@@ -50,6 +52,9 @@ export default new ContainerModule(bind => {
     }).inSingletonScope();
 
     bind(ChatResponsePartRenderer).to(ShellExecutionToolRenderer).inSingletonScope();
+
+    bind(ShellExecutionRailContribution).toSelf().inSingletonScope();
+    bind(ChatConversationRailContribution).toService(ShellExecutionRailContribution);
 
     bind(ShellCommandPermissionService).toSelf().inSingletonScope();
 

@@ -81,7 +81,7 @@ import { ChatInputCapabilitiesContribution } from './chat-input-capabilities-con
 import { GenericCapabilitiesContribution, GenericCapabilitiesService, GenericCapabilitiesServiceImpl } from './generic-capabilities-service.js';
 import { ToolConfirmationKeybindingContribution } from './tool-confirmation-keybinding-contribution.js';
 import { ChatSessionNotificationContribution } from './chat-session-notification-contribution.js';
-import { ChatConversationRailService, ChatConversationRailServiceImpl } from './chat-tree-view/chat-conversation-rail-service.js';
+import { ChatConversationRailContribution, ChatConversationRailService, ChatConversationRailServiceImpl } from './chat-tree-view/chat-conversation-rail-service.js';
 
 export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     bindChatViewPreferences(bind);
@@ -243,6 +243,7 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
         return widget;
     });
 
+    bindRootContributionProvider(bind, ChatConversationRailContribution);
     bind(ChatConversationRailServiceImpl).toSelf().inSingletonScope();
     bind(ChatConversationRailService).toService(ChatConversationRailServiceImpl);
 

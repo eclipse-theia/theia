@@ -16,7 +16,8 @@
 import {
     ChatModel, ChatResponseContent, ChatResponseModel, ErrorChatResponseContent, InteractiveContent, QuestionResponseContent, ToolCallChatResponseContent
 } from '@theia/ai-chat';
-import { injectable } from '@theia/core/shared/inversify';
+import { ContributionProvider } from '@theia/core/lib/common/contribution-provider';
+import { inject, injectable, named } from '@theia/core/shared/inversify';
 
 export interface ChatConversationRailMarker {
     /** Unique id of the marker. */
@@ -40,8 +41,24 @@ export interface ChatConversationRailService {
     fitMarkers(markers: ChatConversationRailMarker[], capacity: number): ChatConversationRailMarker[];
 }
 
+/**
+ * Contributes the meaning of parts of a response to the conversation rail, e.g. for a tool
+ * whose result has a format of its own.
+ */
+export const ChatConversationRailContribution = Symbol('ChatConversationRailContribution');
+export interface ChatConversationRailContribution {
+    /**
+     * Returns the kind of marker the given part of a response gets, or `undefined` to leave it to the rail.
+     * Not asked for a part that waits for the user, which is always marked as waiting.
+     */
+    getContentKind(content: ChatResponseContent): ChatConversationRailMarkerKind | undefined;
+}
+
 @injectable()
 export class ChatConversationRailServiceImpl implements ChatConversationRailService {
+
+    @inject(ContributionProvider) @named(ChatConversationRailContribution)
+    protected readonly contributions: ContributionProvider<ChatConversationRailContribution>;
 
     getMarkers(model: ChatModel): ChatConversationRailMarker[] {
         return model.getBranches().flatMap(branch => {
@@ -90,6 +107,12 @@ export class ChatConversationRailServiceImpl implements ChatConversationRailServ
     protected getContentKind(content: ChatResponseContent, inProgress: boolean): ChatConversationRailMarkerKind | undefined {
         if (inProgress && this.isAwaitingInteraction(content)) {
             return 'waiting';
+        }
+        for (const contribution of this.contributions.getContributions()) {
+            const kind = contribution.getContentKind(content);
+            if (kind) {
+                return kind;
+            }
         }
         if (ToolCallChatResponseContent.is(content)) {
             if (!content.finished) {
