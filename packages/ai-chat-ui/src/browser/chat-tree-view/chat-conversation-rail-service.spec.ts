@@ -18,6 +18,7 @@ import { expect } from 'chai';
 import {
     ChatModel,
     ChatResponseContent,
+    ErrorChatResponseContentImpl,
     InteractiveContent,
     MarkdownChatResponseContentImpl,
     MutableChatRequestModel,
@@ -117,7 +118,7 @@ describe('ChatConversationRailServiceImpl', () => {
             const toolCall = createToolCall();
             toolCall.requestUserConfirmation();
             const markers = service.getMarkers(createModel({ isComplete: false, content: [new MarkdownChatResponseContentImpl('text'), toolCall] }));
-            expect(markers[1]).to.deep.equal({ id: 'response-0:1', kind: 'waiting', nodeId: 'response-0', requestId: 'request-0' });
+            expect(markers[1]).to.deep.equal({ id: 'response-0:1', kind: 'waiting', nodeId: 'response-0', requestId: 'request-0', contentIndex: 1 });
         });
 
         it('marks a tool call that awaits input of the user as waiting', () => {
@@ -211,6 +212,19 @@ describe('ChatConversationRailServiceImpl', () => {
             expect(markers[2]).to.deep.equal({ id: 'response-0:error', kind: 'error', nodeId: 'response-0', requestId: 'request-0' });
         });
 
+        it('marks the error part of a failed response instead of the response', () => {
+            const markers = service.getMarkers(createModel({
+                isError: true,
+                content: [new MarkdownChatResponseContentImpl('text'), new ErrorChatResponseContentImpl(new Error('failed')), new MarkdownChatResponseContentImpl('more')]
+            }));
+            expect(markers.slice(1)).to.deep.equal([{ id: 'response-0:1', kind: 'error', nodeId: 'response-0', requestId: 'request-0', contentIndex: 1 }]);
+        });
+
+        it('marks an error part of a response that did not fail', () => {
+            const markers = service.getMarkers(createModel({ content: [new ErrorChatResponseContentImpl(new Error('failed')), new MarkdownChatResponseContentImpl('text')] }));
+            expect(markers.slice(1)).to.deep.equal([{ id: 'response-0:0', kind: 'error', nodeId: 'response-0', requestId: 'request-0', contentIndex: 0 }]);
+        });
+
         it('gives every marker a unique id', () => {
             const first = createToolCall();
             first.complete({ content: [{ type: 'error', data: 'failed' }] });
@@ -223,16 +237,14 @@ describe('ChatConversationRailServiceImpl', () => {
 
     describe('fitMarkers', () => {
 
-        const spacing = ChatConversationRailServiceImpl.MARKER_MIN_SPACING;
-
         it('returns the markers unchanged when they fit', () => {
             const markers = [createMarker('a', 'request'), createMarker('a', 'decision', '0'), createMarker('b', 'request')];
-            expect(service.fitMarkers(markers, 3 * spacing)).to.equal(markers);
+            expect(service.fitMarkers(markers, 3)).to.equal(markers);
         });
 
         it('merges the markers to one per request when they do not fit', () => {
             const markers = [createMarker('a', 'request'), createMarker('a', 'decision', '0'), createMarker('b', 'request')];
-            expect(service.fitMarkers(markers, 3 * spacing - 1)).to.deep.equal([
+            expect(service.fitMarkers(markers, 2)).to.deep.equal([
                 { id: 'a', kind: 'request', nodeId: 'a', requestId: 'a' },
                 { id: 'b', kind: 'request', nodeId: 'b', requestId: 'b' }
             ]);
@@ -240,24 +252,24 @@ describe('ChatConversationRailServiceImpl', () => {
 
         it('keeps one marker per request even if the merged markers do not fit either', () => {
             const markers = [createMarker('a', 'request'), createMarker('b', 'request'), createMarker('c', 'request')];
-            expect(service.fitMarkers(markers, spacing).map(marker => marker.id)).to.deep.equal(['a', 'b', 'c']);
+            expect(service.fitMarkers(markers, 1).map(marker => marker.id)).to.deep.equal(['a', 'b', 'c']);
         });
 
         it('shows an error of the request on the merged marker', () => {
             const markers = [createMarker('a', 'request'), createMarker('a', 'decision', '0'), createMarker('a', 'error', 'error')];
-            expect(kinds(service.fitMarkers(markers, spacing))).to.deep.equal(['error']);
+            expect(kinds(service.fitMarkers(markers, 1))).to.deep.equal(['error']);
         });
 
         it('prefers a pending decision over an error, in either order', () => {
             const waitingFirst = [createMarker('a', 'request'), createMarker('a', 'waiting', '0'), createMarker('a', 'error', '1')];
             const errorFirst = [createMarker('a', 'request'), createMarker('a', 'error', '0'), createMarker('a', 'waiting', '1')];
-            expect(kinds(service.fitMarkers(waitingFirst, spacing))).to.deep.equal(['waiting']);
-            expect(kinds(service.fitMarkers(errorFirst, spacing))).to.deep.equal(['waiting']);
+            expect(kinds(service.fitMarkers(waitingFirst, 1))).to.deep.equal(['waiting']);
+            expect(kinds(service.fitMarkers(errorFirst, 1))).to.deep.equal(['waiting']);
         });
 
         it('does not modify the given markers', () => {
             const markers = [createMarker('a', 'request'), createMarker('a', 'error', 'error')];
-            service.fitMarkers(markers, spacing);
+            service.fitMarkers(markers, 1);
             expect(kinds(markers)).to.deep.equal(['request', 'error']);
         });
     });

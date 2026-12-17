@@ -16,7 +16,7 @@
 .chat-tree-view-widget {
   flex: 1;
   --chat-conversation-rail-width: 22px;
-  /* Keep in sync with ChatConversationRailServiceImpl.MARKER_MIN_SPACING. */
+  /* Minimum height of a marker. The chat view reads it to tell how many markers fit. */
   --chat-conversation-rail-marker-spacing: 18px;
 }
 

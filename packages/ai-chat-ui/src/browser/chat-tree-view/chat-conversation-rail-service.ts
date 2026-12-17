@@ -13,7 +13,9 @@
 //
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
-import { ChatModel, ChatResponseContent, ChatResponseModel, InteractiveContent, QuestionResponseContent, ToolCallChatResponseContent } from '@theia/ai-chat';
+import {
+    ChatModel, ChatResponseContent, ChatResponseModel, ErrorChatResponseContent, InteractiveContent, QuestionResponseContent, ToolCallChatResponseContent
+} from '@theia/ai-chat';
 import { injectable } from '@theia/core/shared/inversify';
 
 export interface ChatConversationRailMarker {
@@ -24,6 +26,8 @@ export interface ChatConversationRailMarker {
     nodeId: string;
     /** Id of the request the marker belongs to, also for markers of the response. */
     requestId: string;
+    /** Index of the part of the response that is revealed. Without it, the start of the row is revealed. */
+    contentIndex?: number;
 }
 
 export type ChatConversationRailMarkerKind = 'request' | 'decision' | 'waiting' | 'error';
@@ -32,15 +36,12 @@ export const ChatConversationRailService = Symbol('ChatConversationRailService')
 export interface ChatConversationRailService {
     /** Returns the markers of the active branch of the given conversation, in order. */
     getMarkers(model: ChatModel): ChatConversationRailMarker[];
-    /** Merges the markers to one per request when they do not fit into a rail of the given height. */
-    fitMarkers(markers: ChatConversationRailMarker[], railHeight: number): ChatConversationRailMarker[];
+    /** Merges the markers to one per request when the rail has room for fewer markers than given. */
+    fitMarkers(markers: ChatConversationRailMarker[], capacity: number): ChatConversationRailMarker[];
 }
 
 @injectable()
 export class ChatConversationRailServiceImpl implements ChatConversationRailService {
-
-    /** Minimum height of a marker in pixels. Keep in sync with `--chat-conversation-rail-marker-spacing`. */
-    static readonly MARKER_MIN_SPACING = 18;
 
     getMarkers(model: ChatModel): ChatConversationRailMarker[] {
         return model.getBranches().flatMap(branch => {
@@ -52,8 +53,7 @@ export class ChatConversationRailServiceImpl implements ChatConversationRailServ
         });
     }
 
-    fitMarkers(markers: ChatConversationRailMarker[], railHeight: number): ChatConversationRailMarker[] {
-        const capacity = Math.floor(railHeight / ChatConversationRailServiceImpl.MARKER_MIN_SPACING);
+    fitMarkers(markers: ChatConversationRailMarker[], capacity: number): ChatConversationRailMarker[] {
         if (markers.length <= capacity) {
             return markers;
         }
@@ -76,10 +76,11 @@ export class ChatConversationRailServiceImpl implements ChatConversationRailServ
         response.response.content.forEach((content, index) => {
             const kind = this.getContentKind(content, inProgress);
             if (kind) {
-                markers.push({ id: `${response.id}:${index}`, kind, nodeId: response.id, requestId: response.requestId });
+                markers.push({ id: `${response.id}:${index}`, kind, nodeId: response.id, requestId: response.requestId, contentIndex: index });
             }
         });
-        if (response.isError) {
+        // A failed response usually shows its error as an error part, which has a marker of its own.
+        if (response.isError && !response.response.content.some(content => ErrorChatResponseContent.is(content))) {
             markers.push({ id: `${response.id}:error`, kind: 'error', nodeId: response.id, requestId: response.requestId });
         }
         return markers;
@@ -99,7 +100,8 @@ export class ChatConversationRailServiceImpl implements ChatConversationRailServ
         if (QuestionResponseContent.is(content)) {
             return content.selectedOption || content.selectedOptions?.length ? 'decision' : undefined;
         }
-        return undefined;
+        // Agents also report errors as a part of a response that does not fail as a whole.
+        return ErrorChatResponseContent.is(content) ? 'error' : undefined;
     }
 
     /** Whether a part of a response requires an action of the user right now. */

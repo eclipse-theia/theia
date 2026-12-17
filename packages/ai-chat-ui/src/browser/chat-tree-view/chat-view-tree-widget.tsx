@@ -122,6 +122,8 @@ export class ChatViewTreeWidget extends TreeWidget {
     protected static readonly FIND_EXPAND_DELAY_MS = 300;
     /** The conversation rail is only shown for conversations with at least this many requests. */
     protected static readonly RAIL_MIN_REQUESTS = 5;
+    /** Content is rendered a few frames after its row was expanded or mounted: wait at most about half a second at 60 Hz. */
+    protected static readonly REVEAL_MAX_FRAMES = 30;
 
     @inject(ContributionProvider) @named(ChatResponsePartRenderer)
     protected readonly chatResponsePartRenderers: ContributionProvider<ChatResponsePartRenderer<ChatResponseContent>>;
@@ -200,7 +202,10 @@ export class ChatViewTreeWidget extends TreeWidget {
 
     /** Ids of the request nodes that are on screen, themselves or through their response. */
     protected activeRailRequestIds: ReadonlySet<string> = new Set();
+    protected readonly onDidChangeActiveRailRequestIdsEmitter = new Emitter<void>();
     protected railUpdateScheduled = false;
+    /** Minimum height of a marker of the rail in pixels, as defined in the CSS. Read once the view is attached. */
+    protected railMarkerSpacing: number | undefined;
     /** Whether the conversation is taller than the view. The rail is only shown then. */
     protected conversationCanScroll = false;
 
@@ -268,6 +273,7 @@ export class ChatViewTreeWidget extends TreeWidget {
         ]);
 
         this.toDispose.pushAll([
+            this.onDidChangeActiveRailRequestIdsEmitter,
             this.toDisposeOnChatModelChange,
             this.activationService.onDidChangeCanRun(change => {
                 this.chatInputs.forEach(widget => {
@@ -335,14 +341,27 @@ export class ChatViewTreeWidget extends TreeWidget {
                 active.add(row.node.response.requestId);
             }
         }
+        // The rail listens for the requests on screen itself: only render the view when the rail has to be shown or hidden.
+        if (active.size !== this.activeRailRequestIds.size || [...active].some(id => !this.activeRailRequestIds.has(id))) {
+            this.activeRailRequestIds = active;
+            this.onDidChangeActiveRailRequestIdsEmitter.fire();
+        }
         const scroller = this.node.querySelector<HTMLElement>('[data-virtuoso-scroller]');
         const canScroll = !!scroller && scroller.scrollHeight > scroller.clientHeight;
-        const activeChanged = active.size !== this.activeRailRequestIds.size || [...active].some(id => !this.activeRailRequestIds.has(id));
-        if (activeChanged || canScroll !== this.conversationCanScroll) {
-            this.activeRailRequestIds = active;
+        if (canScroll !== this.conversationCanScroll) {
             this.conversationCanScroll = canScroll;
             this.update();
         }
+    }
+
+    protected getActiveRailRequestIds = (): ReadonlySet<string> => this.activeRailRequestIds;
+
+    /** The number of markers that fit into the rail at their minimum spacing, which the CSS defines. */
+    protected getRailCapacity(): number {
+        if (!this.railMarkerSpacing) {
+            this.railMarkerSpacing = parseFloat(getComputedStyle(this.node).getPropertyValue('--chat-conversation-rail-marker-spacing')) || undefined;
+        }
+        return this.railMarkerSpacing ? Math.floor(this.node.clientHeight / this.railMarkerSpacing) : Infinity;
     }
 
     /** Opens the find bar over the response tree (or refocuses it when already open). */
@@ -406,31 +425,42 @@ export class ChatViewTreeWidget extends TreeWidget {
         if (row === undefined) {
             return;
         }
-        // A collapsed message does not render its content: expand it and wait until the match is rendered,
-        // at most about half a second at 60 Hz.
-        const expanded = (isRequestNode(row.node) || isResponseNode(row.node)) && this.isCollapsed(row.node);
-        if (expanded) {
-            this.collapsedNodeIds.delete(match.nodeId);
-            this.update();
-        }
-        let framesLeft = expanded ? 30 : 0;
-        const settle = (): void => {
+        // A collapsed message does not render its content: wait until the match is rendered.
+        const expanded = this.expandMessage(row.node);
+        this.whenRowRendered(row, 'center', expanded ? ChatViewTreeWidget.REVEAL_MAX_FRAMES : 0, () => {
             this.findHighlighter.refresh();
-            if (!this.findHighlighter.hasCurrentTarget && framesLeft-- > 0) {
+            return this.findHighlighter.hasCurrentTarget;
+        }, () => this.findHighlighter.scrollCurrentIntoView(this.node));
+    }
+
+    /** Expands the message of the given node. Returns whether it was collapsed. */
+    protected expandMessage(node: TreeNode): boolean {
+        if (!(isRequestNode(node) || isResponseNode(node)) || !this.isCollapsed(node)) {
+            return false;
+        }
+        this.collapsedNodeIds.delete(node.id);
+        this.update();
+        return true;
+    }
+
+    /**
+     * Mounts the given row via virtuoso when it is not rendered yet. Then calls `done` once `isRendered` returns `true`,
+     * or after it was checked for the given number of frames.
+     */
+    protected whenRowRendered(row: TreeWidget.NodeRow, align: 'start' | 'center', frames: number, isRendered: () => boolean, done: () => void): void {
+        let framesLeft = frames;
+        const settle = (): void => {
+            if (!isRendered() && framesLeft-- > 0) {
                 requestAnimationFrame(settle);
                 return;
             }
-            this.findHighlighter.scrollCurrentIntoView(this.node);
+            done();
         };
-        if (this.findHighlighter.findRow(this.node, match.nodeId)) {
+        if (this.findHighlighter.findRow(this.node, row.node.id)) {
             requestAnimationFrame(settle);
             return;
         }
-        this.view?.list?.scrollIntoView({
-            index: row.index,
-            align: 'center',
-            done: settle
-        });
+        this.view?.list?.scrollIntoView({ index: row.index, align, done: settle });
     }
 
     protected override onAfterAttach(msg: Message): void {
@@ -494,7 +524,7 @@ export class ChatViewTreeWidget extends TreeWidget {
             return this.renderDisabledMessage();
         }
 
-        const markers = this.chatConversationRailService.fitMarkers(this.railMarkers, this.node.clientHeight);
+        const markers = this.chatConversationRailService.fitMarkers(this.railMarkers, this.getRailCapacity());
 
         const hasMessages = CompositeTreeNode.is(model.root) && model.root.children?.length > 0;
         const requestCount = this.railMarkers.filter(marker => marker.kind === 'request').length;
@@ -504,7 +534,12 @@ export class ChatViewTreeWidget extends TreeWidget {
         return <React.Fragment>
             {hasMessages ? super.renderTree(model) : this.renderWelcomeMessage()}
             {showRail
-                && <ChatConversationRail markers={markers} onReveal={this.revealRailMarker} activeRequestIds={this.activeRailRequestIds} />}
+                && <ChatConversationRail
+                    markers={markers}
+                    onReveal={this.revealRailMarker}
+                    getActiveRequestIds={this.getActiveRailRequestIds}
+                    onDidChangeActiveRequestIds={this.onDidChangeActiveRailRequestIdsEmitter.event}
+                />}
             {this.renderScrollToBottomButton()}
         </React.Fragment>;
     }
@@ -882,10 +917,50 @@ export class ChatViewTreeWidget extends TreeWidget {
 
     protected revealRailMarker = (marker: ChatConversationRailMarker): void => {
         const row = this.rows.get(marker.nodeId);
-        if (row) {
-            this.view?.list?.scrollToIndex({ index: row.index, align: 'start' });
+        if (!row) {
+            return;
         }
+        if (marker.contentIndex === undefined) {
+            this.view?.list?.scrollToIndex({ index: row.index, align: 'start' });
+            return;
+        }
+        this.revealResponsePart(row, marker.contentIndex);
     };
+
+    /**
+     * Reveals a part of a response: expands the response when it is collapsed, mounts its row via virtuoso when
+     * it is not rendered yet, then scrolls the part itself into view (a response can be taller than the viewport).
+     */
+    protected revealResponsePart(row: TreeWidget.NodeRow, contentIndex: number): void {
+        const nodeId = row.node.id;
+        this.expandMessage(row.node);
+        this.whenRowRendered(row, 'start', ChatViewTreeWidget.REVEAL_MAX_FRAMES, () => !!this.findResponsePartElement(nodeId, contentIndex), () => {
+            const part = this.findResponsePartElement(nodeId, contentIndex);
+            if (part) {
+                this.scrollResponsePartToTop(part);
+            } else {
+                this.view?.list?.scrollToIndex({ index: row.index, align: 'start' });
+            }
+        });
+    }
+
+    /** The element rendering the part of the response at the given index, or `undefined` when it is not mounted. */
+    protected findResponsePartElement(nodeId: string, contentIndex: number): HTMLElement | undefined {
+        // Only the row's own parts: a delegated sub-chat renders another response node inside a content element.
+        return this.findHighlighter.findRow(this.node, nodeId)
+            ?.querySelectorAll<HTMLElement>(':scope > .theia-ResponseNode > .theia-ResponseNode-Content')[contentIndex];
+    }
+
+    /** Scrolls the conversation so that the given part of a response starts right below the pinned header of its message. */
+    protected scrollResponsePartToTop(part: HTMLElement): void {
+        const scroller = this.node.querySelector<HTMLElement>('[data-virtuoso-scroller]');
+        if (!scroller) {
+            return;
+        }
+        const header = part.closest('.theia-ChatNode')?.querySelector<HTMLElement>(':scope > .theia-ChatNodeHeader');
+        const offset = part.getBoundingClientRect().top - scroller.getBoundingClientRect().top - (header?.offsetHeight ?? 0);
+        scroller.scrollTop = Math.max(0, Math.min(scroller.scrollTop + offset, scroller.scrollHeight - scroller.clientHeight));
+    }
 
     protected getAgentLabel(node: RequestNode | ResponseNode): string {
         if (isRequestNode(node)) {

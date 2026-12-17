@@ -14,13 +14,16 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 import * as React from '@theia/core/shared/react';
+import { Event } from '@theia/core/lib/common/event';
 import { nls } from '@theia/core/lib/common/nls';
 import { ChatConversationRailMarker, ChatConversationRailMarkerKind } from './chat-conversation-rail-service.js';
 import { codicon } from '@theia/core/lib/browser';
 
 export interface ChatConversationRailProps {
     markers: ChatConversationRailMarker[];
-    activeRequestIds: ReadonlySet<string>;
+    /** Ids of the requests that are on screen. Has to return the same set until {@link onDidChangeActiveRequestIds} fires. */
+    getActiveRequestIds: () => ReadonlySet<string>;
+    onDidChangeActiveRequestIds: Event<void>;
     onReveal: (marker: ChatConversationRailMarker) => void;
 }
 
@@ -30,7 +33,14 @@ const MARKER_ICONS: Record<Exclude<ChatConversationRailMarkerKind, 'request'>, s
     error: 'error'
 };
 
-export const ChatConversationRail = ({ markers, onReveal, activeRequestIds }: ChatConversationRailProps): React.ReactNode => {
+export const ChatConversationRail = ({ markers, onReveal, getActiveRequestIds, onDidChangeActiveRequestIds }: ChatConversationRailProps): React.ReactNode => {
+    // The rail subscribes on its own, so that scrolling the conversation renders the rail only and not the whole chat view.
+    const subscribe = React.useCallback((listener: () => void) => {
+        const subscription = onDidChangeActiveRequestIds(listener);
+        return () => subscription.dispose();
+    }, [onDidChangeActiveRequestIds]);
+    const activeRequestIds = React.useSyncExternalStore(subscribe, getActiveRequestIds);
+
     // eslint-disable-next-line no-null/no-null
     const railRef = React.useRef<HTMLDivElement>(null);
 
@@ -89,7 +99,7 @@ export const ChatConversationRail = ({ markers, onReveal, activeRequestIds }: Ch
 };
 
 /** The index of the marker an arrow key, `Home` or `End` moves the focus to, or `undefined` for any other key. */
-const getNextMarkerIndex = (key: string, current: number, count: number): number | undefined => {
+export const getNextMarkerIndex = (key: string, current: number, count: number): number | undefined => {
     switch (key) {
         case 'ArrowDown': return Math.min(current + 1, count - 1);
         case 'ArrowUp': return Math.max(current - 1, 0);
