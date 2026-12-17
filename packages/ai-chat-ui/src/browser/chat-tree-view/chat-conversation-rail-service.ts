@@ -92,10 +92,14 @@ export class ChatConversationRailServiceImpl implements ChatConversationRailServ
             return 'waiting';
         }
         if (ToolCallChatResponseContent.is(content)) {
-            if (ToolCallChatResponseContent.isDenialResult(content.result)) {
-                return 'decision';
+            if (!content.finished) {
+                return undefined;
             }
-            return content.finished && ToolCallChatResponseContent.isErrorResult(content.result) ? 'error' : undefined;
+            if (ToolCallChatResponseContent.isErrorResult(content.result)) {
+                return 'error';
+            }
+            // Only a tool call the user was asked about is a decision: one that was allowed or denied automatically is not.
+            return content.confirmationRequested ? 'decision' : undefined;
         }
         if (QuestionResponseContent.is(content)) {
             return content.selectedOption || content.selectedOptions?.length ? 'decision' : undefined;

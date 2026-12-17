@@ -215,6 +215,53 @@ describe('Chat Content Serialization', () => {
             expect(deserialized.kind).to.equal('toolCall');
         });
 
+        it('should remember that the user was asked for confirmation, also after the decision', () => {
+            const allowed = new ToolCallChatResponseContentImpl('id', 'toolName', '{}');
+            expect(allowed.confirmationRequested).to.be.false;
+            allowed.requestUserConfirmation();
+            allowed.confirm();
+            expect(allowed.confirmationRequested).to.be.true;
+
+            const denied = new ToolCallChatResponseContentImpl('id', 'toolName', '{}');
+            denied.requestUserConfirmation();
+            denied.deny();
+            expect(denied.confirmationRequested).to.be.true;
+        });
+
+        it('should not consider a tool call that was confirmed or denied without asking as requested', () => {
+            const allowed = new ToolCallChatResponseContentImpl('id', 'toolName', '{}');
+            allowed.confirm();
+            expect(allowed.confirmationRequested).to.be.false;
+
+            const denied = new ToolCallChatResponseContentImpl('id', 'toolName', '{}');
+            denied.deny();
+            expect(denied.confirmationRequested).to.be.false;
+        });
+
+        it('should persist and restore that the user was asked for confirmation', async () => {
+            const original = new ToolCallChatResponseContentImpl('id', 'toolName', '{}');
+            original.requestUserConfirmation();
+            original.confirm();
+            original.complete('result');
+
+            const serialized = original.toSerializable();
+            expect(serialized.data.confirmationRequested).to.be.true;
+
+            const deserialized = await registry.deserialize({ ...serialized, fallbackMessage: '' }) as ToolCallChatResponseContentImpl;
+            expect(deserialized.confirmationRequested).to.be.true;
+            expect(deserialized.isAwaitingUserConfirmation).to.be.false;
+        });
+
+        it('should not persist the confirmation request of a tool call that never asked', async () => {
+            const original = new ToolCallChatResponseContentImpl('id', 'toolName', '{}', true, 'result');
+
+            const serialized = original.toSerializable();
+            expect(serialized.data).to.not.have.property('confirmationRequested');
+
+            const deserialized = await registry.deserialize({ ...serialized, fallbackMessage: '' }) as ToolCallChatResponseContentImpl;
+            expect(deserialized.confirmationRequested).to.be.false;
+        });
+
         it('should mark an unfinished tool call as interrupted when restored', async () => {
             const original = new ToolCallChatResponseContentImpl('id', 'toolName', '{}', false);
 

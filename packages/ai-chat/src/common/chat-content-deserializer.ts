@@ -295,7 +295,8 @@ export class DefaultChatContentDeserializerContribution implements ChatContentDe
                     data.arguments,
                     true,
                     result,
-                    data.data
+                    data.data,
+                    data.confirmationRequested
                 );
             }
         });

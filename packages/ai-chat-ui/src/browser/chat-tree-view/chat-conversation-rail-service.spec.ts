@@ -154,12 +154,51 @@ describe('ChatConversationRailServiceImpl', () => {
             expect(kinds(markers)).to.deep.equal(['request', 'request']);
         });
 
-        it('does not mark a confirmed tool call', () => {
+        it('does not mark a tool call the user allowed while it runs', () => {
             const toolCall = createToolCall();
             toolCall.requestUserConfirmation();
             toolCall.confirm();
             const markers = service.getMarkers(createModel({ isComplete: false, content: [toolCall] }));
             expect(kinds(markers)).to.deep.equal(['request']);
+        });
+
+        it('marks a tool call the user allowed as decision once it finished', () => {
+            const toolCall = createToolCall();
+            toolCall.requestUserConfirmation();
+            toolCall.confirm();
+            toolCall.complete({ content: [{ type: 'text', text: 'done' }] });
+            const markers = service.getMarkers(createModel({ content: [toolCall] }));
+            expect(markers[1]).to.deep.equal({ id: 'response-0:0', kind: 'decision', nodeId: 'response-0', requestId: 'request-0', contentIndex: 0 });
+        });
+
+        it('marks a tool call the user allowed as error when it failed', () => {
+            const toolCall = createToolCall();
+            toolCall.requestUserConfirmation();
+            toolCall.confirm();
+            toolCall.complete({ content: [{ type: 'error', data: 'failed' }] });
+            const markers = service.getMarkers(createModel({ content: [toolCall] }));
+            expect(kinds(markers)).to.deep.equal(['request', 'error']);
+        });
+
+        it('does not mark a tool call that was allowed without asking the user', () => {
+            const toolCall = createToolCall();
+            toolCall.confirm();
+            toolCall.complete({ content: [{ type: 'text', text: 'done' }] });
+            const markers = service.getMarkers(createModel({ content: [toolCall] }));
+            expect(kinds(markers)).to.deep.equal(['request']);
+        });
+
+        it('does not mark a tool call that was denied without asking the user', () => {
+            const toolCall = createToolCall();
+            toolCall.deny('disabled');
+            const markers = service.getMarkers(createModel({ content: [toolCall] }));
+            expect(kinds(markers)).to.deep.equal(['request']);
+        });
+
+        it('marks a restored tool call the user was asked about as decision', () => {
+            const toolCall = new ToolCallChatResponseContentImpl('tool-call', 'tool', '{}', true, 'result', undefined, true);
+            const markers = service.getMarkers(createModel({ content: [toolCall] }));
+            expect(kinds(markers)).to.deep.equal(['request', 'decision']);
         });
 
         it('marks a denied tool call as decision', () => {

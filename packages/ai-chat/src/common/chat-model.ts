@@ -618,6 +618,8 @@ export interface ToolCallContentData {
     arguments?: string;
     result?: ToolCallResult;
     data?: Record<string, string>;
+    /** Whether the user was asked to confirm the tool call. Only persisted when `true`. */
+    confirmationRequested?: boolean;
 }
 
 export interface ServerToolCallContentData {
@@ -709,6 +711,11 @@ export interface ToolCallChatResponseContent extends Required<ChatResponseConten
      * {@link requestUserConfirmation} was called and the user has neither confirmed nor denied it yet.
      */
     readonly isAwaitingUserConfirmation: boolean;
+    /**
+     * Whether the user was asked to confirm this tool call, i.e. {@link requestUserConfirmation} was called.
+     * Unlike {@link isAwaitingUserConfirmation} it stays `true` after the decision and is persisted.
+     */
+    readonly confirmationRequested?: boolean;
     whenFinished: Promise<void>;
     /**
      * Provider-specific metadata about the tool call that the language model needs back on
@@ -2618,6 +2625,7 @@ export class ToolCallChatResponseContentImpl implements ToolCallChatResponseCont
     protected _needsUserConfirmation: Promise<void>;
     protected _needsUserConfirmationResolver?: () => void;
     protected _isAwaitingUserConfirmation = false;
+    protected _confirmationRequested: boolean;
     protected _isAwaitingUserInput = false;
     protected _confirmed: Promise<boolean>;
     protected _confirmationResolver?: (value: boolean) => void;
@@ -2634,8 +2642,10 @@ export class ToolCallChatResponseContentImpl implements ToolCallChatResponseCont
         arg_string?: string,
         finished?: boolean,
         result?: ToolCallResult,
-        data?: Record<string, string>
+        data?: Record<string, string>,
+        confirmationRequested = false
     ) {
+        this._confirmationRequested = confirmationRequested;
         this._id = id;
         this._name = name;
         this._arguments = arg_string;
@@ -2708,6 +2718,10 @@ export class ToolCallChatResponseContentImpl implements ToolCallChatResponseCont
         return this._isAwaitingUserConfirmation && !this.finished;
     }
 
+    get confirmationRequested(): boolean {
+        return this._confirmationRequested;
+    }
+
     get isAwaitingUserInput(): boolean {
         return this._isAwaitingUserInput && !this.finished;
     }
@@ -2768,6 +2782,7 @@ export class ToolCallChatResponseContentImpl implements ToolCallChatResponseCont
 
     requestUserConfirmation(): void {
         this._isAwaitingUserConfirmation = true;
+        this._confirmationRequested = true;
         if (this._needsUserConfirmationResolver) {
             this._needsUserConfirmationResolver();
             this._needsUserConfirmationResolver = undefined;
@@ -2897,6 +2912,9 @@ export class ToolCallChatResponseContentImpl implements ToolCallChatResponseCont
         };
         if (this._data && Object.keys(this._data).length > 0) {
             data.data = this._data;
+        }
+        if (this._confirmationRequested) {
+            data.confirmationRequested = true;
         }
         return { kind: 'toolCall', data };
     }
