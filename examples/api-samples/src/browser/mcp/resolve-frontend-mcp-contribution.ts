@@ -36,6 +36,8 @@ export class ResolveMcpFrontendContribution
         const githubServer: RemoteMCPServerDescription = {
             name: 'github',
             serverUrl: 'https://api.githubcopilot.com/mcp/',
+            // Do not autostart: the start asks the user for a GitHub token.
+            autostart: false,
             resolve: async serverDescription => {
                 this.logger.debug('Resolving GitHub MCP server description');
 

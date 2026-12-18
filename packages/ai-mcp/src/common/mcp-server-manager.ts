@@ -129,6 +129,7 @@ export interface BaseMCPServerDescription {
 
     /**
      * Flag indicating whether the server should automatically start when the application starts.
+     * Defaults to `true`. This also applies to servers registered in code, for example with `MCPFrontendService.addOrUpdateServer`.
      */
     autostart?: boolean;
 

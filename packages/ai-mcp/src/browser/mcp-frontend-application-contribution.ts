@@ -70,6 +70,15 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
 
     protected serverChangeQueue: Promise<void> = Promise.resolve();
 
+    /**
+     * Names of the servers registered in code (not in the preferences) that the autostart already checked.
+     * Each of these servers is autostarted once only, so a server that the user stops stays stopped.
+     */
+    protected readonly checkedCodeRegisteredServers = new Set<string>();
+
+    /** Becomes `true` after the initial autostart of the servers from the preferences. */
+    protected codeRegisteredServerAutostartEnabled = false;
+
     /** Pending OAuth sign-in prompts, keyed by server name. */
     protected readonly pendingSignInPrompts = new Map<string, Progress>();
 
@@ -81,6 +90,7 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
 
         this.mcpNotificationService.onDidUpdateMCPServers(() => {
             this.dismissSettledSignInPrompts().catch(error => this.logger.error('Failed to dismiss settled MCP OAuth sign-in prompts', error));
+            this.enqueueAutoStartOfCodeRegisteredServers();
         });
 
         this.aiConfigurationService.ready.then(async () => {
@@ -98,6 +108,10 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
             });
 
             await this.autoStartServers(this.prevServers);
+
+            // Servers can also be registered in code, for example with `MCPFrontendService.addOrUpdateServer`.
+            this.codeRegisteredServerAutostartEnabled = true;
+            this.enqueueAutoStartOfCodeRegisteredServers();
 
             this.preferenceService.onPreferenceChanged(async event => {
                 if (event.preferenceName === MCP_SERVERS_PREF) {
@@ -157,9 +171,13 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
         }
         const startedServers = await this.frontendMCPService.getStartedServers();
         for (const name of this.blockedUntrustedServers) {
-            const serverDesc = this.prevServers.get(name);
-            if (serverDesc && serverDesc.autostart && !startedServers.includes(name)) {
-                await this.attemptSilentStartOrPromptForOAuth(name, serverDesc);
+            try {
+                const serverDesc = await this.getServerDescriptionForAutostart(name);
+                if (serverDesc && this.isAutostartEnabled(serverDesc) && !startedServers.includes(name)) {
+                    await this.attemptSilentStartOrPromptForOAuth(name, serverDesc);
+                }
+            } catch (error) {
+                this.logger.error(`Failed to autostart MCP server "${name}"`, error);
             }
         }
         this.blockedUntrustedServers.clear();
@@ -173,18 +191,18 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
         // being stopped during the untrusted-workspace transition.
         const activeServers = await this.frontendMCPService.getActiveServers();
         const results = await Promise.allSettled(activeServers.map(name => this.frontendMCPService.stopServer(name)));
-        results.forEach((result, index) => {
+        for (const [index, result] of results.entries()) {
             const name = activeServers[index];
             if (result.status === 'rejected') {
                 this.logger.error(`Failed to stop MCP server "${name}" on workspace-trust loss`, result.reason);
                 // Skip blocked-set bookkeeping for servers we could not actually stop.
-                return;
+                continue;
             }
-            const serverDesc = this.prevServers.get(name);
-            if (serverDesc?.autostart) {
+            const serverDesc = await this.getServerDescriptionForAutostart(name);
+            if (serverDesc && this.isAutostartEnabled(serverDesc)) {
                 this.blockedUntrustedServers.add(name);
             }
-        });
+        }
         this.updateBlockedServersStatusBar();
     }
 
@@ -208,19 +226,85 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
         const isTrusted = await this.workspaceTrustService.getWorkspaceTrust();
 
         for (const [name, serverDesc] of servers) {
-            if (serverDesc && serverDesc.autostart) {
+            if (serverDesc && this.isAutostartEnabled(serverDesc)) {
                 if (!startedServers.includes(name)) {
                     // Block MCP autostart in untrusted workspaces to prevent interaction with malicious content.
                     if (!isTrusted) {
                         this.blockedUntrustedServers.add(name);
                         continue;
                     }
-                    await this.attemptSilentStartOrPromptForOAuth(name, serverDesc);
+                    try {
+                        await this.attemptSilentStartOrPromptForOAuth(name, serverDesc);
+                    } catch (error) {
+                        // Log and continue, so that one failed start does not stop the autostart of the other servers.
+                        this.logger.error(`Failed to autostart MCP server "${name}"`, error);
+                    }
                 }
             }
         }
 
         this.updateBlockedServersStatusBar();
+    }
+
+    /**
+     * Autostart is on by default. Only an explicit `autostart: false` turns it off.
+     */
+    protected isAutostartEnabled(serverDesc: MCPServerDescription): boolean {
+        return serverDesc.autostart !== false;
+    }
+
+    /**
+     * Returns the description of a server from the preferences, or else the description of a server registered in code.
+     */
+    protected async getServerDescriptionForAutostart(name: string): Promise<MCPServerDescription | undefined> {
+        return this.prevServers.get(name) ?? this.frontendMCPService.getServerDescription(name);
+    }
+
+    /**
+     * Queues the autostart of new servers registered in code. The queue is the same as for preference changes,
+     * so that a server added from the preferences is not taken for a server registered in code.
+     */
+    protected enqueueAutoStartOfCodeRegisteredServers(): void {
+        if (!this.codeRegisteredServerAutostartEnabled) {
+            return;
+        }
+        this.serverChangeQueue = this.serverChangeQueue
+            .then(() => this.autoStartCodeRegisteredServers())
+            .catch(error => this.logger.error('Failed to autostart MCP servers registered in code', error));
+    }
+
+    /**
+     * Autostarts the servers that are registered in code and not in the preferences.
+     * Each server is checked once only, see {@link checkedCodeRegisteredServers}.
+     */
+    protected async autoStartCodeRegisteredServers(): Promise<void> {
+        const serverNames = await this.frontendMCPService.getServerNames();
+        // Forget the removed servers, so that a server registered again is autostarted again.
+        // A removed server is also not blocked any more.
+        let blockedServerRemoved = false;
+        for (const name of this.checkedCodeRegisteredServers) {
+            if (!serverNames.includes(name)) {
+                this.checkedCodeRegisteredServers.delete(name);
+                blockedServerRemoved = this.blockedUntrustedServers.delete(name) || blockedServerRemoved;
+            }
+        }
+        if (blockedServerRemoved) {
+            this.updateBlockedServersStatusBar();
+        }
+        const newServers = new Map<string, MCPServerDescription>();
+        for (const name of serverNames) {
+            if (this.prevServers.has(name) || this.checkedCodeRegisteredServers.has(name)) {
+                continue;
+            }
+            this.checkedCodeRegisteredServers.add(name);
+            const description = await this.frontendMCPService.getServerDescription(name);
+            if (description) {
+                newServers.set(name, description);
+            }
+        }
+        if (newServers.size > 0) {
+            await this.autoStartServers(newServers);
+        }
     }
 
     /**
