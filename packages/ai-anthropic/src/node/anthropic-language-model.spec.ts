@@ -19,7 +19,7 @@ import { Container, injectable } from '@theia/core/shared/inversify';
 import { ILogger } from '@theia/core';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import {
-    ANTHROPIC_RESULT_BLOCK_DATA_KEY, AnthropicModel, AnthropicModelParams, DEFAULT_MAX_TOKENS, addCacheControlToLastMessage,
+    ANTHROPIC_MESSAGE_ID_DATA_KEY, ANTHROPIC_RESULT_BLOCK_DATA_KEY, AnthropicModel, AnthropicModelParams, DEFAULT_MAX_TOKENS, addCacheControlToLastMessage,
     createAnthropicClient, mergeConsecutiveSameRoleMessages, transformToAnthropicParams
 } from './anthropic-language-model.js';
 import {
@@ -360,6 +360,73 @@ describe('AnthropicModel', () => {
         });
     });
 
+    describe('transformToAnthropicParams parallel tool calls', () => {
+        function toolCall(id: string, messageId?: string): LanguageModelMessage[] {
+            return [
+                { actor: 'ai', type: 'tool_use', id, name: 'tool', input: {}, data: messageId ? { [ANTHROPIC_MESSAGE_ID_DATA_KEY]: messageId } : undefined },
+                { actor: 'user', type: 'tool_result', tool_use_id: id, name: 'tool', content: `result ${id}` }
+            ];
+        }
+
+        it('replays parallel tool calls as the tool loop sent them: all tool_use blocks, then all tool_result blocks', () => {
+            const messages: LanguageModelMessage[] = [
+                { actor: 'user', type: 'text', text: 'question' },
+                { actor: 'ai', type: 'thinking', thinking: 'plan', signature: 'signature1' },
+                ...toolCall('a', 'msg_1'),
+                ...toolCall('b', 'msg_1'),
+                { actor: 'ai', type: 'thinking', thinking: 'next', signature: 'signature2' },
+                ...toolCall('c', 'msg_2'),
+                { actor: 'ai', type: 'text', text: 'answer' }
+            ];
+
+            const { messages: result } = transformToAnthropicParams(messages, false);
+
+            expect(result.map(message => ({
+                role: message.role,
+                blocks: (message.content as Anthropic.Messages.ContentBlockParam[]).map(block => block.type)
+            }))).to.deep.equal([
+                { role: 'user', blocks: ['text'] },
+                { role: 'assistant', blocks: ['thinking', 'tool_use', 'tool_use'] },
+                { role: 'user', blocks: ['tool_result', 'tool_result'] },
+                { role: 'assistant', blocks: ['thinking', 'tool_use'] },
+                { role: 'user', blocks: ['tool_result'] },
+                { role: 'assistant', blocks: ['text'] }
+            ]);
+        });
+
+        function blockIds(result: MessageParam[]): string[][] {
+            return result.map(message => (message.content as Anthropic.Messages.ContentBlockParam[])
+                .map(block => block.type === 'tool_use' ? block.id : block.type === 'tool_result' ? block.tool_use_id : block.type));
+        }
+
+        it('keeps back-to-back tool rounds apart when the tool calls record the response they came from', () => {
+            const messages: LanguageModelMessage[] = [
+                { actor: 'user', type: 'text', text: 'question' },
+                ...toolCall('a', 'msg_1'),
+                ...toolCall('b', 'msg_1'),
+                ...toolCall('c', 'msg_2'),
+                { actor: 'ai', type: 'text', text: 'answer' }
+            ];
+
+            const { messages: result } = transformToAnthropicParams(messages, false);
+
+            expect(blockIds(result)).to.deep.equal([['text'], ['a', 'b'], ['a', 'b'], ['c'], ['c'], ['text']]);
+        });
+
+        it('keeps the stored order of tool calls without a response id, as in sessions saved before it was recorded', () => {
+            const messages: LanguageModelMessage[] = [
+                { actor: 'user', type: 'text', text: 'question' },
+                ...toolCall('a'),
+                ...toolCall('b'),
+                { actor: 'ai', type: 'text', text: 'answer' }
+            ];
+
+            const { messages: result } = transformToAnthropicParams(messages, false);
+
+            expect(blockIds(result)).to.deep.equal([['text'], ['a'], ['a'], ['b'], ['b'], ['text']]);
+        });
+    });
+
     describe('transformToAnthropicParams thinking blocks', () => {
         function thinkingMessage(thinking: string, signature: string): LanguageModelMessage {
             return { actor: 'ai', type: 'thinking', thinking, signature };
@@ -553,6 +620,26 @@ describe('AnthropicModel', () => {
             // The rest of the streamed assistant turn and the tool result still replay.
             expect(blocks.some(block => block.type === 'tool_use' && block.id === 'call_1')).to.be.true;
             expect(blocks.some(block => block.type === 'tool_result' && block.tool_use_id === 'call_1')).to.be.true;
+        });
+
+        it('records the id of the response that requested a tool call', async () => {
+            const events = toolLoopEvents({ type: 'thinking', thinking: 'some reasoning', signature: 'sig' });
+            (events[0] as { message: { id?: string } }).message.id = 'msg_1';
+            const model = createToolLoopModel(events, []);
+            const response = await model.request({
+                messages: [{ actor: 'user', type: 'text', text: 'do something' }],
+                tools: [{ id: 'myTool', name: 'myTool', parameters: { type: 'object', properties: {} }, handler: async () => 'ok' }],
+                agentId: 'test', sessionId: 'session', requestId: 'req'
+            });
+            const parts: LanguageModelStreamResponsePart[] = [];
+            if ('stream' in response) {
+                for await (const part of response.stream) {
+                    parts.push(part);
+                }
+            }
+
+            const started = parts.flatMap(part => 'tool_calls' in part ? part.tool_calls : []).find(call => call.id === 'call_1' && call.data);
+            expect(started?.data).to.deep.equal({ [ANTHROPIC_MESSAGE_ID_DATA_KEY]: 'msg_1' });
         });
 
         it('replays a valid thinking block unchanged in the tool loop follow-up request', async () => {

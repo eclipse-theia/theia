@@ -56,6 +56,8 @@ export const DEFAULT_MAX_TOKENS = 4096;
  * for rendering (see {@link buildServerToolResultPart}).
  */
 export const ANTHROPIC_RESULT_BLOCK_DATA_KEY = 'anthropicResultBlock';
+/** Key in a tool call's `data` for the id of the API response that requested it, so that its round can be restored on replay. */
+export const ANTHROPIC_MESSAGE_ID_DATA_KEY = 'anthropicMessageId';
 
 /** Origin of the official Anthropic API, the SDK's default base URL. */
 const ANTHROPIC_API_ORIGIN = 'https://api.anthropic.com';
@@ -196,7 +198,7 @@ export function transformToAnthropicParams(
     const systemMessage: Anthropic.Messages.TextBlockParam[] | undefined =
         systemMessageText ? [{ type: 'text', text: systemMessageText, cache_control: addCacheControl ? { type: 'ephemeral' } : undefined }] : undefined;
 
-    const convertedMessages = messages
+    const convertedMessages = groupParallelToolCalls(messages)
         .filter(message => message.actor !== 'system')
         // The deferred-tool search is surfaced to the UI (see stream handling) but is executed by Anthropic
         // internally; it must not be echoed back as history, so drop it before replay.
@@ -212,6 +214,53 @@ export function transformToAnthropicParams(
         messages: mergeConsecutiveSameRoleMessages(convertedMessages),
         systemMessage,
     };
+}
+
+/**
+ * The chat history stores each tool call as a `tool_use` / `tool_result` pair, so parallel tool calls come back
+ * interleaved, whereas the tool loop sent them as one assistant message with all `tool_use` blocks followed by one
+ * user message with all `tool_result` blocks. Restores that original order, as thinking blocks are bound to the exact
+ * conversation that preceded them and the API rejects them once an earlier turn changed.
+ *
+ * Tool calls are grouped by the id of the API response that requested them, so that two rounds without a thinking or
+ * text block in between stay separate. Tool calls without that id, e.g. from sessions saved before it was recorded,
+ * keep their stored order.
+ */
+export function groupParallelToolCalls(messages: readonly LanguageModelMessage[]): LanguageModelMessage[] {
+    const result: LanguageModelMessage[] = [];
+    let index = 0;
+    while (index < messages.length) {
+        const toolUses: LanguageModelMessage[] = [];
+        const toolResults: LanguageModelMessage[] = [];
+        while (isToolCallPair(messages[index], messages[index + 1]) && (toolUses.length === 0 || isSameRound(toolUses[0], messages[index]))) {
+            // A tool call without a response id never starts a group, so it is replayed in its stored order.
+            toolUses.push(messages[index]);
+            toolResults.push(messages[index + 1]);
+            index += 2;
+        }
+        if (toolUses.length > 0) {
+            result.push(...toolUses, ...toolResults);
+        } else {
+            result.push(messages[index]);
+            index++;
+        }
+    }
+    return result;
+}
+
+function isSameRound(first: LanguageModelMessage, next: LanguageModelMessage): boolean {
+    const roundOf = (message: LanguageModelMessage): string | undefined =>
+        LanguageModelMessage.isToolUseMessage(message) ? message.data?.[ANTHROPIC_MESSAGE_ID_DATA_KEY] : undefined;
+    const firstRound = roundOf(first);
+    const nextRound = roundOf(next);
+    return firstRound !== undefined && firstRound === nextRound;
+}
+
+function isToolCallPair(toolUse: LanguageModelMessage | undefined, toolResult: LanguageModelMessage | undefined): boolean {
+    return !!toolUse && !!toolResult
+        && LanguageModelMessage.isToolUseMessage(toolUse)
+        && LanguageModelMessage.isToolResultMessage(toolResult)
+        && toolResult.tool_use_id === toolUse.id;
 }
 
 export function mergeConsecutiveSameRoleMessages(messages: MessageParam[]): MessageParam[] {
@@ -589,7 +638,12 @@ export class AnthropicModel implements LanguageModel {
                             }
                             if (contentBlock.type === 'tool_use') {
                                 toolCall = { name: contentBlock.name!, args: '', id: contentBlock.id!, index: event.index };
-                                yield { tool_calls: [{ finished: false, id: toolCall.id, function: { name: toolCall.name, arguments: toolCall.args } }] };
+                                yield {
+                                    tool_calls: [{
+                                        finished: false, id: toolCall.id, function: { name: toolCall.name, arguments: toolCall.args },
+                                        data: currentMessage ? { [ANTHROPIC_MESSAGE_ID_DATA_KEY]: currentMessage.id } : undefined
+                                    }]
+                                };
                             }
                             if (contentBlock.type === 'server_tool_use') {
                                 // The deferred-tool search invocation also arrives as `server_tool_use` (native name
