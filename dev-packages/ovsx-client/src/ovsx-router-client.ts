@@ -186,9 +186,11 @@ export class OVSXRouterClient implements OVSXClient {
             result.extensions.forEach(extension => filtering.push(this.filterExtension(sourceUri, extension)));
         });
         const extensions = removeNullValues(await Promise.all(filtering));
+        const queried = Array.from(results.values());
         return {
-            offset: 0,
-            totalSize: extensions.length,
+            // report what the registries announce, not the size of the merged page, so that callers can page
+            offset: queried.length > 0 ? Math.min(...queried.map(result => result.offset)) : 0,
+            totalSize: queried.length > 0 ? Math.max(...queried.map(result => result.totalSize)) : 0,
             extensions
         };
     }

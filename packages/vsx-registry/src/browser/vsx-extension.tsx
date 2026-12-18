@@ -16,7 +16,7 @@
 
 import * as React from '@theia/core/shared/react';
 import * as DOMPurify from '@theia/core/shared/dompurify';
-import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
+import { injectable, inject, named, postConstruct } from '@theia/core/shared/inversify';
 import URI from '@theia/core/lib/common/uri';
 import { TreeElement, TreeElementNode } from '@theia/core/lib/browser/source-tree';
 import { OpenerService, open, OpenerOptions } from '@theia/core/lib/browser/opener-service';
@@ -30,12 +30,14 @@ import { VSXEnvironment } from '../common/vsx-environment.js';
 import { VSXExtensionsSearchModel } from './vsx-extensions-search-model.js';
 import { TypeBadge } from './type-badge.js';
 import { ExtensionCard, ExtensionCardTrust } from './extension-card.js';
-import { CommandRegistry, MenuPath, nls } from '@theia/core/lib/common';
+import { CommandRegistry, ILogger, MenuPath, nls } from '@theia/core/lib/common';
+import { MessageService } from '@theia/core/lib/common/message-service';
 import { codicon, ConfirmDialog, ContextMenuRenderer, HoverService, TreeWidget } from '@theia/core/lib/browser';
 import { VSXExtensionNamespaceAccess, VSXUser } from '@theia/ovsx-client/lib/ovsx-types';
 import { WindowService } from '@theia/core/lib/browser/window/window-service';
 import { MarkdownStringImpl } from '@theia/core/lib/common/markdown-rendering';
 import { VSXExtensionsModel } from './vsx-extensions-model.js';
+import { VSXExtensionsUpdateService } from './vsx-extensions-update-service.js';
 
 export const EXTENSIONS_CONTEXT_MENU: MenuPath = ['extensions_context_menu'];
 
@@ -148,6 +150,15 @@ export class VSXExtension implements VSXExtensionData, TreeElement {
     @inject(WorkspaceTrustService)
     protected readonly workspaceTrustService: WorkspaceTrustService;
 
+    @inject(MessageService)
+    protected readonly messageService: MessageService;
+
+    @inject(ILogger) @named('vsx-registry:VSXExtension')
+    protected readonly logger: ILogger;
+
+    @inject(VSXExtensionsUpdateService)
+    protected readonly updateService: VSXExtensionsUpdateService;
+
     protected readonly data: Partial<VSXExtensionData> = {};
 
     protected registryUri: Promise<string>;
@@ -207,6 +218,14 @@ export class VSXExtension implements VSXExtensionData, TreeElement {
 
     get builtin(): boolean {
         return this.model.isBuiltIn(this.id);
+    }
+
+    get latestVersion(): string | undefined {
+        return this.updateService.getLatestVersion(this.id);
+    }
+
+    get outdated(): boolean {
+        return this.updateService.isOutdated(this.id);
     }
 
     update(data: Partial<VSXExtensionData>): void {
@@ -452,6 +471,29 @@ export class VSXExtension implements VSXExtensionData, TreeElement {
             ));
     }
 
+    /**
+     * Resolves `true` when the update was installed and `false` when there was nothing to do, another task
+     * is already running on this extension, or the update failed (a warning is shown then). Never rejects.
+     */
+    async installUpdate(): Promise<boolean> {
+        if (this.currentTask) {
+            return false;
+        }
+        let installed = false;
+        try {
+            await this.runTask(nls.localize('theia/vsx-registry/updating', 'Updating'),
+                () => this.progressService.withProgress(
+                    nls.localize('theia/vsx-registry/updatingExtension', "Updating extension '{0}' to v{1}...", this.id, this.latestVersion ?? 0), 'extensions',
+                    async () => { installed = await this.updateService.installUpdate(this.id); }
+                ));
+        } catch (error) {
+            this.logger.warn(`Failed to update extension '${this.id}'.`, error);
+            this.messageService.warn(nls.localize('theia/vsx-registry/updateFailed', 'Failed to update {0}.', this.displayName));
+            return false;
+        }
+        return installed;
+    }
+
     handleContextMenu(e: React.MouseEvent<HTMLElement, MouseEvent>): void {
         e.preventDefault();
         this.contextMenuRenderer.render({
@@ -522,6 +564,17 @@ export abstract class AbstractVSXExtensionComponent<Props extends AbstractVSXExt
         }
     };
 
+    readonly installUpdate = async (event?: React.MouseEvent) => {
+        event?.stopPropagation();
+        try {
+            const pending = this.props.extension.installUpdate();
+            this.forceUpdate();
+            await pending;
+        } finally {
+            this.forceUpdate();
+        }
+    };
+
     readonly uninstall = async (event?: React.MouseEvent) => {
         event?.stopPropagation();
         try {
@@ -544,7 +597,7 @@ export abstract class AbstractVSXExtensionComponent<Props extends AbstractVSXExt
     };
 
     protected renderAction(host?: TreeWidget): React.ReactNode {
-        const { builtin, currentTask, disabled, uninstalled, installed, deployed } = this.props.extension;
+        const { builtin, currentTask, disabled, uninstalled, installed, deployed, outdated, latestVersion } = this.props.extension;
         const isFocused = (host?.model.getFocusedNode() as TreeElementNode)?.element === this.props.extension;
         const tabIndex = (!host || isFocused) ? 0 : undefined;
         const inactive = disabled || uninstalled || !installed;
@@ -555,6 +608,12 @@ export abstract class AbstractVSXExtensionComponent<Props extends AbstractVSXExt
         return <div>
             {
                 outOfSync && <button className="theia-button action" onClick={this.reloadWindow}>{nls.localizeByDefault('Reload Window')}</button>
+            }
+            {
+                !builtin && outdated && !uninstalled && <button
+                    className="theia-button prominent action"
+                    title={nls.localizeByDefault('Update to v{0}', latestVersion ?? '')}
+                    onClick={this.installUpdate}>{nls.localizeByDefault('Update')}</button>
             }
             {
                 !builtin && installed && !uninstalled && <button className="theia-button action" onClick={this.uninstall}>{nls.localizeByDefault('Uninstall')}</button>

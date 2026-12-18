@@ -39,6 +39,7 @@ import { WorkspaceRecommendationsService } from './recommended-extensions/worksp
 @injectable()
 export class VSXExtensionsModel {
     protected initialized: Promise<void>;
+    protected installedInitialized: Promise<void>;
     /**
      * Single source for all extensions
      */
@@ -111,11 +112,17 @@ export class VSXExtensionsModel {
     }
 
     protected async doInit(): Promise<void> {
+        this.installedInitialized = this.initInstalled().catch(e => this.logger.error(e));
         await Promise.all([
-            this.initInstalled(),
+            this.installedInitialized,
             this.initSearchResult(),
             this.initRecommended(),
         ]);
+    }
+
+    /** Resolves once the installed extensions were read for the first time. */
+    get ready(): Promise<void> {
+        return this.installedInitialized;
     }
 
     get onDidChange(): Event<void> {

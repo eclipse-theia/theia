@@ -21,6 +21,7 @@ import { PluginIdentifiers } from '@theia/plugin-ext';
 import { ExtensionsSourceContribution, SearchResult } from './extensions-source-contribution.js';
 import { VSXExtension } from './vsx-extension.js';
 import { VSXExtensionsModel } from './vsx-extensions-model.js';
+import { VSXExtensionsUpdateService } from './vsx-extensions-update-service.js';
 
 /**
  * Adapter that exposes the VSX extensions model as a generic `ExtensionsSourceContribution`.
@@ -41,12 +42,24 @@ export class VSXExtensionsContributionAdapter implements ExtensionsSourceContrib
     @inject(VSXExtensionsModel)
     protected readonly model: VSXExtensionsModel;
 
+    @inject(VSXExtensionsUpdateService)
+    protected readonly updateService: VSXExtensionsUpdateService;
+
     get onDidChange(): Event<void> {
-        return this.model.onDidChange;
+        return Event.any(this.model.onDidChange, this.updateService.onDidChange);
     }
 
     *resolveInstalled(): Iterable<TreeElement> {
         yield* this.installedExtensions(false);
+    }
+
+    *resolveOutdated(): Iterable<TreeElement> {
+        for (const id of this.updateService.getOutdatedIds()) {
+            const extension = this.model.getExtension(id);
+            if (extension) {
+                yield extension;
+            }
+        }
     }
 
     *resolveBuiltIn(): Iterable<TreeElement> {
