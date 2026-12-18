@@ -133,7 +133,12 @@ export class DocumentsMainImpl implements DocumentsMain, Disposable {
                     forceMoveMarkers: edit.forceMoveMarkers
                 });
             }
-            e.model.textEditorModel.applyEdits(editOperations);
+            if (editOperations.length) {
+                const textModel = e.model.textEditorModel;
+                textModel.pushStackElement();
+                textModel.pushEditOperations([], editOperations, () => []);
+                textModel.pushStackElement();
+            }
         }));
         this.toDispose.push(modelService.onModelDirtyChanged(m => {
             this.proxy.$acceptDirtyStateChanged(m.textEditorModel.uri, m.dirty);
