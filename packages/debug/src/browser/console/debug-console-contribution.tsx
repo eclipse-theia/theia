@@ -274,7 +274,7 @@ export class DebugConsoleContribution extends AbstractViewContribution<ConsoleWi
             label: Severity.toLocaleString(e)
         }));
 
-        return <div onMouseEnter={this.handleSeverityMouseEnter}>
+        return <div className="debug-console-selector-container" onMouseEnter={this.handleSeverityMouseEnter}>
             <SelectComponent
                 id={this.DEBUG_CONSOLE_SEVERITY_ID}
                 key="debugConsoleSeverity"
@@ -322,7 +322,7 @@ export class DebugConsoleContribution extends AbstractViewContribution<ConsoleWi
 
         const selectedId = this.consoleSessionManager.selectedSession?.id;
 
-        return <div onMouseEnter={this.handleSessionSelectorMouseEnter}><SelectComponent
+        return <div className="debug-console-selector-container" onMouseEnter={this.handleSessionSelectorMouseEnter}><SelectComponent
             key="debugConsoleSelector"
             options={availableConsoles}
             defaultValue={selectedId}
