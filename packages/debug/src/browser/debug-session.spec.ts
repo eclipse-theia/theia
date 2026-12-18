@@ -22,7 +22,7 @@ FrontendApplicationConfigProvider.set({});
 import { expect } from 'chai';
 import { DebugProtocol } from '@vscode/debugprotocol';
 import { Container, interfaces } from '@theia/core/shared/inversify';
-import { CommandService, ContributionProvider, ILogger, MessageClient } from '@theia/core';
+import { CommandService, ContributionProvider, ILogger, Message, MessageClient, MessageType } from '@theia/core';
 import { LabelProvider } from '@theia/core/lib/browser';
 import { Event } from '@theia/core/lib/common/event';
 import { EditorManager } from '@theia/editor/lib/browser';
@@ -82,16 +82,25 @@ describe('DebugSession', () => {
     before(() => disableJSDOM = enableJSDOM());
     after(() => disableJSDOM());
 
-    function createSession(channel: TestDebugChannel): { session: DebugSession; connection: DebugSessionConnection; loggerErrors: unknown[][] } {
+    function createSession(channel: TestDebugChannel): {
+        session: DebugSession; connection: DebugSessionConnection; loggerErrors: unknown[][]; shownMessages: Message[]
+    } {
         const loggerErrors: unknown[][] = [];
+        const shownMessages: Message[] = [];
         const container = new Container();
         container.bind(BreakpointManager).toConstantValue({ onDidChangeMarkers: Event.None } as unknown as BreakpointManager);
         container.bind(ContributionProvider).toConstantValue({ getContributions: () => [] }).whenTargetNamed(DebugContribution);
         container.bind(DebugPreferences).toConstantValue({} as DebugPreferences);
         container.bind(ILogger).toConstantValue({ error: (...args: unknown[]) => loggerErrors.push(args) } as unknown as ILogger);
+        container.bind(MessageClient).toConstantValue({
+            showMessage: async (message: Message) => {
+                shownMessages.push(message);
+                return undefined;
+            }
+        } as unknown as MessageClient);
         // not used by these tests
         const services: interfaces.ServiceIdentifier<unknown>[] = [
-            CommandService, TestService, DebugSessionManager, TerminalService, EditorManager, LabelProvider, MessageClient, FileService, WorkspaceService
+            CommandService, TestService, DebugSessionManager, TerminalService, EditorManager, LabelProvider, FileService, WorkspaceService
         ];
         for (const service of services) {
             container.bind(service).toConstantValue({});
@@ -100,8 +109,75 @@ describe('DebugSession', () => {
         const data: DebugSessionData = { id: 'test', options, parentSession: undefined };
         const connection = new DebugSessionConnection('test', async () => channel, undefined);
         const session = DebugSession.createContainer(container, data, connection).get(DebugSession);
-        return { session, connection, loggerErrors };
+        return { session, connection, loggerErrors, shownMessages };
     }
+
+    describe('showUser', () => {
+
+        let channel: TestDebugChannel;
+        let session: DebugSession;
+        let shownMessages: Message[];
+
+        function failWith(error: DebugProtocol.Message | undefined): void {
+            channel.send = content => {
+                const request: DebugProtocol.Request = JSON.parse(content);
+                const response: DebugProtocol.ErrorResponse = {
+                    type: 'response',
+                    seq: 0,
+                    request_seq: request.seq,
+                    command: request.command,
+                    success: false,
+                    message: 'failed',
+                    body: { error }
+                };
+                channel.receive(response);
+            };
+        }
+
+        async function expectRejection(promise: Promise<unknown>): Promise<unknown> {
+            try {
+                await promise;
+            } catch (error) {
+                return error;
+            }
+            expect.fail('the request should have been rejected');
+        }
+
+        beforeEach(async () => {
+            channel = new TestDebugChannel({});
+            ({ session, shownMessages } = createSession(channel));
+            await session.start();
+        });
+
+        it('shows the formatted error message if the adapter asks for it', async () => {
+            failWith({ id: 1, format: 'Cannot evaluate {expression}', variables: { expression: 'foo' }, showUser: true });
+            const error = await expectRejection(session.sendRequest('evaluate', { expression: 'foo' }));
+            expect((error as DebugProtocol.Response).success).to.be.false;
+            expect(shownMessages).to.have.lengthOf(1);
+            expect(shownMessages[0].type).to.equal(MessageType.Error);
+            expect(shownMessages[0].text).to.equal('Cannot evaluate foo');
+        });
+
+        it('shows the error message of a custom request', async () => {
+            failWith({ id: 1, format: 'Custom failure', showUser: true });
+            await expectRejection(session.sendCustomRequest('myCustomRequest'));
+            expect(shownMessages.map(message => message.text)).to.deep.equal(['Custom failure']);
+        });
+
+        it('does not show the error message without showUser', async () => {
+            failWith({ id: 1, format: 'Hidden failure' });
+            await expectRejection(session.sendRequest('evaluate', { expression: 'foo' }));
+            failWith(undefined);
+            await expectRejection(session.sendRequest('evaluate', { expression: 'foo' }));
+            expect(shownMessages).to.be.empty;
+        });
+
+        it('does not show the error message of requests that show errors inline', async () => {
+            failWith({ id: 1, format: 'Invalid value', showUser: true });
+            await expectRejection(session.sendRequest('setVariable', { variablesReference: 1, name: 'x', value: 'y' }));
+            expect(shownMessages).to.be.empty;
+        });
+    });
 
     describe('onDidChangeCapabilities', () => {
 
