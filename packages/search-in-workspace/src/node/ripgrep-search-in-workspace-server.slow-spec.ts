@@ -516,6 +516,50 @@ describe('ripgrep-search-in-workspace-server', function (): void {
         });
     });
 
+    it('should count the matches without returning them', async function (): Promise<void> {
+        const matchCount = await new Promise<number | undefined>((resolve, reject) => {
+            ripgrepServer.setClient({
+                onResult: (): void => {
+                    reject(new Error('Unexpected result of a count-only search.'));
+                },
+                onDone: (searchId: number, error?: string, count?: number): void => {
+                    resolve(count);
+                },
+            });
+            ripgrepServer.search('carrot', [rootDirAUri], { countOnly: true });
+        });
+
+        expect(matchCount).eq(7);
+    });
+
+    it('should count all matches regardless of the maximum number of results', async function (): Promise<void> {
+        const matchCount = await new Promise<number | undefined>(resolve => {
+            ripgrepServer.setClient({
+                onResult: (): void => { },
+                onDone: (searchId: number, error?: string, count?: number): void => {
+                    resolve(count);
+                },
+            });
+            ripgrepServer.search('lots-of-matches', [rootDirAUri], { countOnly: true, maxResults: 1000 });
+        });
+
+        expect(matchCount).eq(100000);
+    });
+
+    it('should not report a count when a count-only search is cancelled', async function (): Promise<void> {
+        const matchCount = await new Promise<number | undefined>(resolve => {
+            ripgrepServer.setClient({
+                onResult: (): void => { },
+                onDone: (searchId: number, error?: string, count?: number): void => {
+                    resolve(count);
+                },
+            });
+            ripgrepServer.search('lots-of-matches', [rootDirAUri], { countOnly: true }).then(searchId => ripgrepServer.cancel(searchId));
+        });
+
+        expect(matchCount).to.be.undefined;
+    });
+
     // Try with regexes.
     it('should search for regexes', done => {
         const pattern = 'h[e3]l+[o0]';

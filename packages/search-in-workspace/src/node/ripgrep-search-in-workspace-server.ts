@@ -73,6 +73,15 @@ interface IRgEnd {
     };
 }
 
+interface IRgSummary {
+    type: 'summary';
+    data: {
+        stats: {
+            matches: number;
+        };
+    };
+}
+
 @injectable()
 export class RipgrepSearchInWorkspaceServer implements SearchInWorkspaceServer {
 
@@ -282,6 +291,9 @@ export class RipgrepSearchInWorkspaceServer implements SearchInWorkspaceServer {
         // Running counter of results.
         let numResults = 0;
 
+        // The number of matches of a count-only search, once ripgrep has completed it.
+        let matchCount: number | undefined;
+
         // Buffer to accumulate incoming output.
         let databuf: string = '';
 
@@ -310,6 +322,17 @@ export class RipgrepSearchInWorkspaceServer implements SearchInWorkspaceServer {
                 // Get and remove the line from the data buffer.
                 const lineBuf = databuf.slice(0, eolIdx);
                 databuf = databuf.slice(eolIdx + 1);
+
+                if (options.countOnly) {
+                    // ripgrep sends its summary only when the search completes. Unlike `--count-matches`, it counts
+                    // the matches in a file before binary data, like the matches that a search reports.
+                    // Only the summary is parsed: the text of other messages cannot contain `"type":"summary"`,
+                    // since JSON escapes the quotes in strings.
+                    if (lineBuf.includes('"type":"summary"')) {
+                        matchCount = (JSON.parse(lineBuf) as IRgSummary).data.stats.matches;
+                    }
+                    continue;
+                }
 
                 const obj = JSON.parse(lineBuf) as IRgMessage;
                 if (obj.type === 'begin') {
@@ -392,7 +415,7 @@ export class RipgrepSearchInWorkspaceServer implements SearchInWorkspaceServer {
                 return;
             }
 
-            this.wrapUpSearch(searchId);
+            this.wrapUpSearch(searchId, undefined, matchCount);
         });
 
         return searchId;
@@ -490,11 +513,11 @@ export class RipgrepSearchInWorkspaceServer implements SearchInWorkspaceServer {
     }
 
     // Send onDone to the client and clean up what we know about search searchId.
-    private wrapUpSearch(searchId: number, error?: string): void {
+    private wrapUpSearch(searchId: number, error?: string, matchCount?: number): void {
         if (this.ongoingSearches.delete(searchId)) {
             if (this.client) {
                 this.logger.debug('Sending onDone for ' + searchId, error);
-                this.client.onDone(searchId, error);
+                this.client.onDone(searchId, error, matchCount);
             } else {
                 this.logger.debug('Wrapping up search ' + searchId + ' but no client');
             }
