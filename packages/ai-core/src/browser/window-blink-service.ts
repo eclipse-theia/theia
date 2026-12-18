@@ -111,7 +111,7 @@ export class WindowBlinkService {
             ? nls.localize('theia/ai/core/blinkTitle/namedAgentCompleted', '{0} - Agent "{1}" Completed', appName, agentName)
             : nls.localize('theia/ai/core/blinkTitle/agentCompleted', '{0} - Agent Completed', appName));
 
-        // Save original titles of secondary windows
+        // Save titles of secondary windows for alternation during the blink
         this.originalSecondaryTitles.clear();
         const secondaryWindows = this.secondaryWindowService?.getWindows() ?? [];
         for (const win of secondaryWindows) {
@@ -127,8 +127,10 @@ export class WindowBlinkService {
             if (blinkCount >= maxBlinks) {
                 clearInterval(this.activeBlinkInterval);
                 this.activeBlinkInterval = undefined;
-                this.setTitle(originalTitle);
-                this.restoreSecondaryWindowTitles();
+                this.originalSecondaryTitles.clear();
+                // Restore the main and secondary window titles to their current values
+                // via WindowTitleService, rather than restoring potentially stale snapshots.
+                this.windowTitleService?.refresh();
                 return;
             }
 
@@ -153,7 +155,7 @@ export class WindowBlinkService {
     }
 
     /**
-     * Set the alert title on all secondary windows, or restore their original titles.
+     * Set the alert title on all secondary windows, or restore their snapshot titles for alternation.
      */
     private setSecondaryWindowTitles(alertTitle: string | undefined): void {
         for (const [win, originalTitle] of this.originalSecondaryTitles) {
@@ -161,18 +163,6 @@ export class WindowBlinkService {
                 win.document.title = alertTitle ?? originalTitle;
             }
         }
-    }
-
-    /**
-     * Restore original titles on all secondary windows.
-     */
-    private restoreSecondaryWindowTitles(): void {
-        for (const [win, originalTitle] of this.originalSecondaryTitles) {
-            if (!win.closed) {
-                win.document.title = originalTitle;
-            }
-        }
-        this.originalSecondaryTitles.clear();
     }
 
     private blinkWithVisibilityAPI(): void {

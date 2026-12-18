@@ -66,8 +66,9 @@ export class WindowTitleService {
 
     /**
      * The title parts that are specific to the active editor.
-     * Template segments that reference any of these parts are treated as the editor prefix
-     * and excluded from the {@link titleSuffix}.
+     * Any template segment that references at least one of these parts is dropped entirely
+     * from the {@link titleSuffix}. This ensures that segments mixing editor and workspace
+     * parts (e.g. `${activeEditorShort} (${rootName})`) do not produce partial results.
      */
     static readonly EDITOR_TITLE_PARTS = new Set([
         'activeEditorShort', 'activeEditorMedium', 'activeEditorLong',
@@ -128,6 +129,17 @@ export class WindowTitleService {
         this.updateTitle();
     }
 
+    /**
+     * Re-applies the current title to `document.title` and fires the suffix event
+     * unconditionally. Use this after code that bypasses the title service to write
+     * `document.title` directly (e.g. window blink animations) so that the main window
+     * title and all secondary window titles are restored to their correct values.
+     */
+    refresh(): void {
+        document.title = this._title || FrontendApplicationConfigProvider.get().applicationName;
+        this.onDidChangeTitleSuffixEmitter.fire(this._titleSuffix);
+    }
+
     protected updateTitle(): void {
         this._title = this.renderSegments();
         document.title = this._title || FrontendApplicationConfigProvider.get().applicationName;
@@ -147,8 +159,9 @@ export class WindowTitleService {
      * its variable placeholders. Segments that become empty after substitution are dropped,
      * and the remaining segments are joined with the configured separator.
      *
-     * @param excludeParts optional set of part keys to treat as empty, so that segments
-     *   containing only those parts are dropped (e.g. editor-specific parts for the title suffix).
+     * @param excludeParts optional set of part keys whose segments are dropped entirely.
+     *   Any segment that references at least one excluded part is omitted from the result
+     *   (e.g. editor-specific parts for the title suffix).
      */
     protected renderSegments(excludeParts?: Set<string>): string {
         if (!this.titleTemplate) {
@@ -156,7 +169,8 @@ export class WindowTitleService {
         }
         const segments = this.titleTemplate.split('${separator}');
         const resolvedSegments = segments
-            .map(segment => this.resolveSegment(segment, excludeParts))
+            .filter(segment => !excludeParts || !this.segmentContainsParts(segment, excludeParts))
+            .map(segment => this.resolveSegment(segment))
             .filter(segment => segment.trim().length > 0);
         let result = resolvedSegments.join(this.separator);
         const contributions = this.titleContributions.getContributions();
@@ -173,16 +187,28 @@ export class WindowTitleService {
     /**
      * Resolves a single segment of the title template by substituting variable placeholders.
      */
-    protected resolveSegment(segment: string, excludeParts?: Set<string>): string {
+    protected resolveSegment(segment: string): string {
         let result = segment;
         for (const [key, value] of this.titleParts.entries()) {
             if (key !== 'developmentHost') {
                 const label = `$\{${key}\}`;
                 const regex = new RegExp(escapeRegExpCharacters(label), 'g');
-                result = result.replace(regex, excludeParts?.has(key) ? '' : (value ?? ''));
+                result = result.replace(regex, value ?? '');
             }
         }
         return result;
+    }
+
+    /**
+     * @returns whether the given template segment references any of the given part keys.
+     */
+    protected segmentContainsParts(segment: string, parts: Set<string>): boolean {
+        for (const key of parts) {
+            if (segment.includes(`$\{${key}\}`)) {
+                return true;
+            }
+        }
+        return false;
     }
 
 }

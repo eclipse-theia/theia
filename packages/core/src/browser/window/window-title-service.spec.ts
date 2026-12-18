@@ -203,6 +203,20 @@ describe('WindowTitleService', () => {
             expect(service.titleSuffix).to.equal('');
         });
 
+        it('should drop segments that mix editor and workspace parts', () => {
+            const { service } = createWindowTitleService({
+                template: '${activeEditorShort} (${rootName})${separator}${appName}'
+            });
+            service.update({
+                activeEditorShort: 'file.ts',
+                rootName: 'proj',
+            });
+            // The first segment mixes editor and workspace parts — it is dropped entirely
+            expect(service.titleSuffix).to.equal(APP_NAME);
+            // The full title still includes both
+            expect(service.title).to.equal(`file.ts (proj) - ${APP_NAME}`);
+        });
+
         it('should include developmentHost in the suffix', () => {
             const { service } = createWindowTitleService();
             service.update({
@@ -283,6 +297,34 @@ describe('WindowTitleService', () => {
             service.update({ rootName: undefined });
 
             expect(suffixes).to.deep.equal(['']);
+        });
+
+    });
+
+    describe('refresh', () => {
+
+        it('should restore document.title after external modification', () => {
+            const { service } = createWindowTitleService();
+            service.update({ rootName: 'my-project' });
+            const expectedTitle = service.title;
+
+            // Simulate an external write (e.g. window blink)
+            document.title = 'blink alert';
+            expect(document.title).to.equal('blink alert');
+
+            service.refresh();
+            expect(document.title).to.equal(expectedTitle);
+        });
+
+        it('should fire onDidChangeTitleSuffix unconditionally', () => {
+            const { service } = createWindowTitleService();
+            service.update({ rootName: 'my-project' });
+
+            let suffixFired = false;
+            service.onDidChangeTitleSuffix(() => { suffixFired = true; });
+
+            service.refresh();
+            expect(suffixFired).to.be.true;
         });
 
     });
