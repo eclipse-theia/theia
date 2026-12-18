@@ -415,4 +415,16 @@ describe('OPFSFileSystemProvider', () => {
 
         expect(early.fileSystemDisposed).to.be.true;
     });
+
+    it('should reject a pending read when the provider is disposed before it is set up', async () => {
+        let resolveRoot!: (root: string) => void;
+        const early = createTestProvider(new Promise(resolve => resolveRoot = resolve));
+        const reading = early.readFile(FILE);
+        early.dispose();
+        resolveRoot('/');
+        const error = await reading.catch(err => err);
+
+        expect(early.fileSystemDisposed).to.be.true;
+        expect(toFileSystemProviderErrorCode(error)).to.equal(FileSystemProviderErrorCode.Unavailable);
+    });
 });
