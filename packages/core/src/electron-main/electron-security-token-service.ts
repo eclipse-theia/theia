@@ -14,15 +14,20 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { session } from '@theia/electron/shared/electron';
+import { OnBeforeSendHeadersListenerDetails, session } from '@theia/electron/shared/electron';
 import { inject, injectable } from 'inversify';
 import { ElectronSecurityToken } from '../electron-common/electron-token.js';
+import { APP_ORIGIN } from './app-scheme.js';
+import { ElectronAppSchemeService } from './electron-app-scheme-service.js';
 
 @injectable()
 export class ElectronSecurityTokenService {
 
     @inject(ElectronSecurityToken)
     protected readonly electronSecurityToken: ElectronSecurityToken;
+
+    @inject(ElectronAppSchemeService)
+    protected readonly appSchemeService: ElectronAppSchemeService;
 
     /**
      * Sets the token as a cookie for the given URL. Since Electron 45, Chromium does not send it from the `file://` frontend,
@@ -40,29 +45,40 @@ export class ElectronSecurityTokenService {
     }
 
     /**
-     * Since Electron 45, Chromium no longer sends the cookie on requests from the `file://` frontend to the backend.
+     * Since Electron 45, Chromium no longer sends the cookie on requests from the frontend to the backend.
      * Adds the token to the requests to the backend and its `*.localhost` subdomains (webviews, mini-browser) instead,
-     * if `isTrustedInitiator` accepts the request.
+     * see {@link getRequestHeaders}.
      */
     addElectronSecurityTokenHeader(port: number): void {
-        const tokenCookie = `${ElectronSecurityToken}=${encodeURIComponent(JSON.stringify(this.electronSecurityToken))}`;
         session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['*://localhost/*', '*://*.localhost/*'] }, (details, callback) => {
-            const requestHeaders = details.requestHeaders;
-            const url = new URL(details.url);
-            if (url.port === String(port) && this.isTrustedInitiator(details.initiatorOrigin, url)
-                && !requestHeaders.Cookie?.includes(`${ElectronSecurityToken}=`)) {
-                requestHeaders.Cookie = requestHeaders.Cookie ? `${requestHeaders.Cookie}; ${tokenCookie}` : tokenCookie;
-            }
-            callback({ requestHeaders });
+            callback({ requestHeaders: this.getRequestHeaders(details, port) });
         });
     }
 
     /**
-     * Whether a request started by `initiatorOrigin` gets the token: requests of the `file://` frontend, same-origin requests
-     * (a webview or mini-browser page loading its own resources) and requests without an initiator (started by Electron itself).
-     * Other pages, e.g. an external page in the mini-browser, do not get it.
+     * The headers of a request to the backend on `port`, with the token if `isTrustedInitiator` accepts the request.
+     * Such a request is also reported to the {@link ElectronAppSchemeService}, which allows the frontend's origin in
+     * the response.
+     */
+    protected getRequestHeaders(details: OnBeforeSendHeadersListenerDetails, port: number): Record<string, string> {
+        const requestHeaders = details.requestHeaders;
+        const url = new URL(details.url);
+        if (url.port === String(port) && this.isTrustedInitiator(details.initiatorOrigin, url)) {
+            if (!requestHeaders.Cookie?.includes(`${ElectronSecurityToken}=`)) {
+                const tokenCookie = `${ElectronSecurityToken}=${encodeURIComponent(JSON.stringify(this.electronSecurityToken))}`;
+                requestHeaders.Cookie = requestHeaders.Cookie ? `${requestHeaders.Cookie}; ${tokenCookie}` : tokenCookie;
+            }
+            this.appSchemeService.trackBackendRequest(details);
+        }
+        return requestHeaders;
+    }
+
+    /**
+     * Whether a request started by `initiatorOrigin` gets the token: requests of the frontend (under the application scheme,
+     * or from a `file://` URL), same-origin requests (a webview or mini-browser page loading its own resources) and requests
+     * without an initiator (started by Electron itself). Other pages, e.g. an external page in the mini-browser, do not get it.
      */
     protected isTrustedInitiator(initiatorOrigin: string | undefined, url: URL): boolean {
-        return !initiatorOrigin || initiatorOrigin === 'file://' || initiatorOrigin === url.origin;
+        return !initiatorOrigin || initiatorOrigin === APP_ORIGIN || initiatorOrigin === 'file://' || initiatorOrigin === url.origin;
     }
 }
