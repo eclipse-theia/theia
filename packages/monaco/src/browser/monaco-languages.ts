@@ -38,6 +38,10 @@ export interface WorkspaceSymbolProvider {
 @injectable()
 export class MonacoLanguages extends LanguageService {
 
+    static symbolIconName(kind: string): string {
+        return kind.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase();
+    }
+
     readonly workspaceSymbolProviders: WorkspaceSymbolProvider[] = [];
 
     protected readonly markers = new Map<string, MonacoMarkerCollection>();

@@ -22,6 +22,7 @@ import { OutlineViewService } from '@theia/outline-view/lib/browser/outline-view
 import { OutlineSymbolInformationNode } from '@theia/outline-view/lib/browser/outline-view-widget';
 import URI from '@theia/core/lib/common/uri';
 import { MonacoEditor } from './monaco-editor.js';
+import { MonacoLanguages } from './monaco-languages.js';
 import debounce from '@theia/core/shared/lodash.debounce';
 import * as monaco from '@theia/monaco-editor-core';
 import { ILanguageFeaturesService } from '@theia/monaco-editor-core/esm/vs/editor/common/services/languageFeatures.js';
@@ -298,7 +299,7 @@ export class MonacoOutlineContribution implements FrontendApplicationContributio
         const node: MonacoOutlineSymbolInformationNode = {
             children,
             id,
-            iconClass: monaco.languages.SymbolKind[symbol.kind].toString().toLowerCase(),
+            iconClass: MonacoLanguages.symbolIconName(monaco.languages.SymbolKind[symbol.kind]),
             name: this.getName(symbol),
             detail: this.getDetail(symbol),
             deprecated: this.isDeprecated(symbol),
