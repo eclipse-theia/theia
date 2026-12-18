@@ -18,18 +18,22 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 let disableJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
-import { Emitter, URI } from '@theia/core';
+import { CancellationToken, Emitter, Event, URI } from '@theia/core';
+import { Listener, ListenerList } from '@theia/core/lib/common/listener';
 import { BaseWidget, Navigatable, Saveable, SaveableSource, Widget } from '@theia/core/lib/browser';
 import { SaveableService } from '@theia/core/lib/browser/saveable-service';
 import { EditorManager, EditorWidget } from '@theia/editor/lib/browser';
 import { EncodingRegistry } from '@theia/core/lib/browser/encoding-registry';
 import { NotebookCellEditorService, NotebookEditorWidgetService } from '@theia/notebook/lib/browser';
-import { MonacoEditorModel } from '@theia/monaco/lib/browser/monaco-editor-model';
+import * as monaco from '@theia/monaco-editor-core';
+import { MonacoEditorModel, WillSaveMonacoModelEvent } from '@theia/monaco/lib/browser/monaco-editor-model';
 import { MonacoTextModelService } from '@theia/monaco/lib/browser/monaco-text-model-service';
 import { MonacoWorkspace } from '@theia/monaco/lib/browser/monaco-workspace';
 import { interfaces } from '@theia/core/shared/inversify';
 import { URI as CodeURI } from '@theia/core/shared/vscode-uri';
 import { EditorsAndDocumentsMain } from './editors-and-documents-main.js';
+import { DocumentsMainImpl } from './documents-main.js';
+import type { NotebookDocumentsMainImpl } from './notebooks/notebook-documents-main.js';
 import { EditorModelService } from './text-editor-model-service.js';
 import { TabsMainImpl } from './tabs/tabs-main.js';
 import { RPCProtocol } from '../../common/rpc-protocol.js';
@@ -183,6 +187,50 @@ describe('EditorsAndDocumentsMain document synchronization', () => {
     });
 
     const uri = CodeURI.parse('user-storage:/user/settings.json');
+
+    it('undoes save participant edits separately from the preceding user edit', async () => {
+        const original = 'line 1\nline 2\nline 3';
+        const edited = original + ' word';
+        const header = '<!-- x -->\n';
+        const textModel = monaco.editor.createModel(original);
+        const willSave = new ListenerList<WillSaveMonacoModelEvent, Promise<void>>();
+        const model = Object.assign(createModel(CodeURI.parse(textModel.uri.toString()), original), {
+            uri: textModel.uri.toString(), textEditorModel: textModel, onModelWillSaveModel: willSave.registration
+        });
+        const service = new EditorModelService(
+            { models: [model], onDidCreate: Event.None } as unknown as MonacoTextModelService,
+            { onDidCloseTextDocument: Event.None } as unknown as MonacoWorkspace
+        );
+        const edits: monaco.editor.IIdentifiedSingleEditOperation[] = [];
+        const proxy = { $acceptModelWillSave: async () => edits };
+        const main = new DocumentsMainImpl(
+            { onDocumentAdd: Event.None, onDocumentRemove: Event.None, dispose: () => { } } as unknown as EditorsAndDocumentsMain,
+            { onDidAddNotebookCellModel: Event.None } as unknown as NotebookDocumentsMainImpl,
+            service, { getProxy: () => proxy } as unknown as RPCProtocol,
+            undefined!, undefined!, undefined!, undefined!
+        );
+        try {
+            const save = () => Listener.awaitAll({ model, token: CancellationToken.None }, willSave);
+            // A save without edits must not split the user's open undo group.
+            textModel.pushEditOperations([], [{ range: new monaco.Range(3, 7, 3, 7), text: ' wo' }], () => []);
+            await save();
+            textModel.pushEditOperations([], [{ range: new monaco.Range(3, 10, 3, 10), text: 'rd' }], () => []);
+            edits.push({ range: new monaco.Range(1, 1, 1, 1), text: header });
+            await save();
+            expect(textModel.getValue()).to.equal(header + edited);
+            await textModel.undo();
+            expect(textModel.getValue()).to.equal(edited);
+            await textModel.undo();
+            expect(textModel.getValue()).to.equal(original);
+            await textModel.redo();
+            expect(textModel.getValue()).to.equal(edited);
+            await textModel.redo();
+            expect(textModel.getValue()).to.equal(header + edited);
+        } finally {
+            textModel.dispose();
+            main.dispose();
+        }
+    });
 
     it('replaces a document whose model is disposed and immediately reopened', () => {
         const ext = new EditorsAndDocumentsExtImpl();
