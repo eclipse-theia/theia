@@ -18,6 +18,7 @@
 /* eslint-disable @theia/explicit-return-type */
 
 import type * as theia from '@theia/plugin';
+import type { LegacyPluginApiNamespace } from './legacy-ext-plugin-api-contribution.js';
 import { CommandRegistryImpl } from './command-registry.js';
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { CancellationError, CancellationToken, CancellationTokenSource } from '@theia/core/lib/common/cancellation';
@@ -26,7 +27,6 @@ import {
     MAIN_RPC_CONTEXT,
     Plugin as InternalPlugin,
     PluginManager,
-    PluginAPIFactory,
     MainMessageType,
     DebugConfigurationProviderTriggerKind,
     PLUGIN_RPC_CONTEXT
@@ -157,7 +157,6 @@ import {
     SemanticTokensEdits,
     SemanticTokensEdit,
     ColorThemeKind,
-    SourceControlInputBoxValidationType,
     URI,
     FileDecoration,
     ExtensionMode,
@@ -165,10 +164,6 @@ import {
     LanguageStatusSeverity,
     TextDocumentChangeReason,
     InputBoxValidationSeverity,
-    TerminalLink,
-    TerminalLocation,
-    TerminalExitReason,
-    TerminalProfile,
     InlayHint,
     InlayHintKind,
     InlayHintLabelPart,
@@ -200,7 +195,6 @@ import {
     CustomEditorTabInput,
     NotebookDiffEditorTabInput,
     NotebookEditorTabInput,
-    TerminalEditorTabInput,
     TextDiffTabInput,
     TextMergeTabInput,
     WebviewEditorTabInput,
@@ -210,9 +204,6 @@ import {
     DocumentDropOrPasteEditKind,
     ExternalUriOpenerPriority,
     EditSessionIdentityMatch,
-    TerminalOutputAnchor,
-    TerminalQuickFixTerminalCommand,
-    TerminalQuickFixOpener,
     TestResultState,
     BranchCoverage,
     DeclarationCoverage,
@@ -241,10 +232,6 @@ import {
     PortAutoForwardAction,
     PortAttributes,
     DebugVisualization,
-    TerminalShellExecutionCommandLineConfidence,
-    TerminalCompletionItem,
-    TerminalCompletionItemKind,
-    TerminalCompletionList,
     McpHttpServerDefinition,
     McpStdioServerDefinition,
     InteractiveWindowInput,
@@ -270,7 +257,6 @@ import { ConnectionImpl } from '../common/connection.js';
 import { TasksExtImpl } from './tasks/tasks.js';
 import { DebugExtImpl } from './debug/debug-ext.js';
 import { FileSystemExtImpl } from './file-system-ext-impl.js';
-import { ScmExtImpl } from './scm.js';
 import { DecorationsExtImpl } from './decorations.js';
 import { TextEditorExt } from './text-editor.js';
 import { ClipboardExt } from './clipboard-ext.js';
@@ -328,11 +314,16 @@ export function createAPIFactory(
     clipboard: ClipboardExt,
     webviewExt: WebviewsExtImpl,
     localizationExt: LocalizationExtImpl,
-    telemetryExt: TelemetryExtImpl
-): PluginAPIFactory {
+    telemetryExt: TelemetryExtImpl,
+    terminalExt: TerminalServiceExtImpl,
+    commandRegistry: CommandRegistryImpl
+): (plugin: InternalPlugin) => LegacyPluginApiNamespace {
+    // The return type is checked via a type assertion (as LegacyPluginApiNamespace)
+    // on the return statement of the inner function, matching the original
+    // <typeof theia> pattern that was used before the polylith split.
 
     const authenticationExt = rpc.set(MAIN_RPC_CONTEXT.AUTHENTICATION_EXT, new AuthenticationExtImpl(rpc));
-    const commandRegistry = rpc.set(MAIN_RPC_CONTEXT.COMMAND_REGISTRY_EXT, new CommandRegistryImpl(rpc));
+    rpc.set(MAIN_RPC_CONTEXT.COMMAND_REGISTRY_EXT, commandRegistry);
     const quickOpenExt = rpc.set(MAIN_RPC_CONTEXT.QUICK_OPEN_EXT, new QuickOpenExtImpl(rpc));
     const dialogsExt = new DialogsExtImpl(rpc);
     const windowStateExt = rpc.set(MAIN_RPC_CONTEXT.WINDOW_STATE_EXT, new WindowStateExtImpl(rpc));
@@ -345,7 +336,7 @@ export function createAPIFactory(
     const notebookKernels = rpc.set(MAIN_RPC_CONTEXT.NOTEBOOK_KERNELS_EXT, new NotebookKernelsExtImpl(rpc, notebooksExt, commandRegistry, webviewExt, workspaceExt));
     const notebookDocuments = rpc.set(MAIN_RPC_CONTEXT.NOTEBOOK_DOCUMENTS_EXT, new NotebookDocumentsExtImpl(notebooksExt));
     const statusBarMessageRegistryExt = rpc.set(MAIN_RPC_CONTEXT.STATUS_BAR_MESSAGE_REGISTRY_EXT, new StatusBarMessageRegistryExtImpl(rpc, commandRegistry));
-    const terminalExt = rpc.set(MAIN_RPC_CONTEXT.TERMINAL_EXT, new TerminalServiceExtImpl(rpc));
+
     const outputChannelRegistryExt = rpc.set(MAIN_RPC_CONTEXT.OUTPUT_CHANNEL_REGISTRY_EXT, new OutputChannelRegistryExtImpl(rpc));
     const treeViewsExt = rpc.set(MAIN_RPC_CONTEXT.TREE_VIEWS_EXT, new TreeViewsExtImpl(rpc, commandRegistry));
     const tasksExt = rpc.set(MAIN_RPC_CONTEXT.TASKS_EXT, new TasksExtImpl(rpc, terminalExt, workspaceExt));
@@ -353,7 +344,6 @@ export function createAPIFactory(
     const fileSystemExt = rpc.set(MAIN_RPC_CONTEXT.FILE_SYSTEM_EXT, new FileSystemExtImpl(rpc));
     const languagesExt = rpc.set(MAIN_RPC_CONTEXT.LANGUAGES_EXT, new LanguagesExtImpl(rpc, documents, commandRegistry, fileSystemExt));
     const extHostFileSystemEvent = rpc.set(MAIN_RPC_CONTEXT.ExtHostFileSystemEventService, new ExtHostFileSystemEventService(rpc, editorsAndDocumentsExt, workspaceExt));
-    const scmExt = rpc.set(MAIN_RPC_CONTEXT.SCM_EXT, new ScmExtImpl(rpc, commandRegistry));
     const decorationsExt = rpc.set(MAIN_RPC_CONTEXT.DECORATIONS_EXT, new DecorationsExtImpl(rpc));
     const labelServiceExt = rpc.set(MAIN_RPC_CONTEXT.LABEL_SERVICE_EXT, new LabelServiceExtImpl(rpc));
     const timelineExt = rpc.set(MAIN_RPC_CONTEXT.TIMELINE_EXT, new TimelineExtImpl(rpc, commandRegistry));
@@ -371,7 +361,7 @@ export function createAPIFactory(
 
     const commandLogger = new PluginLogger(rpc, 'commands-plugin');
 
-    return function (plugin: InternalPlugin): typeof theia {
+    return function (plugin: InternalPlugin) {
         const authentication: typeof theia.authentication = {
             registerAuthenticationProvider(id: string, label: string, provider: theia.AuthenticationProvider, options?: theia.AuthenticationProviderOptions): theia.Disposable {
                 return authenticationExt.registerAuthenticationProvider(id, label, provider, options);
@@ -461,25 +451,17 @@ export function createAPIFactory(
             }
         };
 
-        const { onDidChangeActiveTerminal, onDidChangeTerminalState, onDidCloseTerminal, onDidOpenTerminal } = terminalExt;
         const showInformationMessage = messageRegistryExt.showMessage.bind(messageRegistryExt, MainMessageType.Info);
         const showWarningMessage = messageRegistryExt.showMessage.bind(messageRegistryExt, MainMessageType.Warning);
         const showErrorMessage = messageRegistryExt.showMessage.bind(messageRegistryExt, MainMessageType.Error);
-        const window: typeof theia.window = {
+        const window: LegacyPluginApiNamespace['window'] = {
 
-            get activeTerminal(): theia.Terminal | undefined {
-                return terminalExt.activeTerminal;
-            },
             get activeTextEditor(): TextEditorExt | undefined {
                 return editors.getActiveEditor();
             },
             get visibleTextEditors(): theia.TextEditor[] {
                 return editors.getVisibleTextEditors();
             },
-            get terminals(): theia.Terminal[] {
-                return terminalExt.terminals;
-            },
-            onDidChangeActiveTerminal,
             onDidChangeActiveTextEditor(listener, thisArg?, disposables?) {
                 return editors.onDidChangeActiveTextEditor(listener, thisArg, disposables);
             },
@@ -635,14 +617,6 @@ export function createAPIFactory(
             onDidChangeWindowState(listener, thisArg?, disposables?): theia.Disposable {
                 return windowStateExt.onDidChangeWindowState(listener, thisArg, disposables);
             },
-            createTerminal(nameOrOptions: theia.TerminalOptions | theia.ExtensionTerminalOptions | theia.ExtensionTerminalOptions | (string | undefined),
-                shellPath?: string,
-                shellArgs?: string[] | string): theia.Terminal {
-                return terminalExt.createTerminal(plugin, nameOrOptions, shellPath, shellArgs, createAPIObject);
-            },
-            onDidChangeTerminalState,
-            onDidCloseTerminal,
-            onDidOpenTerminal,
             createTextEditorDecorationType(options: theia.DecorationRenderOptions): theia.TextEditorDecorationType {
                 return createAPIObject(editors.createTextEditorDecorationType(options));
             },
@@ -671,12 +645,6 @@ export function createAPIFactory(
             createInputBox(): theia.InputBox {
                 return createAPIObject(quickOpenExt.createInputBox(plugin));
             },
-            registerTerminalLinkProvider(provider: theia.TerminalLinkProvider): theia.Disposable {
-                return terminalExt.registerTerminalLinkProvider(provider);
-            },
-            registerTerminalProfileProvider(id: string, provider: theia.TerminalProfileProvider): theia.Disposable {
-                return terminalExt.registerTerminalProfileProvider(id, provider);
-            },
             get activeColorTheme(): theia.ColorTheme {
                 return themingExt.activeColorTheme;
             },
@@ -694,29 +662,8 @@ export function createAPIFactory(
             registerProfileContentHandler(id: string, profileContentHandler: theia.ProfileContentHandler): theia.Disposable {
                 return Disposable.NULL;
             },
-            /** @stubbed TerminalCompletionProvider */
-            registerTerminalCompletionProvider<T extends theia.TerminalCompletionItem>(
-                provider: theia.TerminalCompletionProvider<T>, ...triggerCharacters: string[]): Disposable {
-                return Disposable.NULL;
-            },
-            /** @stubbed TerminalQuickFixProvider */
-            registerTerminalQuickFixProvider(id: string, provider: theia.TerminalQuickFixProvider): theia.Disposable {
-                return terminalExt.registerTerminalQuickFixProvider(id, provider);
-            },
-
-            /** Theia-specific TerminalObserver */
-            registerTerminalObserver(observer: theia.TerminalObserver): theia.Disposable {
-                return terminalExt.registerTerminalObserver(observer);
-            },
-
             /** @stubbed ShareProvider */
-            registerShareProvider: () => Disposable.NULL,
-            /** @stubbed Terminal Shell Ingration */
-            onDidChangeTerminalShellIntegration: Event.None,
-            /** @stubbed Terminal Shell Ingration */
-            onDidEndTerminalShellExecution: Event.None,
-            /** @stubbed Terminal Shell Ingration */
-            onDidStartTerminalShellExecution: Event.None
+            registerShareProvider: () => Disposable.NULL
         };
 
         function createFileSystemWatcher(pattern: theia.GlobPattern, ignoreCreateEvents?: boolean, ignoreChangeEvents?:
@@ -1293,20 +1240,6 @@ export function createAPIFactory(
             }
         };
 
-        const scm: typeof theia.scm = {
-            get inputBox(): theia.SourceControlInputBox {
-                const inputBox = scmExt.getLastInputBox(plugin);
-                if (inputBox) {
-                    return inputBox.apiObject;
-                } else {
-                    throw new Error('Input box not found!');
-                }
-            },
-            createSourceControl(id: string, label: string, rootUri?: URI, iconPath?: theia.IconPath, isHidden?: boolean, parent?: theia.SourceControl): theia.SourceControl {
-                return scmExt.createSourceControl(plugin, id, label, rootUri, iconPath, isHidden, parent);
-            }
-        };
-
         const comments: typeof theia.comments = {
             createCommentController(id: string, label: string): theia.CommentController {
                 return createAPIObject(commentsExt.createCommentController(plugin, id, label));
@@ -1418,7 +1351,7 @@ export function createAPIFactory(
             }
         };
 
-        return <typeof theia>{
+        return <LegacyPluginApiNamespace>{
             version: packageJson.version,
             authentication,
             chat,
@@ -1432,7 +1365,6 @@ export function createAPIFactory(
             plugins,
             debug,
             tasks,
-            scm,
             notebooks,
             l10n,
             tests,
@@ -1567,10 +1499,7 @@ export function createAPIFactory(
             SemanticTokensEdit,
             TextDocumentChangeReason,
             ColorThemeKind,
-            SourceControlInputBoxValidationType,
             FileDecoration,
-            TerminalLink,
-            TerminalProfile,
             CancellationError,
             ExtensionMode,
             LinkedEditingRanges,
@@ -1610,16 +1539,10 @@ export function createAPIFactory(
             TabInputNotebook: NotebookEditorTabInput,
             TabInputNotebookDiff: NotebookDiffEditorTabInput,
             TabInputWebview: WebviewEditorTabInput,
-            TabInputTerminal: TerminalEditorTabInput,
-            TerminalLocation,
-            TerminalOutputAnchor,
-            TerminalExitReason,
             DocumentPasteEdit,
             DocumentPasteEditKind,
             DocumentPasteTriggerKind,
             ExternalUriOpenerPriority,
-            TerminalQuickFixTerminalCommand,
-            TerminalQuickFixOpener,
             EditSessionIdentityMatch,
             TestResultState,
             BranchCoverage,
@@ -1649,10 +1572,6 @@ export function createAPIFactory(
             PortAutoForwardAction,
             PortAttributes,
             DebugVisualization,
-            TerminalShellExecutionCommandLineConfidence,
-            TerminalCompletionItem,
-            TerminalCompletionItemKind,
-            TerminalCompletionList,
             McpHttpServerDefinition,
             McpStdioServerDefinition,
             TabInputInteractiveWindow: InteractiveWindowInput,
