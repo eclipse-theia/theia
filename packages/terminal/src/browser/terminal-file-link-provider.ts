@@ -68,7 +68,10 @@ export class FileLinkProvider extends AbstractFileOpeningLinkProvider {
         return false;
     }
 
-    protected async toURI(match: string, cwd: URI): Promise<URI | undefined> {
+    protected async toURI(match: string, cwd: URI | undefined): Promise<URI | undefined> {
+        if (!cwd?.scheme) {
+            return;
+        }
         const path = await this.extractPath(match);
         if (!path) {
             return;
@@ -81,13 +84,17 @@ export class FileLinkProvider extends AbstractFileOpeningLinkProvider {
         if (match.startsWith('//') || path.startsWith('//')) {
             return;
         }
-        const pathObj = new Path(path);
-        return pathObj.isAbsolute ? cwd.withPath(path) : cwd.resolve(path);
+        const pathObj = new Path(path.replace(/^\\\\\?\\/, ''));
+        return pathObj.isAbsolute ? cwd.withPath(pathObj) : cwd.resolve(pathObj);
     }
 
-    protected async getCwd(terminal: TerminalWidget): Promise<URI> {
+    protected async getCwd(terminal: TerminalWidget): Promise<URI | undefined> {
         if (terminal instanceof TerminalWidgetImpl) {
-            return terminal.cwd;
+            try {
+                return await terminal.cwd;
+            } catch {
+                return terminal.lastCwd;
+            }
         }
         return terminal.lastCwd;
     }
@@ -211,7 +218,7 @@ export class LocalFileLinkProvider extends FileLinkProvider {
         const workspaceRoots = this.workspaceService.tryGetRoots().map(root => root.resource.toString());
         // try and find a matching file in the workspace
         const files = (await this.searchService.find(searchTerm, {
-            rootUris: [cwd.toString(), ...workspaceRoots],
+            rootUris: [...(cwd ? [cwd.toString()] : []), ...workspaceRoots],
             fuzzyMatch: true,
             limit: 1
         }));
