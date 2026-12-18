@@ -341,12 +341,12 @@ export class EditorManager extends NavigatableWidgetOpenHandler<EditorWidget> {
         if (line === undefined) {
             return undefined;
         }
-        const character = start && start.character !== undefined && start.character >= 0 ? start.character : widget.editor.document.getLineMaxColumn(line);
+        const character = start && start.character !== undefined && start.character >= 0 ? start.character : 0;
         const endLine = end && end.line !== undefined && end.line >= 0 ? end.line : undefined;
         if (endLine === undefined) {
             return { line, character };
         }
-        const endCharacter = end && end.character !== undefined && end.character >= 0 ? end.character : widget.editor.document.getLineMaxColumn(endLine);
+        const endCharacter = end && end.character !== undefined && end.character >= 0 ? end.character : 0;
         return {
             start: { line, character },
             end: { line: endLine, character: endCharacter }
