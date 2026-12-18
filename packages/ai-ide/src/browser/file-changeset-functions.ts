@@ -22,6 +22,7 @@ import { ContentReplacerV2Impl } from '@theia/core/lib/common/content-replacer-v
 import { URI } from '@theia/core/lib/common/uri';
 import { inject, injectable, named, optional } from '@theia/core/shared/inversify';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
+import { MonacoWorkspace } from '@theia/monaco/lib/browser/monaco-workspace';
 import { WorkspaceFunctionScope } from './workspace-functions.js';
 
 import { nls, ILogger, PreferenceService } from '@theia/core';
@@ -312,6 +313,9 @@ export class ReplaceContentInFileFunctionHelper {
     @inject(FileService)
     fileService: FileService;
 
+    @inject(MonacoWorkspace)
+    protected readonly monacoWorkspace: MonacoWorkspace;
+
     @inject(ChangeSetFileElementFactory)
     protected readonly fileChangeFactory: ChangeSetFileElementFactory;
 
@@ -365,10 +369,13 @@ export class ReplaceContentInFileFunctionHelper {
                     },
                     description: 'An array of replacement objects, each containing oldContent and newContent strings.'
                 },
-                reset: {
-                    type: 'boolean',
-                    description: 'Set to true to clear any existing pending changes for this file and start fresh. Default is false, which merges with existing changes.'
-                }
+                // Immediate writes always start from the current file content, so only suggestions can be reset.
+                ...(immediateApplication ? {} : {
+                    reset: {
+                        type: 'boolean',
+                        description: 'Set to true to clear any existing pending changes for this file and start fresh. Default is false, which merges with existing changes.'
+                    }
+                })
             },
             required: ['path', 'replacements']
         } as ToolRequestParameters;
@@ -382,13 +389,13 @@ export class ReplaceContentInFileFunctionHelper {
 
         const applicationText = immediateApplication
             ? 'The changes will be applied immediately without user confirmation.'
-            : 'The proposed changes will be applied when the user accepts.';
+            : `The proposed changes will be applied when the user accepts.
+            Multiple calls for the same file will merge replacements unless the reset parameter is set to true. Use the reset parameter to clear previous changes and start
+            fresh if needed.`;
 
         const replacementDescription = `Propose to replace sections of content in an existing file by providing a list of tuples with old content to be matched and replaced.
             ${replacementSentence}. For deletions, use an empty new content in the tuple.
             Make sure you use the same line endings and whitespace as in the original file content. ${applicationText}
-            Multiple calls for the same file will merge replacements unless the reset parameter is set to true. Use the reset parameter to clear previous changes and start
-            fresh if needed.
 
             IMPORTANT: Each oldContent must match exactly (including whitespace and indentation).
             If replacements fail with "Expected 1 occurrence but found 0": re-read the file, the content may have changed or whitespace differs.
@@ -415,7 +422,12 @@ export class ReplaceContentInFileFunctionHelper {
 
             if (result.fileElement) {
                 const action = result.reset ? 'reset and applied' : 'applied';
-                return `Proposed replacements ${action} to file ${result.path}. The user will review and potentially apply the changes.`;
+                const staleNote = result.replacesStaleSuggestion
+                    ? ' The earlier suggestion for this file was removed from the change set, because the file changed after it was made.'
+                    + ' This suggestion replaces it and starts from the current file content.'
+                    + ' Re-read the file with getFileContent and suggest again any earlier changes that are still missing.'
+                    : '';
+                return `Proposed replacements ${action} to file ${result.path}. The user will review and potentially apply the changes.${staleNote}`;
             } else {
                 return `No changes needed for file ${result.path}. Content already matches the requested state.`;
             }
@@ -431,7 +443,7 @@ export class ReplaceContentInFileFunctionHelper {
                 return JSON.stringify({ error: 'Operation cancelled by user' });
             }
 
-            const result = await this.processReplacementsCommon(toolCallString, ctx, this.fileChangeSetTitleProvider.getChangeSetTitle(ctx));
+            const result = await this.processReplacementsCommon(toolCallString, ctx, this.fileChangeSetTitleProvider.getChangeSetTitle(ctx), true);
 
             if (result.errors.length > 0) {
                 return `Errors encountered: ${result.errors.join('; ')}`;
@@ -440,8 +452,7 @@ export class ReplaceContentInFileFunctionHelper {
             if (result.fileElement) {
                 await result.fileElement.apply();
 
-                const action = result.reset ? 'reset and applied' : 'applied';
-                return `Successfully ${action} replacements to file ${result.path}.`;
+                return `Successfully applied replacements to file ${result.path}.`;
             } else {
                 return `No changes needed for file ${result.path}. Content already matches the requested state.`;
             }
@@ -454,8 +465,9 @@ export class ReplaceContentInFileFunctionHelper {
     private async processReplacementsCommon(
         toolCallString: string,
         ctx: ChatToolContext,
-        changeSetTitle: string
-    ): Promise<{ fileElement: ChangeSetFileElement | undefined, path: string, reset: boolean, errors: string[] }> {
+        changeSetTitle: string,
+        immediateApplication: boolean = false
+    ): Promise<{ fileElement: ChangeSetFileElement | undefined, path: string, reset: boolean, errors: string[], replacesStaleSuggestion?: boolean }> {
         if (ctx.cancellationToken?.isCancellationRequested) {
             throw new Error('Operation cancelled by user');
         }
@@ -463,17 +475,17 @@ export class ReplaceContentInFileFunctionHelper {
         const { path, replacements, reset } = JSON.parse(toolCallString) as { path: string, replacements: Replacement[], reset?: boolean };
         const fileUri = await this.workspaceFunctionScope.resolveAccessiblePath(path);
 
-        let startingContent: string;
-        if (reset || !ctx.request.session.changeSet) {
-            startingContent = (await this.fileService.read(fileUri)).value.toString();
-        } else {
-            const existingElement = this.findExistingChangeElement(ctx.request.session.changeSet, fileUri);
-            if (existingElement) {
-                startingContent = existingElement.targetState || (await this.fileService.read(fileUri)).value.toString();
-            } else {
-                startingContent = (await this.fileService.read(fileUri)).value.toString();
-            }
-        }
+        // Immediate writes start from the current text (the open editor's, including unsaved changes, else the file read with its encoding,
+        // as getFileContent shows it), so that changes made since an earlier write are kept.
+        // Suggestions build on an earlier suggestion only while it is still pending.
+        const changeSet = ctx.request.session.changeSet;
+        const buildsOnEarlierSuggestion = !reset && !immediateApplication && !!changeSet;
+        const pendingElement = buildsOnEarlierSuggestion ? this.findPendingChangeElement(changeSet, fileUri) : undefined;
+        // A suggestion the file has moved away from (neither pending nor applied) is replaced below, which the agent has to be told.
+        const replacesStaleSuggestion = buildsOnEarlierSuggestion && changeSet.getElementByURI(fileUri)?.state === 'stale';
+        const currentContent = (immediateApplication ? this.monacoWorkspace.getTextDocument(fileUri.toString())?.getText() : undefined)
+            ?? (await this.fileService.read(fileUri)).value.toString();
+        const startingContent = pendingElement?.targetState || currentContent;
 
         if (ctx.cancellationToken?.isCancellationRequested) {
             throw new Error('Operation cancelled by user');
@@ -485,8 +497,7 @@ export class ReplaceContentInFileFunctionHelper {
             return { fileElement: undefined, path, reset: reset || false, errors };
         }
 
-        const originalContent = (await this.fileService.read(fileUri)).value.toString();
-        if (updatedContent !== originalContent) {
+        if (updatedContent !== currentContent) {
             ctx.request.session.changeSet.setTitle(changeSetTitle);
 
             const fileElement = this.fileChangeFactory({
@@ -500,15 +511,15 @@ export class ReplaceContentInFileFunctionHelper {
 
             ctx.request.session.changeSet.addElements(fileElement);
 
-            return { fileElement, path, reset: reset || false, errors: [] };
+            return { fileElement, path, reset: reset || false, errors: [], replacesStaleSuggestion };
         } else {
             return { fileElement: undefined, path, reset: reset || false, errors: [] };
         }
     }
 
-    private findExistingChangeElement(changeSet: ChangeSet, fileUri: URI): ChangeSetFileElement | undefined {
+    private findPendingChangeElement(changeSet: ChangeSet, fileUri: URI): ChangeSetFileElement | undefined {
         const element = changeSet.getElementByURI(fileUri);
-        if (element instanceof ChangeSetFileElement) {
+        if (element instanceof ChangeSetFileElement && element.state === 'pending') {
             return element;
         }
     }
@@ -544,9 +555,9 @@ export class ReplaceContentInFileFunctionHelper {
                 return `File ${path} has no pending changes. Original content:\n\n${originalContent}`;
             }
 
-            const existingElement = this.findExistingChangeElement(ctx.request.session.changeSet, fileUri);
-            if (existingElement && existingElement.targetState) {
-                return `File ${path} has pending changes. Proposed content:\n\n${existingElement.targetState}`;
+            const pendingElement = this.findPendingChangeElement(ctx.request.session.changeSet, fileUri);
+            if (pendingElement && pendingElement.targetState) {
+                return `File ${path} has pending changes. Proposed content:\n\n${pendingElement.targetState}`;
             } else {
                 const originalContent = (await this.fileService.read(fileUri)).value.toString();
                 return `File ${path} has no pending changes. Original content:\n\n${originalContent}`;
@@ -798,7 +809,6 @@ export class WriteFileReplacements implements ToolProvider {
             By default, a single occurrence of each oldContent is expected. If the 'multiple' flag is set to true, all occurrences will be replaced.
             For deletions, use an empty newContent.
             Make sure you use the same line endings and whitespace as in the original file content.
-            Multiple calls for the same file will merge replacements unless the reset parameter is set to true.
 
             IMPORTANT: Each oldContent must appear exactly once in the file (unless 'multiple' is true).
             If you see "Expected 1 occurrence but found X" errors:
