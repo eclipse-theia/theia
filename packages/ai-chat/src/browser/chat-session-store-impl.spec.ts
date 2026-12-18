@@ -771,6 +771,21 @@ describe('ChatSessionStoreImpl', () => {
         });
     });
 
+    describe('importedFrom', () => {
+        it('should write the import information to the session file and the index', async () => {
+            mockPreferenceService.get.withArgs(PERSISTED_SESSION_LIMIT_PREF, 25).returns(25);
+            const importedFrom = { applicationName: 'Source App', applicationVersion: '1.2.3', exportDate: '2026-12-02T12:15:30.000Z', originalSessionId: 'old-id' };
+
+            await chatSessionStore.storeSessions({ model: mockModel('imported-session') as never, title: 'T', importedFrom });
+
+            const writes = mockFileService.writeFile.getCalls();
+            const sessionWrite = writes.find(call => call.args[0].toString() === `${STORAGE_ROOT}/imported-session.json`);
+            const indexWrite = writes.find(call => call.args[0].toString() === `${STORAGE_ROOT}/index.json`);
+            expect(JSON.parse(sessionWrite!.args[1].toString()).importedFrom).to.deep.equal(importedFrom);
+            expect(JSON.parse(indexWrite!.args[1].toString())['imported-session'].importedFrom).to.deep.equal(importedFrom);
+        });
+    });
+
     describe('recovery from a failed write', () => {
         const connectionClosed = new Error('Connection closed');
 

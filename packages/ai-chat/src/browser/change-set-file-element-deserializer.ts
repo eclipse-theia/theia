@@ -43,6 +43,7 @@ export class ChangeSetFileElementDeserializerContribution implements ChangeSetEl
                     additionalInfo: serialized.additionalInfo,
                     state: serialized.state,
                     type: serialized.type,
+                    readOnly: serialized.readOnly,
                     data: serialized.data,
                     targetState: fileData?.targetState,
                     originalState: fileData?.originalState,

@@ -21,7 +21,7 @@ let disableJSDOM = enableJSDOM();
 import { expect } from 'chai';
 import { createRoot, Root } from '@theia/core/shared/react-dom/client';
 import { OpenerService } from '@theia/core/lib/browser';
-import { DeclaredEventsEventListenerObject, useMarkdownRendering } from './markdown-part-renderer.js';
+import { DeclaredEventsEventListenerObject, IMPORTED_CHAT_CONTENT_CLASS, useMarkdownRendering } from './markdown-part-renderer.js';
 import { BLOCKED_RESOURCE_ALLOW_CLASS, BLOCKED_RESOURCE_CLASS } from './block-external-resources.js';
 
 disableJSDOM();
@@ -186,6 +186,75 @@ describe('useMarkdownRendering', () => {
             expect(container.querySelector('style')).to.be.null;
             done();
         }, 50);
+    });
+
+    describe('command links', () => {
+        let opened: string[];
+        const recordingOpenerService = {
+            getOpener: async (uri: { toString(): string }) => ({ open: async () => { opened.push(uri.toString()); } }),
+            getOpeners: async () => [],
+            open: async () => undefined
+        } as unknown as OpenerService;
+        const LinkMarkdown = ({ markdown }: { markdown: string }) => {
+            const ref = useMarkdownRendering(markdown, recordingOpenerService);
+            return <div ref={ref}></div>;
+        };
+        const links = '[run](command:workbench.action.reloadWindow) [site](https://example.com/)';
+        const click = (selector: string): void => {
+            const anchor = container.querySelector(selector) as HTMLAnchorElement;
+            expect(anchor).to.exist;
+            anchor.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        };
+
+        beforeEach(() => {
+            opened = [];
+        });
+
+        it('does not open a command link in an imported chat', done => {
+            root.render(<div className={IMPORTED_CHAT_CONTENT_CLASS}><LinkMarkdown markdown={links} /></div>);
+
+            setTimeout(() => {
+                const anchor = container.querySelector('a[href^="command:"]') as HTMLAnchorElement;
+                expect(anchor.title).to.equal('Commands of imported chats cannot be run.');
+                click('a[href^="command:"]');
+                click('a[href^="https:"]');
+                setTimeout(() => {
+                    expect(opened).to.deep.equal(['https://example.com/']);
+                    done();
+                }, 10);
+            }, 50);
+        });
+
+        it('tolerates a link that cannot be parsed in an imported chat', done => {
+            root.render(<div className={IMPORTED_CHAT_CONTENT_CLASS}><LinkMarkdown markdown={`[bad](a%25:b) ${links}`} /></div>);
+
+            setTimeout(() => {
+                const bad = container.querySelector('a[href="a%25:b"]') as HTMLAnchorElement;
+                expect(bad).to.exist;
+                expect(bad.title).to.equal('');
+                const command = container.querySelector('a[href^="command:"]') as HTMLAnchorElement;
+                expect(command.title).to.equal('Commands of imported chats cannot be run.');
+                click('a[href^="command:"]');
+                click('a[href^="https:"]');
+                setTimeout(() => {
+                    expect(opened).to.deep.equal(['https://example.com/']);
+                    done();
+                }, 10);
+            }, 50);
+        });
+
+        it('opens a command link in a chat that is not imported', done => {
+            root.render(<div><LinkMarkdown markdown={links} /></div>);
+
+            setTimeout(() => {
+                expect((container.querySelector('a[href^="command:"]') as HTMLAnchorElement).title).to.equal('');
+                click('a[href^="command:"]');
+                setTimeout(() => {
+                    expect(opened).to.deep.equal(['command:workbench.action.reloadWindow']);
+                    done();
+                }, 10);
+            }, 50);
+        });
     });
 
     it('shows blocked placeholders for SVG filter image markdown', done => {

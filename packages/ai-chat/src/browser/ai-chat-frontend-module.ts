@@ -70,6 +70,7 @@ import { bindChatToolPreferences } from '../common/chat-tool-preferences.js';
 import { PendingToolConfirmationTracker } from './pending-tool-confirmation-tracker.js';
 import { ChatSessionStore } from '../common/chat-session-store.js';
 import { ChatSessionStoreImpl } from './chat-session-store-impl.js';
+import { ChatSessionArchiveService, ChatSessionArchiveServiceImpl } from './chat-session-archive-service.js';
 import {
     ChatContentDeserializerContribution,
     ChatContentDeserializerRegistry,
@@ -98,6 +99,9 @@ export default new ContainerModule(bind => {
 
     bind(ChatSessionStoreImpl).toSelf().inSingletonScope();
     bind(ChatSessionStore).toService(ChatSessionStoreImpl);
+
+    bind(ChatSessionArchiveServiceImpl).toSelf().inSingletonScope();
+    bind(ChatSessionArchiveService).toService(ChatSessionArchiveServiceImpl);
 
     bind(FrontendChatToolRequestService).toSelf().inSingletonScope();
     bind(ChatToolRequestService).toService(FrontendChatToolRequestService);
