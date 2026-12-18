@@ -41,5 +41,32 @@ describe('nls', () => {
             nls.localization = { languageId: 'de', translations: { [key]: 'Schließen' } };
             expect(nls.localizeByDefault('Close')).to.equal('Schließen');
         });
+
+        it('enumerates the translations of a localization only once', () => {
+            const key = nls.getDefaultKey('Close');
+            let enumerations = 0;
+            const translations = new Proxy<Record<string, string>>({ [key]: 'Schließen' }, {
+                ownKeys: target => {
+                    enumerations++;
+                    return Reflect.ownKeys(target);
+                }
+            });
+            nls.localization = { languageId: 'de', translations };
+
+            expect(nls.localizeByDefault('Close')).to.equal('Schließen');
+            expect(nls.localizeByDefault('Close')).to.equal('Schließen');
+            expect(nls.localizeByDefault('Open {0}', 'file')).to.equal('Open file');
+
+            expect(enumerations).to.be.at.most(1);
+        });
+
+        it('looks up the default keys once a localization with translations replaces one without', () => {
+            const key = nls.getDefaultKey('Close');
+            nls.localization = { languageId: 'en', translations: {} };
+            expect(nls.localizeByDefault('Close')).to.equal('Close');
+
+            nls.localization = { languageId: 'de', translations: { [key]: 'Schließen' } };
+            expect(nls.localizeByDefault('Close')).to.equal('Schließen');
+        });
     });
 });

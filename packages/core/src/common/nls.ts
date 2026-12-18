@@ -49,13 +49,23 @@ export namespace nls {
         return Localization.format(defaultValue, args);
     }
 
+    /**
+     * Whether a localization has any translations, by translations object: a language pack has tens of
+     * thousands of translations, and enumerating its keys on every call of `localizeByDefault` would be expensive.
+     */
+    const translationsPresent = new WeakMap<Record<string, string>, boolean>();
+
     function hasTranslations(value: Localization): boolean {
-        for (const key in value.translations) {
-            if (Object.prototype.hasOwnProperty.call(value.translations, key)) {
-                return true;
-            }
+        const translations = value.translations;
+        if (!translations) {
+            return false;
         }
-        return false;
+        let result = translationsPresent.get(translations);
+        if (result === undefined) {
+            result = Object.keys(translations).length > 0;
+            translationsPresent.set(translations, result);
+        }
+        return result;
     }
 
     export function getDefaultKey(defaultValue: string): string {

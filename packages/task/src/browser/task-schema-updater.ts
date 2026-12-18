@@ -105,7 +105,9 @@ export class TaskSchemaUpdater implements JsonSchemaContribution {
 
     /**
      * Compiles the schema of the last update, if that has not been done yet. A schema that cannot be compiled, for example
-     * because of a task definition that contributes an invalid schema, is reported once and leaves the last valid validator in place.
+     * because of a task definition that contributes an invalid schema, is reported once. Task configurations are then validated
+     * against the task schema without the task configuration schemas that keep it from compiling. If that is not possible,
+     * they are validated against the last valid schema, and none of them is valid as long as there has not been one.
      */
     protected compileValidationSchema(): void {
         const schema = this.validationSchema;
@@ -116,7 +118,61 @@ export class TaskSchemaUpdater implements JsonSchemaContribution {
         try {
             this.doValidate = new Ajv().compile(schema);
         } catch (error) {
-            this.logger.error('The task schema is invalid. Task configurations are validated against the last valid schema.', error);
+            const validate = this.compileValidTaskConfigurationSchemas(schema);
+            if (validate) {
+                this.doValidate = validate;
+                this.logger.error('The task schema is invalid. Task configurations are validated without the task types whose schema is invalid.', error);
+            } else if (this.doValidate) {
+                this.logger.error('The task schema is invalid. Task configurations are validated against the last valid schema.', error);
+            } else {
+                this.logger.error('The task schema is invalid. No task configuration is valid until the schema is.', error);
+            }
+        }
+    }
+
+    /**
+     * Compiles the given task schema with only those of its task configuration schemas that are valid. A task configuration
+     * schema that does not compile on its own is tried again in the task schema, where it can refer to the other ones.
+     * @returns the validator, or `undefined` if no or all task configuration schemas compile on their own, or if the
+     * task schema does not compile with the valid ones either
+     */
+    protected compileValidTaskConfigurationSchemas(schema: IJSONSchema): Ajv.ValidateFunction | undefined {
+        const tasks = schema.properties?.tasks;
+        const taskConfigurations = tasks?.items;
+        if (!tasks || !taskConfigurations || Array.isArray(taskConfigurations) || !taskConfigurations.anyOf) {
+            return undefined;
+        }
+        const validSchemas: IJSONSchema[] = [];
+        const otherSchemas: IJSONSchema[] = [];
+        for (const taskConfiguration of taskConfigurations.anyOf) {
+            (this.tryCompile(taskConfiguration) ? validSchemas : otherSchemas).push(taskConfiguration);
+        }
+        if (validSchemas.length === 0 || otherSchemas.length === 0) {
+            return undefined;
+        }
+        const compileWith = (anyOf: IJSONSchema[]): Ajv.ValidateFunction | undefined => this.tryCompile({
+            ...schema,
+            properties: {
+                ...schema.properties,
+                tasks: { ...tasks, items: { ...taskConfigurations, anyOf } }
+            }
+        });
+        let validate: Ajv.ValidateFunction | undefined;
+        for (const taskConfiguration of otherSchemas) {
+            const validateWithOther = compileWith([...validSchemas, taskConfiguration]);
+            if (validateWithOther) {
+                validSchemas.push(taskConfiguration);
+                validate = validateWithOther;
+            }
+        }
+        return validate ?? compileWith(validSchemas);
+    }
+
+    protected tryCompile(schema: IJSONSchema): Ajv.ValidateFunction | undefined {
+        try {
+            return new Ajv().compile(schema);
+        } catch {
+            return undefined;
         }
     }
 
