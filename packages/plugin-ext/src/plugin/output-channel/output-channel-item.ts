@@ -18,9 +18,18 @@ import { OutputChannelRegistryMain, PluginInfo } from '../../common/plugin-api-r
 
 export class OutputChannelImpl implements theia.OutputChannel {
 
-    private disposed: boolean;
+    protected disposed: boolean;
 
-    constructor(readonly name: string, protected readonly proxy: OutputChannelRegistryMain, protected readonly pluginInfo: PluginInfo) {
+    /**
+     * @param onDispose called when the channel is disposed. If given, the channel does not dispose the channel of the main side itself,
+     * as other channels of the same name may still use it. The callback is in charge of that.
+     */
+    constructor(
+        readonly name: string,
+        protected readonly proxy: OutputChannelRegistryMain,
+        protected readonly pluginInfo: PluginInfo,
+        protected readonly onDispose?: () => void
+    ) {
         // Bind methods to preserve 'this' context when passed as callbacks
         // This ensures compatibility with extensions that pass these methods as function references
         this.append = this.append.bind(this);
@@ -32,7 +41,13 @@ export class OutputChannelImpl implements theia.OutputChannel {
     }
 
     dispose(): void {
-        if (!this.disposed) {
+        if (this.disposed) {
+            return;
+        }
+        if (this.onDispose) {
+            this.disposed = true;
+            this.onDispose();
+        } else {
             this.proxy.$dispose(this.name).then(() => {
                 this.disposed = true;
             });

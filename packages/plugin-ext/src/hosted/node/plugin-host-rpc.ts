@@ -32,6 +32,7 @@ import { PluginMetadata, PluginModel, PluginPackage } from '../../common/plugin-
 import { createAPIFactory } from '../../plugin/plugin-context.js';
 import { EnvExtImpl } from '../../plugin/env.js';
 import { TelemetryExtImpl } from '../../plugin/telemetry-ext.js';
+import { OutputChannelRegistryExtImpl } from '../../plugin/output-channel-registry.js';
 import { PreferenceRegistryExtImpl } from '../../plugin/preference-registry.js';
 import { ExtPluginApi, ExtPluginApiBackendInitializationFn } from '../../common/plugin-ext-api-contribution.js';
 import { DebugExtImpl } from '../../plugin/debug/debug-ext.js';
@@ -66,7 +67,8 @@ export interface ExtInterfaces {
     terminalServiceExt: TerminalServiceExtImpl,
     secretsExt: SecretsExtImpl,
     localizationExt: LocalizationExtImpl,
-    telemetryExt: TelemetryExtImpl
+    telemetryExt: TelemetryExtImpl,
+    outputChannelRegistryExt: OutputChannelRegistryExtImpl
 }
 
 /**
@@ -357,6 +359,9 @@ export class PluginHostRPC extends AbstractPluginHostRPC<PluginManagerExtImpl, P
     @inject(TelemetryExtImpl)
     protected readonly telemetryExt: TelemetryExtImpl;
 
+    @inject(OutputChannelRegistryExtImpl)
+    protected readonly outputChannelRegistryExt: OutputChannelRegistryExtImpl;
+
     constructor() {
         super('PLUGIN_HOST', '/scanners/backend-init-theia.js',
             {
@@ -386,18 +391,19 @@ export class PluginHostRPC extends AbstractPluginHostRPC<PluginManagerExtImpl, P
             terminalServiceExt: this.terminalServiceExt,
             secretsExt: this.secretsExt,
             localizationExt: this.localizationExt,
-            telemetryExt: this.telemetryExt
+            telemetryExt: this.telemetryExt,
+            outputChannelRegistryExt: this.outputChannelRegistryExt
         };
     }
 
     protected createAPIFactory(extInterfaces: ExtInterfaces): PluginAPIFactory {
         const {
             envExt, debugExt, preferenceRegistryExt, editorsAndDocumentsExt, workspaceExt,
-            messageRegistryExt, clipboardExt, webviewExt, localizationExt, telemetryExt
+            messageRegistryExt, clipboardExt, webviewExt, localizationExt, telemetryExt, outputChannelRegistryExt
         } = extInterfaces;
         return createAPIFactory(this.rpc, this.pluginManager, envExt, debugExt, preferenceRegistryExt,
             editorsAndDocumentsExt, workspaceExt, messageRegistryExt, clipboardExt, webviewExt,
-            localizationExt, telemetryExt);
+            localizationExt, telemetryExt, outputChannelRegistryExt);
     }
 
     protected initExtApi(extApi: ExtPluginApi): void {
