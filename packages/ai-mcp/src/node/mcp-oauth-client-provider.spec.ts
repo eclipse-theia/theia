@@ -15,44 +15,21 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { KeyStoreService } from '@theia/core/lib/common/key-store';
+import { promises as fs } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { ILogger } from '@theia/core';
+import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
+import { FileUri } from '@theia/core/lib/common/file-uri';
+import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
+import { Container } from '@theia/core/shared/inversify';
+import { OAuthCredentialFileStore, OAuthCredentialFileStoreImpl } from '@theia/ai-core/lib/node/oauth-credential-file-store';
 import { MCPOAuthFrontendDelegate } from '../common/mcp-oauth.js';
 import { MCPOAuthClientProvider } from './mcp-oauth-client-provider.js';
 import { MCPOAuthAuthorizationRequiredError } from './mcp-oauth-errors.js';
 import { MCPOAuthClientProviderFactory } from './mcp-oauth-client-provider-factory.js';
 import { MCPOAuthCredentialStore } from './mcp-oauth-credential-store.js';
 import { MCP_OAUTH_AUTHORIZATION_CANCELLED, MCPOAuthCallbackService } from './mcp-oauth-callback-service.js';
-
-class TestKeyStore implements KeyStoreService {
-    readonly values = new Map<string, string>();
-
-    async setPassword(service: string, account: string, password: string): Promise<void> {
-        this.values.set(`${service}:${account}`, password);
-    }
-
-    async getPassword(service: string, account: string): Promise<string | undefined> {
-        return this.values.get(`${service}:${account}`);
-    }
-
-    async deletePassword(service: string, account: string): Promise<boolean> {
-        return this.values.delete(`${service}:${account}`);
-    }
-
-    async findPassword(): Promise<string | undefined> {
-        return undefined;
-    }
-
-    async findCredentials(): Promise<Array<{ account: string, password: string }>> {
-        return [];
-    }
-
-    async keys(service: string): Promise<string[]> {
-        const prefix = `${service}:`;
-        return Array.from(this.values.keys())
-            .filter(key => key.startsWith(prefix))
-            .map(key => key.substring(prefix.length));
-    }
-}
 
 class TestFrontendDelegate implements MCPOAuthFrontendDelegate {
     openedUrl?: string;
@@ -77,45 +54,55 @@ class TestFrontendDelegate implements MCPOAuthFrontendDelegate {
 }
 
 const TEST_SERVER_URL = 'https://mcp.example.com/mcp';
-const TEST_TOKEN_ACCOUNT = 'test%20server:https%3A%2F%2Fmcp.example.com%2Fmcp:tokens';
-const TEST_CLIENT_ACCOUNT = 'test%20server:https%3A%2F%2Fmcp.example.com%2Fmcp:client';
+const TEST_SERVICE = 'mcp_test-server';
 
-function newFactory(keyStore: KeyStoreService, frontendDelegate: MCPOAuthFrontendDelegate, callbackService = new MCPOAuthCallbackService()): MCPOAuthClientProviderFactory {
+function newFactory(credentialStore: MCPOAuthCredentialStore, frontendDelegate: MCPOAuthFrontendDelegate,
+    callbackService: MCPOAuthCallbackService): MCPOAuthClientProviderFactory {
     const factory = new MCPOAuthClientProviderFactory();
-    (factory as unknown as { keyStore: KeyStoreService }).keyStore = keyStore;
+    (factory as unknown as { credentialStore: MCPOAuthCredentialStore }).credentialStore = credentialStore;
     (factory as unknown as { frontendDelegate: MCPOAuthFrontendDelegate }).frontendDelegate = frontendDelegate;
     (factory as unknown as { callbackService: MCPOAuthCallbackService }).callbackService = callbackService;
     return factory;
 }
 
-function newCredentialStore(keyStore: KeyStoreService): MCPOAuthCredentialStore {
-    const store = new MCPOAuthCredentialStore();
-    (store as unknown as { keyStore: KeyStoreService }).keyStore = keyStore;
-    return store;
-}
-
 describe('MCPOAuthClientProvider', () => {
-    let keyStore: TestKeyStore;
+    let configDir: string;
+    let credentialFiles: OAuthCredentialFileStore;
+    let credentialStore: MCPOAuthCredentialStore;
+    let container: Container;
     let frontendDelegate: TestFrontendDelegate;
     let callbackService: MCPOAuthCallbackService;
     let provider: MCPOAuthClientProvider;
 
-    beforeEach(() => {
-        keyStore = new TestKeyStore();
+    function seedTokens(tokens: Record<string, unknown>): Promise<void> {
+        return credentialFiles.write(TEST_SERVICE, JSON.stringify({ [TEST_SERVER_URL]: { tokens } }));
+    }
+
+    beforeEach(async () => {
+        configDir = await fs.mkdtemp(join(tmpdir(), 'theia-mcp-oauth-'));
+        container = new Container();
+        container.bind(EnvVariablesServer).toConstantValue({ getConfigDirUri: async () => FileUri.create(configDir).toString() });
+        container.bind(ILogger).to(MockLogger);
+        container.bind(OAuthCredentialFileStore).to(OAuthCredentialFileStoreImpl);
+        container.bind(MCPOAuthCredentialStore).toSelf().inSingletonScope();
+        credentialFiles = container.get<OAuthCredentialFileStore>(OAuthCredentialFileStore);
+        credentialStore = container.get(MCPOAuthCredentialStore);
         frontendDelegate = new TestFrontendDelegate();
         callbackService = new MCPOAuthCallbackService();
         provider = new MCPOAuthClientProvider({
-            serverName: 'test server',
+            serverName: 'test-server',
             config: { scopes: ['mcp.read'] },
             callbackUrl: 'http://localhost/mcp/oauth/callback',
             stateValue: 'state-1',
             credentialScope: TEST_SERVER_URL,
-            keyStore,
+            credentialStore,
             frontendDelegate,
             callbackService,
             interactive: true
         });
     });
+
+    afterEach(async () => fs.rm(configDir, { recursive: true, force: true }));
 
     it('provides OAuth client metadata', () => {
         expect(provider.redirectUrl).to.equal('http://localhost/mcp/oauth/callback');
@@ -125,20 +112,20 @@ describe('MCPOAuthClientProvider', () => {
         expect(provider.clientMetadata.token_endpoint_auth_method).to.equal('none');
     });
 
-    it('round-trips tokens in the key store', async () => {
+    it('round-trips tokens in a per-server JSON file', async () => {
         expect(await provider.tokens()).to.be.undefined;
 
         await provider.saveTokens({ access_token: 'access', token_type: 'Bearer', refresh_token: 'refresh' });
 
         const tokens = await provider.tokens();
         expect(tokens).to.deep.equal({ access_token: 'access', token_type: 'Bearer', refresh_token: 'refresh' });
-        const storedTokens = JSON.parse((await keyStore.getPassword('theia-ai-mcp-oauth', TEST_TOKEN_ACCOUNT))!);
+        const file = await fs.readFile(join(configDir, 'oauth-credentials', 'mcp_test-server.json'), 'utf8');
+        const storedTokens = JSON.parse(file)[TEST_SERVER_URL].tokens;
         expect(storedTokens).to.have.property('saved_at').that.is.a('number');
     });
 
     it('treats expires_in without saved_at as already expired so the SDK refreshes', async () => {
-        await keyStore.setPassword('theia-ai-mcp-oauth', TEST_TOKEN_ACCOUNT,
-            JSON.stringify({ access_token: 'access', token_type: 'Bearer', refresh_token: 'refresh', expires_in: 3600 }));
+        await seedTokens({ access_token: 'access', token_type: 'Bearer', refresh_token: 'refresh', expires_in: 3600 });
 
         const tokens = await provider.tokens();
 
@@ -146,7 +133,7 @@ describe('MCPOAuthClientProvider', () => {
     });
 
     it('returns expires_in: 0 instead of NaN when stored expires_in is a non-finite number or non-number value', async () => {
-        // Foreign / hand-edited keystore entries can carry `expires_in: "3600"` (string), `expires_in: null`,
+        // Foreign / hand-edited credential files can carry `expires_in: "3600"` (string), `expires_in: null`,
         // `expires_in: {}` (object), or a NaN literal. Without the type guard in tokens(), the multiplication
         // and Math.floor/Math.max chain would let `NaN` reach the SDK as `expires_in: NaN`, breaking the
         // SDK's refresh-decision logic with an unhelpful downstream failure. Force a refresh on any value
@@ -157,10 +144,10 @@ describe('MCPOAuthClientProvider', () => {
             { description: 'true', expires_in: true }
         ];
         for (const testCase of cases) {
-            await keyStore.setPassword('theia-ai-mcp-oauth', TEST_TOKEN_ACCOUNT, JSON.stringify({
+            await seedTokens({
                 access_token: 'access', token_type: 'Bearer', refresh_token: 'refresh',
                 saved_at: Date.now(), expires_in: testCase.expires_in
-            }));
+            });
 
             const tokens = await provider.tokens();
 
@@ -177,9 +164,9 @@ describe('MCPOAuthClientProvider', () => {
         // make the SDK reuse a years-old access token indefinitely). The saved_at check must run BEFORE
         // the expires_in check; missing saved_at marks the entry as untrusted and forces a refresh
         // (expires_in: 0).
-        await keyStore.setPassword('theia-ai-mcp-oauth', TEST_TOKEN_ACCOUNT, JSON.stringify({
+        await seedTokens({
             access_token: 'stale', token_type: 'Bearer', refresh_token: 'refresh'
-        }));
+        });
 
         const tokens = await provider.tokens();
 
@@ -190,10 +177,10 @@ describe('MCPOAuthClientProvider', () => {
         // The SDK constructs the Authorization header as `${token_type} ${access_token}`. A foreign entry
         // with `token_type: {}` would coerce to `[object Object]` and produce a malformed request. Force
         // a refresh — if the refresh_token is usable, the SDK reissues with a well-formed token_type.
-        await keyStore.setPassword('theia-ai-mcp-oauth', TEST_TOKEN_ACCOUNT, JSON.stringify({
+        await seedTokens({
             access_token: 'access', token_type: { not: 'a string' }, refresh_token: 'refresh',
             saved_at: Date.now(), expires_in: 3600
-        }));
+        });
 
         const tokens = await provider.tokens();
 
@@ -205,22 +192,20 @@ describe('MCPOAuthClientProvider', () => {
         // Companion to the runtime-read test above: the autostart gate (`hasUnexpiredAccessToken`) must
         // also check saved_at BEFORE expires_in. Otherwise `{ access_token: "stale" }` (no expires_in, no
         // saved_at) passes the autostart-eligibility check and the SDK reuses a stale token without refresh.
-        const store = newCredentialStore(keyStore);
 
-        await keyStore.setPassword('theia-ai-mcp-oauth', TEST_TOKEN_ACCOUNT,
-            JSON.stringify({ access_token: 'stale', token_type: 'Bearer' }));
+        await seedTokens({ access_token: 'stale', token_type: 'Bearer' });
 
-        expect(await store.hasTokens('test server', TEST_SERVER_URL, {})).to.be.false;
+        expect(await credentialStore.hasTokens('test-server', TEST_SERVER_URL, {})).to.be.false;
     });
 
     it('uses configured static client information', async () => {
         provider = new MCPOAuthClientProvider({
-            serverName: 'test server',
+            serverName: 'test-server',
             config: { clientId: 'client' },
             callbackUrl: 'http://localhost/mcp/oauth/callback',
             stateValue: 'state-1',
             credentialScope: TEST_SERVER_URL,
-            keyStore,
+            credentialStore,
             frontendDelegate,
             callbackService,
             interactive: true
@@ -233,12 +218,12 @@ describe('MCPOAuthClientProvider', () => {
         // Authorization servers without dynamic client registration may require confidential clients;
         // the SDK keys its token-endpoint auth method off client_secret presence in clientInformation().
         provider = new MCPOAuthClientProvider({
-            serverName: 'test server',
+            serverName: 'test-server',
             config: { clientId: 'client', clientSecret: 'secret' },
             callbackUrl: 'http://localhost/mcp/oauth/callback',
             stateValue: 'state-1',
             credentialScope: TEST_SERVER_URL,
-            keyStore,
+            credentialStore,
             frontendDelegate,
             callbackService,
             interactive: true
@@ -249,12 +234,12 @@ describe('MCPOAuthClientProvider', () => {
 
     it('does not store dynamic client information for static client configuration', async () => {
         provider = new MCPOAuthClientProvider({
-            serverName: 'test server',
+            serverName: 'test-server',
             config: { clientId: 'client' },
             callbackUrl: 'http://localhost/mcp/oauth/callback',
             stateValue: 'state-1',
             credentialScope: TEST_SERVER_URL,
-            keyStore,
+            credentialStore,
             frontendDelegate,
             callbackService,
             interactive: true
@@ -262,7 +247,7 @@ describe('MCPOAuthClientProvider', () => {
 
         await provider.saveClientInformation({ client_id: 'dynamic-client' });
 
-        expect(await keyStore.getPassword('theia-ai-mcp-oauth', TEST_CLIENT_ACCOUNT)).to.be.undefined;
+        expect(await credentialFiles.read(TEST_SERVICE)).to.be.undefined;
     });
 
     it('stores dynamic public client information and keeps code verifier in memory', async () => {
@@ -271,7 +256,7 @@ describe('MCPOAuthClientProvider', () => {
 
         expect(await provider.clientInformation()).to.deep.equal({ client_id: 'dynamic-client' });
         expect(await provider.codeVerifier()).to.equal('verifier');
-        expect(Array.from(keyStore.values.keys()).some(key => key.includes(':verifier'))).to.be.false;
+        expect(JSON.parse((await credentialFiles.read(TEST_SERVICE))!)[TEST_SERVER_URL]).to.deep.equal({ client: { client_id: 'dynamic-client' } });
     });
 
     it('invalidates the in-memory code verifier', async () => {
@@ -304,12 +289,12 @@ describe('MCPOAuthClientProvider', () => {
 
     it('scopes stored tokens by server URL', async () => {
         const otherProvider = new MCPOAuthClientProvider({
-            serverName: 'test server',
+            serverName: 'test-server',
             config: {},
             callbackUrl: 'http://localhost/mcp/oauth/callback',
             stateValue: 'state-1',
             credentialScope: 'https://other.example.com/mcp',
-            keyStore,
+            credentialStore,
             frontendDelegate,
             callbackService,
             interactive: true
@@ -321,41 +306,35 @@ describe('MCPOAuthClientProvider', () => {
     });
 
     it('treats expiring tokens without issuance time or refresh token as not usable for non-interactive starts', async () => {
-        const store = newCredentialStore(keyStore);
 
-        await keyStore.setPassword('theia-ai-mcp-oauth', TEST_TOKEN_ACCOUNT,
-            JSON.stringify({ access_token: 'access', token_type: 'Bearer', expires_in: 3600 }));
+        await seedTokens({ access_token: 'access', token_type: 'Bearer', expires_in: 3600 });
 
-        expect(await store.hasTokens('test server', TEST_SERVER_URL, {})).to.be.false;
+        expect(await credentialStore.hasTokens('test-server', TEST_SERVER_URL, {})).to.be.false;
     });
 
     it('treats unexpired access tokens as usable for non-interactive starts', async () => {
-        const store = newCredentialStore(keyStore);
 
-        await keyStore.setPassword('theia-ai-mcp-oauth', TEST_TOKEN_ACCOUNT, JSON.stringify({
+        await seedTokens({
             access_token: 'access', token_type: 'Bearer', expires_in: 3600, saved_at: Date.now()
-        }));
+        });
 
-        expect(await store.hasTokens('test server', TEST_SERVER_URL, {})).to.be.true;
+        expect(await credentialStore.hasTokens('test-server', TEST_SERVER_URL, {})).to.be.true;
     });
 
     it('treats expired access tokens without refresh token as not usable for non-interactive starts', async () => {
-        const store = newCredentialStore(keyStore);
 
-        await keyStore.setPassword('theia-ai-mcp-oauth', TEST_TOKEN_ACCOUNT, JSON.stringify({
+        await seedTokens({
             access_token: 'access', token_type: 'Bearer', expires_in: 3600, saved_at: Date.now() - 7200 * 1000
-        }));
+        });
 
-        expect(await store.hasTokens('test server', TEST_SERVER_URL, {})).to.be.false;
+        expect(await credentialStore.hasTokens('test-server', TEST_SERVER_URL, {})).to.be.false;
     });
 
     it('treats refreshable tokens as usable for non-interactive starts', async () => {
-        const store = newCredentialStore(keyStore);
 
-        await keyStore.setPassword('theia-ai-mcp-oauth', TEST_TOKEN_ACCOUNT,
-            JSON.stringify({ access_token: 'access', token_type: 'Bearer', refresh_token: 'refresh' }));
+        await seedTokens({ access_token: 'access', token_type: 'Bearer', refresh_token: 'refresh' });
 
-        expect(await store.hasTokens('test server', TEST_SERVER_URL, {})).to.be.true;
+        expect(await credentialStore.hasTokens('test-server', TEST_SERVER_URL, {})).to.be.true;
     });
 
     it('opens authorization URL externally', async () => {
@@ -425,12 +404,12 @@ describe('MCPOAuthClientProvider', () => {
 
     it('returns undefined discovery state for authorization server override without stored discovery', async () => {
         provider = new MCPOAuthClientProvider({
-            serverName: 'test server',
+            serverName: 'test-server',
             config: { authorizationServer: 'https://auth.example.com' },
             callbackUrl: 'http://localhost/mcp/oauth/callback',
             stateValue: 'state-1',
             credentialScope: TEST_SERVER_URL,
-            keyStore,
+            credentialStore,
             frontendDelegate,
             callbackService,
             interactive: true
@@ -441,12 +420,12 @@ describe('MCPOAuthClientProvider', () => {
 
     it('rejects discovery state when authorization server override does not match', async () => {
         provider = new MCPOAuthClientProvider({
-            serverName: 'test server',
+            serverName: 'test-server',
             config: { authorizationServer: 'https://auth.example.com' },
             callbackUrl: 'http://localhost/mcp/oauth/callback',
             stateValue: 'state-1',
             credentialScope: TEST_SERVER_URL,
-            keyStore,
+            credentialStore,
             frontendDelegate,
             callbackService,
             interactive: true
@@ -465,12 +444,12 @@ describe('MCPOAuthClientProvider', () => {
     it('returns stored discovery state when authorization server override still matches', async () => {
         await provider.saveDiscoveryState({ authorizationServerUrl: 'https://auth.example.com' });
         provider = new MCPOAuthClientProvider({
-            serverName: 'test server',
+            serverName: 'test-server',
             config: { authorizationServer: 'https://auth.example.com' },
             callbackUrl: 'http://localhost/mcp/oauth/callback',
             stateValue: 'state-1',
             credentialScope: TEST_SERVER_URL,
-            keyStore,
+            credentialStore,
             frontendDelegate,
             callbackService,
             interactive: true
@@ -482,12 +461,12 @@ describe('MCPOAuthClientProvider', () => {
     it('returns undefined discovery state when authorization server override changed', async () => {
         await provider.saveDiscoveryState({ authorizationServerUrl: 'https://old.example.com' });
         provider = new MCPOAuthClientProvider({
-            serverName: 'test server',
+            serverName: 'test-server',
             config: { authorizationServer: 'https://auth.example.com' },
             callbackUrl: 'http://localhost/mcp/oauth/callback',
             stateValue: 'state-1',
             credentialScope: TEST_SERVER_URL,
-            keyStore,
+            credentialStore,
             frontendDelegate,
             callbackService,
             interactive: true
@@ -497,10 +476,10 @@ describe('MCPOAuthClientProvider', () => {
     });
 
     it('deletes corrupt stored OAuth values and treats them as missing', async () => {
-        await keyStore.setPassword('theia-ai-mcp-oauth', TEST_TOKEN_ACCOUNT, '{not-json');
+        await credentialFiles.write(TEST_SERVICE, '{not-json');
 
         expect(await provider.tokens()).to.be.undefined;
-        expect(await keyStore.getPassword('theia-ai-mcp-oauth', TEST_TOKEN_ACCOUNT)).to.be.undefined;
+        expect(await credentialFiles.read(TEST_SERVICE)).to.be.undefined;
     });
 
     it('returns the canonical MCP server URL when no resource metadata is provided', async () => {
@@ -511,12 +490,12 @@ describe('MCPOAuthClientProvider', () => {
 
     it('accepts compatible configured resources', async () => {
         provider = new MCPOAuthClientProvider({
-            serverName: 'test server',
+            serverName: 'test-server',
             config: { resource: 'https://mcp.example.com' },
             callbackUrl: 'http://localhost/mcp/oauth/callback',
             stateValue: 'state-1',
             credentialScope: TEST_SERVER_URL,
-            keyStore,
+            credentialStore,
             frontendDelegate,
             callbackService,
             interactive: true
@@ -529,12 +508,12 @@ describe('MCPOAuthClientProvider', () => {
 
     it('rejects incompatible configured resources', async () => {
         provider = new MCPOAuthClientProvider({
-            serverName: 'test server',
+            serverName: 'test-server',
             config: { resource: 'https://other.example.com' },
             callbackUrl: 'http://localhost/mcp/oauth/callback',
             stateValue: 'state-1',
             credentialScope: TEST_SERVER_URL,
-            keyStore,
+            credentialStore,
             frontendDelegate,
             callbackService,
             interactive: true
@@ -564,24 +543,52 @@ describe('MCPOAuthClientProvider', () => {
     });
 
     it('factory returns the same active state for repeated state calls in one authorization round', async () => {
-        const factory = newFactory(keyStore, frontendDelegate, callbackService);
-        const createdProvider = await factory.create('test server', 'https://mcp.example.com/mcp', {}, { interactive: true });
+        const factory = newFactory(credentialStore, frontendDelegate, callbackService);
+        const createdProvider = await factory.create('test-server', 'https://mcp.example.com/mcp', {}, { interactive: true });
 
         expect(createdProvider.state()).to.equal(createdProvider.state());
+    });
+
+    it('preserves concurrent credential writes and invalidates only the selected resource', async () => {
+        const factory = newFactory(credentialStore, frontendDelegate, callbackService);
+        const other = await factory.create('test-server', 'https://other.example.com/mcp', {}, { interactive: true });
+        await Promise.all([
+            provider.saveTokens({ access_token: 'access', token_type: 'Bearer' }),
+            provider.saveClientInformation({ client_id: 'dynamic-client' }),
+            provider.saveDiscoveryState({ authorizationServerUrl: 'https://auth.example.com' }),
+            other.saveTokens({ access_token: 'other-access', token_type: 'Bearer' })
+        ]);
+        container.rebind(MCPOAuthCredentialStore).toSelf().inSingletonScope();
+        const restoredStore = container.get(MCPOAuthCredentialStore);
+        const restored = await newFactory(restoredStore, frontendDelegate, callbackService).create('test-server', TEST_SERVER_URL, {}, { interactive: true });
+        expect(await restored.tokens()).to.include({ access_token: 'access' });
+        expect(await restored.clientInformation()).to.deep.equal({ client_id: 'dynamic-client' });
+        expect(await restored.discoveryState()).to.deep.equal({ authorizationServerUrl: 'https://auth.example.com' });
+
+        await restored.invalidateCredentials('all');
+        expect(await restored.tokens()).to.be.undefined;
+        expect(await other.tokens()).to.include({ access_token: 'other-access' });
+        await restoredStore.clear('test-server');
+        expect(await credentialFiles.read(TEST_SERVICE)).to.be.undefined;
+    });
+
+    it('persists tokens refreshed by an attached transport after the interactive flow has closed', async () => {
+        provider.cancel(); // MCPServer closes the callback flow after connecting, but the SDK retains this provider.
+        await provider.saveTokens({ access_token: 'refreshed', token_type: 'Bearer' });
+        expect(await provider.tokens()).to.include({ access_token: 'refreshed' });
     });
 
     it('credential store clear() wipes credentials without aborting in-flight authorizations', async () => {
         // The store only wipes credentials; cancellation is the caller's responsibility (e.g.
         // MCPServer.stop() calls authProvider.cancel() first). A provider created by the factory shares
-        // the same keystore, so clear() removes its tokens but does not touch the callback service.
-        const factory = newFactory(keyStore, frontendDelegate, callbackService);
-        const store = newCredentialStore(keyStore);
-        const createdProvider = await factory.create('test server', 'https://mcp.example.com/mcp', {}, { interactive: true });
+        // the same file store, so clear() removes its tokens but does not touch the callback service.
+        const factory = newFactory(credentialStore, frontendDelegate, callbackService);
+        const createdProvider = await factory.create('test-server', 'https://mcp.example.com/mcp', {}, { interactive: true });
         await createdProvider.saveTokens({ access_token: 'access', token_type: 'Bearer' });
         const otherProvider = await factory.create('other server', 'https://mcp.example.com/mcp', {}, { interactive: true });
         await otherProvider.saveTokens({ access_token: 'other-access', token_type: 'Bearer' });
 
-        await store.clear('test server');
+        await credentialStore.clear('test-server');
 
         expect(await createdProvider.tokens()).to.be.undefined;
         expect(await otherProvider.tokens()).to.deep.include({ access_token: 'other-access', token_type: 'Bearer' });

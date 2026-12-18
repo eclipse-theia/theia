@@ -28,6 +28,7 @@ export interface ChatGptBackendAuthSession extends ChatGptAuthService {
 
 /** Routes backend consumers to the selected authentication mode. */
 export interface ChatGptBackendAuthService extends ChatGptBackendAuthSession {
+    /** Select a mode at startup to release pending auth requests. Later mode changes sign out the previous session. */
     setAuthenticationMode(mode: ChatGptAuthenticationMode): Promise<void>;
 }
 
@@ -40,8 +41,8 @@ export interface ChatGptAuthServiceConfig {
     readonly callbackHost: string;
     readonly callbackPort: number;
     readonly callbackPath: string;
-    readonly keyStoreService: string;
-    readonly keyStoreAccount: string;
+    /** Application identifier in chatgpt_<storageId>.json. */
+    readonly storageId: string;
 }
 
 export const DEFAULT_CHATGPT_AUTH_SERVICE_CONFIG: ChatGptAuthServiceConfig = {
@@ -49,6 +50,5 @@ export const DEFAULT_CHATGPT_AUTH_SERVICE_CONFIG: ChatGptAuthServiceConfig = {
     callbackHost: CHATGPT_CALLBACK_HOST,
     callbackPort: CHATGPT_CALLBACK_PORT,
     callbackPath: CHATGPT_CALLBACK_PATH,
-    keyStoreService: 'theia-chatgpt',
-    keyStoreAccount: 'default'
+    storageId: 'theia'
 };
