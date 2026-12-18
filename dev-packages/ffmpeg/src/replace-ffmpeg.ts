@@ -34,7 +34,9 @@ export async function replaceFfmpeg(options: ffmpeg.FfmpegOptions = {}): Promise
         electronVersion = await readElectronVersion(electronDist),
         ffmpegPath = path.resolve(electronDist, ffmpegLocation, ffmpegName),
     } = options;
-    const ffmpegCachedPath = path.join(os.tmpdir(), `theia-cli/cache/electron-v${electronVersion}`, ffmpegName);
+    const platform = process.platform;
+    const arch = electronGet.getHostArch();
+    const ffmpegCachedPath = path.join(os.tmpdir(), `theia-cli/cache/electron-v${electronVersion}-${platform}-${arch}`, ffmpegName);
     if (await fs.pathExists(ffmpegCachedPath)) {
         shouldDownload = false; // If the file is already cached, do not download.
         console.warn('Found cached ffmpeg library.');
@@ -50,7 +52,9 @@ export async function replaceFfmpeg(options: ffmpeg.FfmpegOptions = {}): Promise
     if (shouldDownload) {
         const ffmpegZipPath = await electronGet.downloadArtifact({
             version: electronVersion,
-            artifactName: 'ffmpeg'
+            artifactName: 'ffmpeg',
+            platform,
+            arch
         });
         const ffmpegZip = await unzipper.Open.file(ffmpegZipPath);
         const file = ffmpegZip.files.find(f => f.path.endsWith(ffmpegName));
