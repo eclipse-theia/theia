@@ -15,7 +15,7 @@
 // *****************************************************************************
 
 import { inject, injectable, named, optional } from 'inversify';
-import { DockLayout } from '@lumino/widgets';
+import { DockLayout, Widget } from '@lumino/widgets';
 import { ApplicationShell, WidgetAreaResolver } from './shell/application-shell.js';
 import { SidePanel } from './shell/side-panel-handler.js';
 import { FrontendApplicationContribution } from './frontend-application-contribution.js';
@@ -44,6 +44,8 @@ export interface PerspectiveDescriptor {
     viewPlacements: Map<string, ApplicationShell.Area>;
     /** Chrome control options for this perspective */
     chromeOptions?: PerspectiveChromeOptions;
+    /** Splits the main area into sections, from left to right. Without it, the main area behaves as usual. One section should be the `default`. */
+    mainAreaSections?: ApplicationShell.MainAreaSection[];
     /** Per-area primary view: the widget to activate last in each shell area, so it gets focus. */
     primaryViews?: Partial<Record<ApplicationShell.Area, string>>;
     /** Called when perspective is activated */
@@ -156,6 +158,10 @@ export interface PerspectiveContribution {
 @injectable()
 export class WidgetAreaResolverImpl implements WidgetAreaResolver {
     protected activePlacementMap = new Map<string, ApplicationShell.Area>();
+    protected mainAreaSections: ApplicationShell.MainAreaSection[] = [];
+
+    @inject(WidgetManager)
+    protected readonly widgetManager: WidgetManager;
 
     setActivePlacementMap(map: Map<string, ApplicationShell.Area>): void {
         this.activePlacementMap = map;
@@ -163,6 +169,20 @@ export class WidgetAreaResolverImpl implements WidgetAreaResolver {
 
     resolveArea(widgetId: string, requestedArea: ApplicationShell.Area): ApplicationShell.Area | undefined {
         return this.activePlacementMap.get(widgetId);
+    }
+
+    setMainAreaSections(sections: ApplicationShell.MainAreaSection[] | undefined): void {
+        this.mainAreaSections = sections ?? [];
+    }
+
+    resolveMainAreaSection(widget: Widget | undefined): number | undefined {
+        const factoryId = widget && this.widgetManager.getDescription(widget)?.factoryId;
+        let index = widget ? this.mainAreaSections.findIndex(section =>
+            (factoryId !== undefined && section.factories?.includes(factoryId)) || section.matches?.(widget)) : -1;
+        if (index < 0) {
+            index = this.mainAreaSections.findIndex(section => section.default);
+        }
+        return index < 0 ? undefined : index;
     }
 }
 
@@ -223,9 +243,15 @@ export class PerspectiveServiceImpl implements FrontendApplicationContribution, 
     onLayoutRestored(activePerspectiveId: string): void {
         const descriptor = this.perspectives.get(activePerspectiveId);
         if (descriptor) {
-            this.widgetAreaResolver.setActivePlacementMap(descriptor.viewPlacements);
+            this.updateWidgetAreaResolver(descriptor);
         }
         this.updateActivePerspectiveContextKey(activePerspectiveId);
+    }
+
+    /** Hands the view placements and the main area sections of the given perspective to the widget area resolver. */
+    protected updateWidgetAreaResolver(descriptor: PerspectiveDescriptor): void {
+        this.widgetAreaResolver.setActivePlacementMap(descriptor.viewPlacements);
+        this.widgetAreaResolver.setMainAreaSections?.(descriptor.mainAreaSections);
     }
 
     initialize(): void {
@@ -290,7 +316,7 @@ export class PerspectiveServiceImpl implements FrontendApplicationContribution, 
         }
 
         this.activePerspectiveId = id;
-        this.widgetAreaResolver.setActivePlacementMap(descriptor.viewPlacements);
+        this.updateWidgetAreaResolver(descriptor);
 
         try {
             const savedLayout = this.savedLayouts.get(id);
