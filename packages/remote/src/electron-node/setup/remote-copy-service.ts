@@ -15,6 +15,7 @@
 // *****************************************************************************
 
 import { TarArchive } from 'archiver';
+import { once } from 'events';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -53,6 +54,7 @@ export class RemoteCopyService {
         // We stream to a file here and then copy it because it is faster
         // Copying files via sftp is 4x times faster compared to readable streams
         const stream = fs.createWriteStream(zipPath);
+        const written = once(stream, 'close');
         const archive = new TarArchive({
             gzip: true
         });
@@ -62,12 +64,16 @@ export class RemoteCopyService {
                 ? file.path
                 : path.join(projectPath, file.path);
 
+            const mode = file.options?.mode;
             archive.file(filePath, {
                 name: file.target,
-                mode: file.options?.mode
+                // archiver uses the mode of the file only if no `mode` property is given:
+                // an explicit `undefined` results in 0644 and drops the executable bits.
+                ...(mode !== undefined ? { mode } : {})
             });
         }
-        await archive.finalize();
+        // `finalize` resolves before the compressed data is flushed to the file, so wait for the file to be closed as well
+        await Promise.all([archive.finalize(), written]);
         await remote.copy(zipPath, destination);
         await fs.promises.rm(tempDir, {
             recursive: true,
