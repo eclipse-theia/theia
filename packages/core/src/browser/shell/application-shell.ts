@@ -48,7 +48,6 @@ import { PreviewableWidget } from '../widgets/previewable-widget.js';
 import { WindowService } from '../window/window-service.js';
 import { TheiaSplitPanel } from './theia-split-panel.js';
 import { ILogger } from '../../common/logger.js';
-import { WidgetManager } from '../widget-manager.js';
 
 /** The class name added to ApplicationShell instances. */
 export const APPLICATION_SHELL_CLASS = 'theia-ApplicationShell';
@@ -204,6 +203,16 @@ export const WidgetAreaResolver = Symbol('WidgetAreaResolver');
 export interface WidgetAreaResolver {
     resolveArea(widgetId: string, requestedArea: ApplicationShell.Area): ApplicationShell.Area | undefined;
     setActivePlacementMap(map: Map<string, ApplicationShell.Area>): void;
+    /**
+     * Splits the main area into sections, from left to right, e.g. for a perspective.
+     * Pass `undefined` to go back to a main area without sections.
+     */
+    setMainAreaSections?(sections: ApplicationShell.MainAreaSection[] | undefined): void;
+    /**
+     * The index of the main area section of the given widget, or `undefined` if it belongs to none.
+     * The widget is `undefined` when it is not known yet, e.g. when the editor manager looks for an editor to reuse.
+     */
+    resolveMainAreaSection?(widget: Widget | undefined): number | undefined;
 }
 
 /**
@@ -999,11 +1008,6 @@ export class ApplicationShell extends Widget {
     @inject(WidgetAreaResolver) @optional()
     protected readonly widgetAreaResolver: WidgetAreaResolver | undefined;
 
-    @inject(WidgetManager)
-    protected readonly widgetManager: WidgetManager;
-
-    protected mainAreaSections: ApplicationShell.MainAreaSection[] | undefined;
-
     protected resolveWidgetArea(widget: Widget, options?: Readonly<ApplicationShell.WidgetOptions>): Readonly<ApplicationShell.WidgetOptions> | undefined {
         if (this.widgetAreaResolver && !options?.ref) {
             const requestedArea = options?.area || 'main';
@@ -1070,12 +1074,12 @@ export class ApplicationShell extends Widget {
     }
 
     /**
-     * @param widget the widget to add, if known already. Used to pick its main area section, see {@link setMainAreaSections}.
+     * @param widget the widget to add, if known already. Used to pick its main area section, see {@link WidgetAreaResolver.resolveMainAreaSection}.
      */
     getInsertionOptions(options?: Readonly<ApplicationShell.WidgetOptions>, widget?: Widget): { area: string; addOptions: TheiaDockPanel.AddOptions; } {
         let ref: Widget | undefined = options?.ref;
         let area: ApplicationShell.Area = options?.area || 'main';
-        if (!ref && area === 'main' && this.mainAreaSections
+        if (!ref && area === 'main'
             && !ApplicationShell.isOpenToSideMode(options?.mode) && !ApplicationShell.isReplaceMode(options?.mode)) {
             const sectionOptions = this.getMainAreaSectionInsertionOptions(widget);
             if (sectionOptions) {
@@ -1111,31 +1115,9 @@ export class ApplicationShell extends Widget {
         return { area, addOptions };
     }
 
-    /**
-     * Splits the main area into sections, from left to right, e.g. for a perspective.
-     * Widgets are only added to stacks of their own section, and a stack is created next to the neighboring section if there is none yet.
-     * Pass `undefined` to go back to a main area without sections.
-     */
-    setMainAreaSections(sections: ApplicationShell.MainAreaSection[] | undefined): void {
-        this.mainAreaSections = sections?.length ? sections : undefined;
-    }
-
-    /**
-     * The index of the main area section of the given widget, or `undefined` if it belongs to none.
-     * The widget is `undefined` when it is not known yet, e.g. when the editor manager looks for an editor to reuse.
-     */
+    /** The index of the main area section of the given widget, see {@link WidgetAreaResolver.resolveMainAreaSection}. */
     protected getMainAreaSectionIndex(widget: Widget | undefined): number | undefined {
-        const sections = this.mainAreaSections;
-        if (!sections) {
-            return undefined;
-        }
-        const factoryId = widget && this.widgetManager.getDescription(widget)?.factoryId;
-        let index = widget ? sections.findIndex(section =>
-            (factoryId !== undefined && section.factories?.includes(factoryId)) || section.matches?.(widget)) : -1;
-        if (index < 0) {
-            index = sections.findIndex(section => section.default);
-        }
-        return index < 0 ? undefined : index;
+        return this.widgetAreaResolver?.resolveMainAreaSection?.(widget);
     }
 
     /** The section of a stack is the section of its widgets. */
@@ -2497,7 +2479,8 @@ export namespace ApplicationShell {
     }
 
     /**
-     * A section of the main area. Widgets are only added to stacks of their own section.
+     * A section of the main area. Widgets are only added to stacks of their own section,
+     * and a stack is created next to the neighboring section if there is none yet.
      */
     export interface MainAreaSection {
         id: string;
@@ -2505,7 +2488,10 @@ export namespace ApplicationShell {
         factories?: string[];
         /** Alternatively, a rule for the widgets that belong to this section. */
         matches?: (widget: Widget) => boolean;
-        /** Whether this section receives all widgets that no other section matches. */
+        /**
+         * Whether this section receives all widgets that no other section matches.
+         * One section should be the default: without it, such widgets are added to the current stack, whatever its section.
+         */
         default?: boolean;
     }
 

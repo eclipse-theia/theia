@@ -41,7 +41,6 @@ describe('PerspectiveService', () => {
     let widgetAreaResolver: WidgetAreaResolverImpl;
     let tryGetWidgetStub: sinon.SinonStub;
     let getWidgetsStub: sinon.SinonStub;
-    let setMainAreaSectionsStub: sinon.SinonStub;
     let mockLogger: { debug: sinon.SinonStub; warn: sinon.SinonStub };
     let testWidget: Widget;
     let toTearDown: () => void;
@@ -62,8 +61,10 @@ describe('PerspectiveService', () => {
         setLayoutDataStub = sinon.stub().resolves();
         collapsePanelStub = sinon.stub().resolves();
         widgetAreaResolver = new WidgetAreaResolverImpl();
+        (widgetAreaResolver as unknown as Record<string, unknown>)['widgetManager'] = {
+            getDescription: (widget: Widget) => widget.id === 'chat-view' ? { factoryId: 'chat-factory' } : undefined
+        };
         getWidgetsStub = sinon.stub().returns([]);
-        setMainAreaSectionsStub = sinon.stub();
         mockLogger = { debug: sinon.stub(), warn: sinon.stub() };
 
         const mockShell = {
@@ -75,8 +76,7 @@ describe('PerspectiveService', () => {
             getLayoutData: getLayoutDataStub,
             setLayoutData: setLayoutDataStub,
             collapsePanel: collapsePanelStub,
-            getWidgets: getWidgetsStub,
-            setMainAreaSections: setMainAreaSectionsStub
+            getWidgets: getWidgetsStub
         };
 
         tryGetWidgetStub = sinon.stub().returns(undefined);
@@ -502,25 +502,30 @@ describe('PerspectiveService', () => {
         expect(setLayoutDataStub.calledWith(aiLayout)).to.be.true;
     });
 
-    it('should set the main area sections of the perspective when switching', async () => {
-        const mainAreaSections = [{ id: 'chat', factories: ['chat-view'] }, { id: 'editors', default: true }];
+    it('should hand the main area sections of the perspective to the resolver when switching', async () => {
+        const mainAreaSections = [{ id: 'chat', factories: ['chat-factory'] }, { id: 'editors', default: true }];
         service.registerPerspective({ id: 'sections', label: 'Sections', viewPlacements: new Map(), mainAreaSections });
         service.registerPerspective({ id: 'no-sections', label: 'No Sections', viewPlacements: new Map() });
+        const chat = new Widget();
+        chat.id = 'chat-view';
 
         await service.switchPerspective('sections');
-        expect(setMainAreaSectionsStub.lastCall.args[0]).to.equal(mainAreaSections);
+        expect(widgetAreaResolver.resolveMainAreaSection(chat)).to.equal(0);
+        expect(widgetAreaResolver.resolveMainAreaSection(undefined)).to.equal(1);
 
         await service.switchPerspective('no-sections');
-        expect(setMainAreaSectionsStub.lastCall.args[0]).to.be.undefined;
+        expect(widgetAreaResolver.resolveMainAreaSection(chat)).to.be.undefined;
+        chat.dispose();
     });
 
-    it('should set the main area sections of the restored perspective', () => {
+    it('should hand the view placements and main area sections of the restored perspective to the resolver', () => {
         const mainAreaSections = [{ id: 'editors', default: true }];
-        service.registerPerspective({ id: 'sections', label: 'Sections', viewPlacements: new Map(), mainAreaSections });
+        service.registerPerspective({ id: 'sections', label: 'Sections', viewPlacements: new Map([['explorer', 'right']]), mainAreaSections });
 
         service.onLayoutRestored('sections');
 
-        expect(setMainAreaSectionsStub.calledOnceWith(mainAreaSections)).to.be.true;
+        expect(widgetAreaResolver.resolveArea('explorer', 'left')).to.equal('right');
+        expect(widgetAreaResolver.resolveMainAreaSection(undefined)).to.equal(0);
     });
 
     // --- Chrome control options tests ---
