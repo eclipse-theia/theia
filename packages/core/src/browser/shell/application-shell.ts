@@ -1120,7 +1120,7 @@ export class ApplicationShell extends Widget {
         return this.widgetAreaResolver?.resolveMainAreaSection?.(widget);
     }
 
-    /** The section of a stack is the section of its widgets. */
+    /** The section of a stack is the section of its first widget. */
     protected getTabBarSectionIndex(tabBar: TabBar<Widget>): number | undefined {
         return tabBar.titles.length > 0 ? this.getMainAreaSectionIndex(tabBar.titles[0].owner) : undefined;
     }
