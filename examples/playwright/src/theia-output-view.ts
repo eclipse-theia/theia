@@ -47,7 +47,9 @@ export class TheiaOutputView extends TheiaView {
         await this.activate();
         const channel = new TheiaOutputViewChannel(
             {
-                viewSelector: 'div.lm-Widget.theia-editor.lm-DockPanel-widget > div.monaco-editor',
+                // Scope to #outputView to avoid strict-mode failures when a code editor is open
+                // alongside the Output view.
+                viewSelector: '#outputView div.monaco-editor',
                 dataUri: normalizeId(`output:/${encodeURIComponent(outputChannelName)}`),
                 channelName: outputChannelName
             },
