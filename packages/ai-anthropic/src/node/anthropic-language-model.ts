@@ -222,8 +222,9 @@ export function transformToAnthropicParams(
  * user message with all `tool_result` blocks. Restores that original order, as thinking blocks are bound to the exact
  * conversation that preceded them and the API rejects them once an earlier turn changed.
  *
- * Tool calls recorded with the id of the API response that requested them are grouped by that id, so that two rounds
- * without a thinking or text block in between stay separate. Without the id, consecutive tool calls form one round.
+ * Tool calls are grouped by the id of the API response that requested them, so that two rounds without a thinking or
+ * text block in between stay separate. Tool calls without that id, e.g. from sessions saved before it was recorded,
+ * keep their stored order.
  */
 export function groupParallelToolCalls(messages: readonly LanguageModelMessage[]): LanguageModelMessage[] {
     const result: LanguageModelMessage[] = [];
@@ -232,6 +233,7 @@ export function groupParallelToolCalls(messages: readonly LanguageModelMessage[]
         const toolUses: LanguageModelMessage[] = [];
         const toolResults: LanguageModelMessage[] = [];
         while (isToolCallPair(messages[index], messages[index + 1]) && (toolUses.length === 0 || isSameRound(toolUses[0], messages[index]))) {
+            // A tool call without a response id never starts a group, so it is replayed in its stored order.
             toolUses.push(messages[index]);
             toolResults.push(messages[index + 1]);
             index += 2;
@@ -251,7 +253,7 @@ function isSameRound(first: LanguageModelMessage, next: LanguageModelMessage): b
         LanguageModelMessage.isToolUseMessage(message) ? message.data?.[ANTHROPIC_MESSAGE_ID_DATA_KEY] : undefined;
     const firstRound = roundOf(first);
     const nextRound = roundOf(next);
-    return firstRound === undefined || nextRound === undefined || firstRound === nextRound;
+    return firstRound !== undefined && firstRound === nextRound;
 }
 
 function isToolCallPair(toolUse: LanguageModelMessage | undefined, toolResult: LanguageModelMessage | undefined): boolean {

@@ -361,9 +361,9 @@ describe('AnthropicModel', () => {
     });
 
     describe('transformToAnthropicParams parallel tool calls', () => {
-        function toolCall(id: string): LanguageModelMessage[] {
+        function toolCall(id: string, messageId?: string): LanguageModelMessage[] {
             return [
-                { actor: 'ai', type: 'tool_use', id, name: 'tool', input: {} },
+                { actor: 'ai', type: 'tool_use', id, name: 'tool', input: {}, data: messageId ? { [ANTHROPIC_MESSAGE_ID_DATA_KEY]: messageId } : undefined },
                 { actor: 'user', type: 'tool_result', tool_use_id: id, name: 'tool', content: `result ${id}` }
             ];
         }
@@ -372,10 +372,10 @@ describe('AnthropicModel', () => {
             const messages: LanguageModelMessage[] = [
                 { actor: 'user', type: 'text', text: 'question' },
                 { actor: 'ai', type: 'thinking', thinking: 'plan', signature: 'signature1' },
-                ...toolCall('a'),
-                ...toolCall('b'),
+                ...toolCall('a', 'msg_1'),
+                ...toolCall('b', 'msg_1'),
                 { actor: 'ai', type: 'thinking', thinking: 'next', signature: 'signature2' },
-                ...toolCall('c'),
+                ...toolCall('c', 'msg_2'),
                 { actor: 'ai', type: 'text', text: 'answer' }
             ];
 
@@ -394,29 +394,36 @@ describe('AnthropicModel', () => {
             ]);
         });
 
+        function blockIds(result: MessageParam[]): string[][] {
+            return result.map(message => (message.content as Anthropic.Messages.ContentBlockParam[])
+                .map(block => block.type === 'tool_use' ? block.id : block.type === 'tool_result' ? block.tool_use_id : block.type));
+        }
+
         it('keeps back-to-back tool rounds apart when the tool calls record the response they came from', () => {
-            const inRound = (roundMessages: LanguageModelMessage[], messageId: string): LanguageModelMessage[] =>
-                roundMessages.map(message => LanguageModelMessage.isToolUseMessage(message)
-                    ? { ...message, data: { [ANTHROPIC_MESSAGE_ID_DATA_KEY]: messageId } }
-                    : message);
             const messages: LanguageModelMessage[] = [
                 { actor: 'user', type: 'text', text: 'question' },
-                ...inRound([...toolCall('a'), ...toolCall('b')], 'msg_1'),
-                ...inRound(toolCall('c'), 'msg_2'),
+                ...toolCall('a', 'msg_1'),
+                ...toolCall('b', 'msg_1'),
+                ...toolCall('c', 'msg_2'),
                 { actor: 'ai', type: 'text', text: 'answer' }
             ];
 
             const { messages: result } = transformToAnthropicParams(messages, false);
 
-            expect(result.map(message => (message.content as Anthropic.Messages.ContentBlockParam[])
-                .map(block => block.type === 'tool_use' ? block.id : block.type === 'tool_result' ? block.tool_use_id : block.type))).to.deep.equal([
-                    ['text'],
-                    ['a', 'b'],
-                    ['a', 'b'],
-                    ['c'],
-                    ['c'],
-                    ['text']
-                ]);
+            expect(blockIds(result)).to.deep.equal([['text'], ['a', 'b'], ['a', 'b'], ['c'], ['c'], ['text']]);
+        });
+
+        it('keeps the stored order of tool calls without a response id, as in sessions saved before it was recorded', () => {
+            const messages: LanguageModelMessage[] = [
+                { actor: 'user', type: 'text', text: 'question' },
+                ...toolCall('a'),
+                ...toolCall('b'),
+                { actor: 'ai', type: 'text', text: 'answer' }
+            ];
+
+            const { messages: result } = transformToAnthropicParams(messages, false);
+
+            expect(blockIds(result)).to.deep.equal([['text'], ['a'], ['a'], ['b'], ['b'], ['text']]);
         });
     });
 
