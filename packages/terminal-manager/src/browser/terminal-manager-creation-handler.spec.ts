@@ -119,9 +119,14 @@ describe('TerminalManagerCreationHandler', () => {
         expect(handler.getSplitGroupId(managerWidget, createTerminal('new-widget'), options)).to.equal(firstGroupId);
     });
 
-    it('should fall back to the active group if the parent terminal is not managed', () => {
+    it('should not split if the parent terminal is not managed', () => {
         const terminal = createTerminal('new-widget', { parentTerminal: 'unknown-widget' });
-        expect(handler.getSplitGroupId(managerWidget, terminal)).to.equal(secondGroupId);
+        expect(handler.getSplitGroupId(managerWidget, terminal)).to.be.undefined;
+    });
+
+    it('should fall back to the active group if the reference terminal of a split mode is not managed', () => {
+        const options: WidgetOpenerOptions = { widgetOptions: { mode: 'split-right', ref: createTerminal('unknown-widget') } };
+        expect(handler.getSplitGroupId(managerWidget, createTerminal('new-widget'), options)).to.equal(secondGroupId);
     });
 
     it('should fall back to the active group for a split mode without reference', () => {
