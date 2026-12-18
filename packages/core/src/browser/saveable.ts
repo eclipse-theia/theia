@@ -76,6 +76,18 @@ export interface Saveable {
 
 export interface SaveableSource {
     readonly saveable: Saveable;
+    /**
+     * Optional check whether this source holds {@link saveable} (for instance, a composite widget
+     * holding multiple child models). Consulted when closing widgets so shared saveables are not
+     * reverted while still open in this source.
+     */
+    hasSaveable?(saveable: Saveable): boolean;
+    /**
+     * Returns the underlying saveables held by this source when it wraps multiple saveables.
+     * Used during close confirmation so only saveables not held by any remaining widget are
+     * prompted for, saved, or reverted.
+     */
+    getSaveables?(): readonly Saveable[];
 }
 
 export class DelegatingSaveable implements Saveable {
@@ -247,6 +259,10 @@ export namespace Saveable {
         }
     }
 
+    export function holdsSaveable(arg: unknown, saveable: Saveable): boolean {
+        return get(arg) === saveable || (isSource(arg) && Boolean(arg.hasSaveable?.(saveable)));
+    }
+
     export async function confirmSaveBeforeClose(toClose: Iterable<Widget>, others: Widget[]): Promise<boolean | undefined> {
         for (const widget of toClose) {
             const saveable = Saveable.get(widget);
@@ -258,9 +274,9 @@ export namespace Saveable {
                 if (userWantsToSave === undefined) { // User clicked cancel.
                     return undefined;
                 } else if (userWantsToSave) {
-                    await saveable.save();
+                    await saveBeforeClose(widget, saveable, others);
                 } else {
-                    await saveable.revert?.();
+                    await revertBeforeClose(widget, saveable, others);
                 }
             }
         }
@@ -268,8 +284,31 @@ export namespace Saveable {
     }
 
     export function closingWidgetWouldLoseSaveable(widget: Widget, others: Widget[]): boolean {
+        if (isSource(widget) && widget.getSaveables) {
+            return widget.getSaveables().some(s => s.dirty && !others.some(other => other !== widget && holdsSaveable(other, s)));
+        }
         const saveable = Saveable.get(widget);
-        return !!saveable && !others.some(otherWidget => otherWidget !== widget && Saveable.get(otherWidget) === saveable);
+        return !!saveable && !others.some(otherWidget => otherWidget !== widget && holdsSaveable(otherWidget, saveable));
+    }
+
+    function getAtRiskSaveables(widget: Widget & SaveableSource, others: Widget[]): Saveable[] {
+        return widget.getSaveables!().filter(s => s.dirty && !others.some(other => other !== widget && holdsSaveable(other, s)));
+    }
+
+    async function saveBeforeClose(widget: Widget, saveable: Saveable, others: Widget[]): Promise<void> {
+        if (isSource(widget) && widget.getSaveables) {
+            await Promise.all(getAtRiskSaveables(widget, others).map(s => s.save()));
+            return;
+        }
+        await saveable.save();
+    }
+
+    export async function revertBeforeClose(widget: Widget, saveable: Saveable, others: Widget[]): Promise<void> {
+        if (isSource(widget) && widget.getSaveables) {
+            await Promise.all(getAtRiskSaveables(widget, others).map(s => s.revert?.()));
+            return;
+        }
+        await saveable.revert?.();
     }
 }
 

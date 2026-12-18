@@ -315,7 +315,7 @@ export class SaveableService implements FrontendApplicationContribution {
     protected async closeWithoutSaving(widget: PostCreationSaveableWidget, doRevert: boolean = true): Promise<void> {
         const saveable = Saveable.get(widget);
         if (saveable && doRevert && saveable.dirty && saveable.revert) {
-            await saveable.revert();
+            await Saveable.revertBeforeClose(widget, saveable, Array.from(this.saveThrottles.keys()));
         }
         widget[close]();
         return waitForClosed(widget);

@@ -75,10 +75,10 @@ export class MultiDiffEditorWidgetFactory {
         });
         editor.setModel(model, modelDisposable);
 
-        this.loadDiffItemsIncrementally(data.resources, modelStore, (items, newModifiedModel) => {
+        this.loadDiffItemsIncrementally(data.resources, modelStore, (items, newModifiedModels) => {
             if (!disposed) {
-                if (newModifiedModel) {
-                    editor.addSaveable(newModifiedModel);
+                for (const modifiedModel of newModifiedModels) {
+                    editor.addSaveable(modifiedModel);
                 }
                 currentDocuments = items;
                 documentsChangeEmitter.fire();
@@ -101,14 +101,18 @@ export class MultiDiffEditorWidgetFactory {
     private async loadDiffItemsIncrementally(
         resources: readonly MultiDiffEditorResourcePair[],
         store: DisposableStore,
-        onUpdate: (items: readonly RefCounted<IDocumentDiffItem>[], newModifiedModel?: MonacoEditorModel) => void
+        onUpdate: (items: readonly RefCounted<IDocumentDiffItem>[], newModifiedModels: readonly MonacoEditorModel[]) => void
     ): Promise<void> {
         if (resources.length === 0) {
-            onUpdate([]);
+            onUpdate([], []);
             return;
         }
 
+        const resolved = new Array<boolean>(resources.length).fill(false);
         const resolvedItems: (RefCounted<IDocumentDiffItem> | undefined)[] = new Array(resources.length);
+        const resolvedModels: (MonacoEditorModel | undefined)[] = new Array(resources.length);
+        const published: RefCounted<IDocumentDiffItem>[] = [];
+        let publishedPrefixEnd = 0;
         let nextIndex = 0;
 
         const worker = async (): Promise<void> => {
@@ -118,10 +122,28 @@ export class MultiDiffEditorWidgetFactory {
                 if (store.isDisposed) {
                     return;
                 }
+                resolved[index] = true;
                 if (result) {
                     resolvedItems[index] = result.item;
-                    const published = resolvedItems.filter((item): item is RefCounted<IDocumentDiffItem> => item !== undefined);
-                    onUpdate(published, result.modifiedModel);
+                    resolvedModels[index] = result.modifiedModel;
+                }
+
+                let prefixAdvanced = false;
+                const newModels: MonacoEditorModel[] = [];
+                while (publishedPrefixEnd < resources.length && resolved[publishedPrefixEnd]) {
+                    const item = resolvedItems[publishedPrefixEnd];
+                    if (item) {
+                        published.push(item);
+                    }
+                    const model = resolvedModels[publishedPrefixEnd];
+                    if (model) {
+                        newModels.push(model);
+                    }
+                    publishedPrefixEnd++;
+                    prefixAdvanced = true;
+                }
+                if (prefixAdvanced) {
+                    onUpdate(published.slice(), newModels);
                 }
             }
         };

@@ -22,8 +22,8 @@ FrontendApplicationConfigProvider.set({});
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { Emitter as TheiaEmitter, ILogger, URI } from '@theia/core';
+import { ApplicationShell, LabelProvider, MessageLoop, Saveable, ShouldSaveDialog, Widget } from '@theia/core/lib/browser';
 import { EditorPreferences } from '@theia/editor/lib/common/editor-preferences';
-import { ApplicationShell, LabelProvider, MessageLoop, Widget } from '@theia/core/lib/browser';
 import { Container } from '@theia/core/shared/inversify';
 import { MonacoTextModelService } from '@theia/monaco/lib/browser/monaco-text-model-service';
 import { Emitter as MonacoEmitter } from '@theia/monaco-editor-core/esm/vs/base/common/event.js';
@@ -557,6 +557,220 @@ describe('Multi-Diff Editor', () => {
             expect(sharedDirtyModel.revert.called).to.be.false;
             expect(ownDirtyModel.revert.calledOnce).to.be.true;
             expect(cleanModel.revert.called).to.be.false;
+            editor.dispose();
+        });
+
+        it('should update dirty state immediately when onDidRemoveWidget fires before widget leaves shell.widgets', () => {
+            const removeEmitter = new TheiaEmitter<Widget>();
+            const addEmitter = new TheiaEmitter<Widget>();
+            const sharedDirtyModel = {
+                dirty: true,
+                onDirtyChanged: () => ({ dispose: () => { } }),
+                onContentChanged: () => ({ dispose: () => { } }),
+                save: sinon.stub().resolves(),
+                revert: sinon.stub().resolves()
+            };
+            const plainEditor = { saveable: sharedDirtyModel } as unknown as Widget;
+            const shellMock = {
+                widgets: [plainEditor] as Widget[],
+                onDidAddWidget: addEmitter.event,
+                onDidRemoveWidget: removeEmitter.event
+            };
+
+            class TestMultiDiffEditor extends MultiDiffEditor {
+                protected override createMultiDiffEditorWidget(): MultiDiffEditorWidget {
+                    return {
+                        createViewModel: sinon.stub().returns({
+                            items: observableValue('items', []),
+                            activeDiffItem: observableValue('activeDiffItem', undefined),
+                            isLoading: observableValue('isLoading', false),
+                            collapseAll: sinon.stub(),
+                            expandAll: sinon.stub(),
+                            dispose: sinon.stub()
+                        }),
+                        setViewModel: sinon.stub(),
+                        layout: sinon.stub(),
+                        reveal: sinon.stub(),
+                        goToNextChange: sinon.stub(),
+                        goToPreviousChange: sinon.stub(),
+                        getActiveControl: sinon.stub().returns(undefined),
+                        onDidChangeActiveControl: new MonacoEmitter<void>().event,
+                        dispose: sinon.stub()
+                    } as unknown as MultiDiffEditorWidget;
+                }
+            }
+
+            const container = new Container();
+            container.bind(LabelProvider).toConstantValue(mockLabelProvider);
+            container.bind(ApplicationShell).toConstantValue(shellMock as unknown as ApplicationShell);
+            container.bind(MultiDiffEditorData).toConstantValue({ title: 'Changes', resources: [] });
+            container.bind(TestMultiDiffEditor).toSelf();
+
+            const editor = container.get(TestMultiDiffEditor);
+            shellMock.widgets.push(editor);
+            editor.addSaveable(sharedDirtyModel);
+            expect(editor.saveable.dirty).to.be.false;
+
+            let observedDirtyInListener: boolean | undefined;
+            editor.saveable.onDirtyChanged(() => {
+                observedDirtyInListener = editor.saveable.dirty;
+            });
+
+            // Simulate ApplicationShell: onDidRemoveWidget fires before FocusTracker removes plainEditor from shell.widgets
+            removeEmitter.fire(plainEditor);
+            expect(observedDirtyInListener).to.be.true;
+            expect(editor.saveable.dirty).to.be.true;
+
+            editor.dispose();
+        });
+
+        it('should coordinate shared dirty models across two multi-diff editors and plain editors on close', async () => {
+            const dirtyEmitter = new TheiaEmitter<void>();
+            const sharedModel = {
+                dirty: true,
+                onDirtyChanged: dirtyEmitter.event,
+                onContentChanged: () => ({ dispose: () => { } }),
+                save: sinon.stub().callsFake(async () => {
+                    sharedModel.dirty = false;
+                    dirtyEmitter.fire();
+                }),
+                revert: sinon.stub().callsFake(async () => {
+                    sharedModel.dirty = false;
+                    dirtyEmitter.fire();
+                })
+            };
+
+            const { editor: firstMulti } = createEditorWithMockWidget();
+            const { editor: secondMulti } = createEditorWithMockWidget();
+            const shellWidgets: unknown[] = [firstMulti, secondMulti];
+            (firstMulti as unknown as { shell: unknown }).shell = { widgets: shellWidgets };
+            (secondMulti as unknown as { shell: unknown }).shell = { widgets: shellWidgets };
+
+            firstMulti.addSaveable(sharedModel);
+            secondMulti.addSaveable(sharedModel);
+
+            // Without a plain editor, both multi-diff editors report dirty so Close Saved does not pick them and Ctrl+S works
+            expect(firstMulti.saveable.dirty).to.be.true;
+            expect(secondMulti.saveable.dirty).to.be.true;
+
+            // Closing a single multi-diff while the second stays open does not lose or revert the shared model
+            expect(Saveable.closingWidgetWouldLoseSaveable(firstMulti, [secondMulti])).to.be.false;
+
+            // Closing a plain editor while a multi-diff holds its model preserves the edits
+            const plainEditor = { saveable: sharedModel } as unknown as Widget;
+            expect(Saveable.closingWidgetWouldLoseSaveable(plainEditor, [firstMulti])).to.be.false;
+
+            // Closing both multi-diff editors together prompts once and saves/reverts the shared model
+            const dialogStub = sinon.stub(ShouldSaveDialog.prototype, 'open').resolves(false);
+            const confirmed = await Saveable.confirmSaveBeforeClose([firstMulti, secondMulti], []);
+            expect(confirmed).to.be.true;
+            expect(dialogStub.calledOnce).to.be.true;
+            expect(sharedModel.revert.calledOnce).to.be.true;
+            expect(firstMulti.saveable.dirty).to.be.false;
+            expect(secondMulti.saveable.dirty).to.be.false;
+
+            dialogStub.restore();
+            firstMulti.dispose();
+            secondMulti.dispose();
+        });
+
+        it('should publish incremental diff items strictly as a contiguous prefix', async () => {
+            let capturedModel: IMultiDiffEditorModel | undefined;
+            class TestMultiDiffEditor extends MultiDiffEditor {
+                protected override createMultiDiffEditorWidget(): unknown {
+                    return {
+                        layout: sinon.stub(),
+                        dispose: sinon.stub(),
+                        onDidChangeActiveControl: () => ({ dispose: () => { } }),
+                        getActiveControl: () => undefined,
+                        createViewModel: () => ({
+                            items: { get: () => [] },
+                            activeDiffItem: { get: () => undefined },
+                            dispose: sinon.stub()
+                        }),
+                        setViewModel: sinon.stub()
+                    };
+                }
+                override setModel(model: unknown): void {
+                    capturedModel = model as IMultiDiffEditorModel;
+                }
+            }
+            const container = new Container();
+            container.bind(ApplicationShell).toConstantValue({
+                widgets: [],
+                onDidAddWidget: () => ({ dispose: () => { } }),
+                onDidRemoveWidget: () => ({ dispose: () => { } })
+            } as unknown as ApplicationShell);
+            container.bind(MultiDiffEditorCreator).toFactory(ctx => (data: MultiDiffEditorUriData) => {
+                const child = new Container({ defaultScope: 'Singleton' });
+                child.parent = ctx.container;
+                child.bind(MultiDiffEditorData).toConstantValue(data);
+                child.bind(TestMultiDiffEditor).toSelf();
+                return child.get(TestMultiDiffEditor);
+            });
+
+            let resolveFirst!: (ref: unknown) => void;
+            let resolveSecond!: (ref: unknown) => void;
+            const createMockModelRef = (uriStr: string) => ({
+                object: {
+                    textEditorModel: { uri: uriStr },
+                    readOnly: false,
+                    onDidChangeReadOnly: () => ({ dispose: () => { } })
+                },
+                dispose: sinon.stub()
+            });
+            const textModelService = {
+                createModelReference: (modelUri: URI) => {
+                    const uriStr = modelUri.toString();
+                    if (uriStr.includes('modified.ts')) {
+                        return new Promise(resolve => {
+                            resolveFirst = resolve;
+                        });
+                    }
+                    if (uriStr.includes('second-mod.ts')) {
+                        return new Promise(resolve => {
+                            resolveSecond = resolve;
+                        });
+                    }
+                    return Promise.resolve(createMockModelRef(uriStr));
+                }
+            } as unknown as MonacoTextModelService;
+
+            container.bind(LabelProvider).toConstantValue(mockLabelProvider);
+            container.bind(MonacoTextModelService).toConstantValue(textModelService);
+            container.bind(ILogger).toConstantValue({ error: sinon.stub() } as unknown as ILogger).whenTargetNamed('scm:MultiDiffEditorWidgetFactory');
+            container.bind(EditorPreferences).toConstantValue({
+                get: () => false,
+                onPreferenceChanged: () => ({ dispose: () => { } })
+            } as unknown as EditorPreferences);
+            container.bind(MultiDiffEditorWidgetFactory).toSelf().inSingletonScope();
+
+            const factory = container.get(MultiDiffEditorWidgetFactory);
+            const editorUri = MultiDiffEditorUri.encode({ title: 'Changes', resources: [sampleResource, secondResource] });
+            const editor = factory.createMultiDiffEditor(editorUri);
+
+            const snapshots: (readonly RefCounted<IDocumentDiffItem>[] | 'loading')[] = [];
+            capturedModel!.documents.onDidChange(() => {
+                snapshots.push(capturedModel!.documents.value);
+            });
+
+            // Wait for workers to reach createModelReference for the modified sides
+            await new Promise(resolve => setTimeout(resolve, 10));
+
+            // Resolve the second resource BEFORE the first: must not publish out of order
+            resolveSecond(createMockModelRef(secondResource.modifiedUri.toString()));
+            await new Promise(resolve => setTimeout(resolve, 10));
+            expect(capturedModel!.documents.value).to.equal('loading');
+            expect(snapshots).to.have.length(0);
+
+            // Resolve the first resource: now both contiguous items publish in resource order
+            resolveFirst(createMockModelRef(sampleResource.modifiedUri.toString()));
+            await new Promise(resolve => setTimeout(resolve, 10));
+
+            const docs = capturedModel!.documents.value as readonly RefCounted<IDocumentDiffItem>[];
+            expect(docs).to.be.an('array').with.length(2);
+            expect(docs[0].object.modified?.textModel?.uri).to.equal(sampleResource.modifiedUri.toString());
+            expect(docs[1].object.modified?.textModel?.uri).to.equal(secondResource.modifiedUri.toString());
             editor.dispose();
         });
     });

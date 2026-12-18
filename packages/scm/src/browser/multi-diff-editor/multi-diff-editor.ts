@@ -98,6 +98,7 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
     protected readonly viewModelDisposables = new DisposableCollection();
     protected readonly compositeSaveable = new CompositeSaveable();
     protected readonly onDirtyChangedEmitter = new Emitter<void>();
+    protected readonly removedWidgets = new Set<Widget>();
     protected lastDirty = false;
     protected readonly multiDiffSaveable: Saveable = this.createMultiDiffSaveable();
     protected pendingReveal: URI | undefined;
@@ -119,8 +120,15 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
         this.toDispose.push(this.widget);
         this.toDispose.push(this.compositeSaveable);
         this.toDispose.push(this.onDirtyChangedEmitter);
-        this.toDispose.push(this.shell.onDidAddWidget(() => this.updateDirtyState()));
-        this.toDispose.push(this.shell.onDidRemoveWidget(() => this.updateDirtyState()));
+        this.toDispose.push(this.shell.onDidAddWidget(added => {
+            this.removedWidgets.delete(added);
+            this.updateDirtyState();
+        }));
+        this.toDispose.push(this.shell.onDidRemoveWidget(removed => {
+            this.removedWidgets.add(removed);
+            this.updateDirtyState();
+        }));
+        this.toDispose.push(Disposable.create(() => this.removedWidgets.clear()));
         this.toDispose.push(Disposable.create(() => {
             this.widget.setViewModel(undefined);
             this.viewModel = undefined;
@@ -170,8 +178,8 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
                 return self.compositeSaveable.onContentChanged;
             },
             save: async options => {
-                await Promise.all(self.compositeSaveable.saveables
-                    .filter(s => s.dirty && !self.isSharedSaveable(s))
+                await Promise.all(self.getOwnedSaveables()
+                    .filter(s => s.dirty)
                     .map(s => s.save(options)));
             },
             revert: async options => {
@@ -183,10 +191,22 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
     }
 
     protected computeDirty(): boolean {
-        return this.compositeSaveable.saveables.some(s => s.dirty && !this.isSharedSaveable(s));
+        return this.getOwnedSaveables().some(s => s.dirty);
+    }
+
+    protected getOwnedSaveables(): readonly Saveable[] {
+        return this.compositeSaveable.saveables.filter(s => !this.hasDirectOwner(s));
     }
 
     protected updateDirtyState(): void {
+        if (this.removedWidgets.size > 0) {
+            const currentWidgets = new Set(this.shell.widgets);
+            for (const widget of this.removedWidgets) {
+                if (!currentWidgets.has(widget)) {
+                    this.removedWidgets.delete(widget);
+                }
+            }
+        }
         const dirty = this.computeDirty();
         if (dirty !== this.lastDirty) {
             this.lastDirty = dirty;
@@ -198,8 +218,16 @@ export class MultiDiffEditor extends BaseWidget implements Navigatable, Stateful
         return this.compositeSaveable.saveables.includes(saveable);
     }
 
+    getSaveables(): readonly Saveable[] {
+        return this.getOwnedSaveables();
+    }
+
+    protected hasDirectOwner(saveable: Saveable): boolean {
+        return this.shell.widgets.some(w => w !== this && !this.removedWidgets.has(w) && Saveable.get(w) === saveable);
+    }
+
     protected isSharedSaveable(saveable: Saveable): boolean {
-        return this.shell.widgets.some(w => w !== this && (Saveable.get(w) === saveable || (w instanceof MultiDiffEditor && w.hasSaveable(saveable))));
+        return this.shell.widgets.some(w => w !== this && Saveable.holdsSaveable(w, saveable));
     }
 
     get saveable(): Saveable {
