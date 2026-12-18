@@ -17,7 +17,7 @@
 import * as monaco from '@theia/monaco-editor-core';
 
 import { AIActivationService } from '@theia/ai-core/lib/browser';
-import { Disposable, PreferenceService, ILogger } from '@theia/core';
+import { Disposable, PreferenceService, ILogger, UNTITLED_SCHEME } from '@theia/core';
 import { FrontendApplicationContribution, KeybindingContribution, KeybindingRegistry } from '@theia/core/lib/browser';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { InlineCompletionTriggerKind } from '@theia/monaco-editor-core/esm/vs/editor/common/languages.js';
@@ -103,14 +103,18 @@ export class AIFrontendApplicationContribution implements FrontendApplicationCon
         const excludedExtensions = this.preferenceService.get<string[]>(PREF_AI_INLINE_COMPLETION_EXCLUDED_EXTENSIONS, []);
 
         return monaco.languages.registerInlineCompletionsProvider(
-            { scheme: 'file' },
+            [
+                { scheme: 'file' },
+                { scheme: UNTITLED_SCHEME },
+                { scheme: 'vscode-notebook-cell' }
+            ],
             {
                 provideInlineCompletions: (model, position, context, token) => {
                     if (!automatic && context.triggerKind === InlineCompletionTriggerKind.Automatic) {
                         return { items: [] };
                     }
                     const fileName = model.uri.toString();
-                    if (excludedExtensions.some(ext => fileName.endsWith(ext))) {
+                    if (excludedExtensions.some(ext => fileName.endsWith(ext) || model.uri.path.endsWith(ext))) {
                         return { items: [] };
                     }
 
