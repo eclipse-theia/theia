@@ -22,7 +22,7 @@ import { FileChangeType, FileSystemWatcherServiceClient } from '../../common/fil
 import { FileChangeCollection } from '../file-change-collection.js';
 import { timeout } from '@theia/core/lib/common/promise-util';
 import parcelWatcher, { Options, AsyncSubscription, Event } from '@theia/core/shared/@parcel/watcher';
-import { isOSX, isWindows } from '@theia/core';
+import { getNativeParcelWatcherBackend } from '@theia/core/lib/node/parcel-watcher-backend';
 import { AbstractFileSystemWatcher, AbstractWatcherProvider, ResolvedWatchOptions, WatcherLogger, WatchRequest } from '../filesystem-watcher.js';
 
 /**
@@ -101,9 +101,6 @@ export class ParcelWatcher extends AbstractFileSystemWatcher {
      * @returns `true` if successfully started, `false` if disposed early.
      */
     readonly whenStarted: Promise<boolean>;
-
-    // copied from https://github.com/microsoft/vscode/blob/e3a5acfb517a443235981655413d566533107e92/src/vs/platform/files/node/watcher/parcel/parcelWatcher.ts#L158
-    private static readonly PARCEL_WATCHER_BACKEND = isWindows ? 'windows' : isOSX ? 'fs-events' : 'inotify';
 
     constructor(
         /**
@@ -298,7 +295,7 @@ export class ParcelWatcher extends AbstractFileSystemWatcher {
                 this.handleWatcherEvents(events);
             }
         }, {
-            backend: ParcelWatcher.PARCEL_WATCHER_BACKEND,
+            backend: getNativeParcelWatcherBackend(),
             ...this.parcelFileSystemWatchServerOptions.parcelOptions,
             // Pass the excludes to parcel's native `ignore` so excluded directories are pruned
             // from the watch tree (no OS watch is placed), not merely filtered out of the event
