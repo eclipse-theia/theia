@@ -52,6 +52,10 @@ class TestableCopilotCliLocator extends CopilotCliLocator {
         return this.environmentCandidates();
     }
 
+    callPathCandidates(): Promise<string[]> {
+        return this.pathCandidates();
+    }
+
     callGetCliFileNames(): string[] {
         return this.getCliFileNames();
     }
@@ -291,6 +295,45 @@ describe('CopilotCliLocator - environment', () => {
     it('should drop a launcher that leads nowhere instead of offering it for spawning', async () => {
         process.env[COPILOT_CLI_PATH_ENV] = await writeExecutable(join(root, 'copilot.cmd'));
         expect(await locator.callEnvironmentCandidates()).to.be.empty;
+    });
+});
+
+describe('CopilotCliLocator - PATH', () => {
+
+    const locator = new TestableCopilotCliLocator();
+    const previous = process.env.PATH;
+    let root: string;
+
+    beforeEach(async () => {
+        root = await createTempDirectory('theia-copilot-path-');
+        await fs.mkdir(join(root, 'bin'), { recursive: true });
+        process.env.PATH = join(root, 'bin');
+    });
+
+    afterEach(async () => {
+        process.env.PATH = previous;
+        await fs.rm(root, { recursive: true, force: true });
+    });
+
+    it('should keep an entry on the PATH that links to an executable of another name', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        await writeExecutable(join(root, 'tools', 'version-manager'));
+        const entry = join(root, 'bin', BINARY_NAME);
+        await fs.symlink(join(root, 'tools', 'version-manager'), entry);
+        expect(await locator.callPathCandidates()).to.deep.equal([entry]);
+    });
+
+    it('should follow an entry on the PATH that links to the launcher of a global installation', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        const modules = join(root, 'node_modules');
+        const executable = await installPlatformPackage(modules);
+        await writeExecutable(join(modules, '@github', 'copilot', 'npm-loader.js'));
+        await fs.symlink(join(modules, '@github', 'copilot', 'npm-loader.js'), join(root, 'bin', BINARY_NAME));
+        expect(await locator.callPathCandidates()).to.contain(executable);
     });
 });
 

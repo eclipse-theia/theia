@@ -143,7 +143,7 @@ export class CopilotCliLocator {
                 continue;
             }
             const target = await fs.realpath(candidate).catch(() => candidate);
-            for (const mapped of this.toCandidatesOnPath(target)) {
+            for (const mapped of this.toCandidatesOnPath(target, candidate)) {
                 if (await this.isExecutable(mapped)) {
                     return mapped;
                 }
@@ -235,7 +235,7 @@ export class CopilotCliLocator {
             for (const name of this.getCliFileNames()) {
                 const candidate = join(entry, name);
                 try {
-                    candidates.push(...this.toCandidatesOnPath(await fs.realpath(candidate)));
+                    candidates.push(...this.toCandidatesOnPath(await fs.realpath(candidate), candidate));
                 } catch (error) {
                     // No CLI of this name in this entry of the PATH.
                 }
@@ -247,9 +247,9 @@ export class CopilotCliLocator {
     /**
      * Interprets what a `copilot` on the `PATH` points at: a launcher of a global npm installation is
      * mapped to the executable of the platform package it would start, anything else is taken to be
-     * the executable itself.
+     * the executable itself, under the path it was found at rather than the one it links to.
      */
-    protected toCandidatesOnPath(target: string): string[] {
+    protected toCandidatesOnPath(target: string, original: string = target): string[] {
         if (this.isJsEntryPoint(target)) {
             // `<node_modules>/@github/copilot/npm-loader.js`, so resolve from the launcher itself and
             // fall back to `<node_modules>`, which is where a hoisting installation puts the package.
@@ -260,7 +260,7 @@ export class CopilotCliLocator {
             // file next to the module directory the installation wrote.
             return this.moduleDirectoryCandidates(join(dirname(target), 'node_modules'));
         }
-        return [target];
+        return [original];
     }
 
     /**
