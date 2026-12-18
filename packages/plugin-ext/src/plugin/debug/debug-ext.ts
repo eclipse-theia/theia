@@ -178,7 +178,7 @@ export class DebugExtImpl implements DebugExt {
         }
         if (added.length) {
             this.onDidChangeBreakpointsEmitter.fire({ added, removed: [], changed: [] });
-            this.proxy.$addBreakpoints(added);
+            this.proxy.$addBreakpoints(added.map(b => this.toBreakpointDto(b)));
         }
     }
 
@@ -386,7 +386,9 @@ export class DebugExtImpl implements DebugExt {
                 c.push(bExt);
             }
         }
-        this.onDidChangeBreakpointsEmitter.fire({ added: a, removed: r, changed: c });
+        if (a.length || r.length || c.length) {
+            this.onDidChangeBreakpointsEmitter.fire({ added: a, removed: r, changed: c });
+        }
     }
 
     protected toBreakpointExt({ functionName, location, enabled, condition, hitCondition, logMessage, id }: Breakpoint): BreakpointExt | undefined {
@@ -398,6 +400,36 @@ export class DebugExtImpl implements DebugExt {
             return new FunctionBreakpoint(functionName!, enabled, condition, hitCondition, logMessage, id);
         }
         return undefined;
+    }
+
+    /**
+     * Converts a breakpoint of the plugin API into its RPC representation, the counterpart of `toBreakpointExt`.
+     *
+     * The API object must not be sent as it is: its `id` is a getter and its range serializes to an array of
+     * positions, so the frontend would receive neither the ID nor the line of the breakpoint.
+     * The range of the RPC representation is zero-based, like the one the frontend sends to `$breakpointsDidChange`.
+     */
+    protected toBreakpointDto(breakpoint: theia.Breakpoint): Breakpoint {
+        const { id, enabled, condition, hitCondition, logMessage } = breakpoint;
+        if (breakpoint instanceof SourceBreakpoint) {
+            const { uri, range } = breakpoint.location;
+            return {
+                id, enabled, condition, hitCondition, logMessage,
+                location: {
+                    uri,
+                    range: {
+                        startLineNumber: range.start.line,
+                        startColumn: range.start.character,
+                        endLineNumber: range.end.line,
+                        endColumn: range.end.character
+                    }
+                }
+            };
+        }
+        if (breakpoint instanceof FunctionBreakpoint) {
+            return { id, enabled, condition, hitCondition, logMessage, functionName: breakpoint.functionName };
+        }
+        return { id, enabled, condition, hitCondition, logMessage };
     }
 
     async $createDebugSession(debugConfiguration: DebugConfiguration, workspaceFolderUri: string | undefined): Promise<string> {

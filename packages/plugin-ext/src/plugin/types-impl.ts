@@ -3012,7 +3012,7 @@ export class Breakpoint {
     logMessage?: string;
 
     protected constructor(enabled?: boolean, condition?: string, hitCondition?: string, logMessage?: string, id?: string) {
-        this.enabled = enabled || false;
+        this.enabled = typeof enabled === 'boolean' ? enabled : true;
         this.condition = condition;
         this.hitCondition = hitCondition;
         this.logMessage = logMessage;

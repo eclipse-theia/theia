@@ -223,7 +223,9 @@ export class DebugMainImpl implements DebugMain, Disposable {
                     id: breakpoint.id,
                     enabled: breakpoint.enabled,
                     raw: {
-                        name: breakpoint.functionName
+                        name: breakpoint.functionName,
+                        condition: breakpoint.condition,
+                        hitCondition: breakpoint.hitCondition
                     }
                 });
             }
@@ -335,6 +337,8 @@ export class DebugMainImpl implements DebugMain, Disposable {
         return {
             id: breakpoint.id,
             enabled: breakpoint.enabled,
+            condition: breakpoint.raw.condition,
+            hitCondition: breakpoint.raw.hitCondition,
             functionName: breakpoint.raw.name
         };
     }
