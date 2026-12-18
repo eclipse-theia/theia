@@ -16,6 +16,7 @@
 
 import { inject, injectable, named, postConstruct } from 'inversify';
 import { ILogger } from '../../common/logger.js';
+import { isObject } from '../../common/types.js';
 import { KeyboardLayoutProvider, KeyboardLayoutSource, NativeKeyboardLayout } from '../../common/keyboard/keyboard-layout-provider.js';
 import { LocalStorageService } from '../../browser/storage-service.js';
 import { ElectronKeyboardLayoutChangeNotifier } from './electron-keyboard-layout-change-notifier.js';
@@ -57,7 +58,7 @@ export class CachedElectronKeyboardLayoutProvider implements KeyboardLayoutProvi
     }
 
     async getNativeLayout(): Promise<NativeKeyboardLayout> {
-        const cached = await this.storage.getData<NativeKeyboardLayout>(CachedElectronKeyboardLayoutProvider.STORAGE_KEY);
+        const cached = await this.getCachedLayout();
         const fresh = this.delegate.getNativeLayout().then(layout => {
             this.storeLayout(layout);
             return layout;
@@ -71,6 +72,26 @@ export class CachedElectronKeyboardLayoutProvider implements KeyboardLayoutProvi
             }
         }).catch(error => this.logger.warn('Could not refresh the native keyboard layout; keeping the cached one.', error));
         return cached;
+    }
+
+    /**
+     * Reads the layout cached by an earlier session, if there is one that can be read and that looks like a layout.
+     */
+    protected async getCachedLayout(): Promise<NativeKeyboardLayout | undefined> {
+        try {
+            const cached = await this.storage.getData<unknown>(CachedElectronKeyboardLayoutProvider.STORAGE_KEY);
+            if (cached === undefined || this.isNativeLayout(cached)) {
+                return cached;
+            }
+            this.logger.warn('Ignoring the cached native keyboard layout, which is not a keyboard layout.');
+        } catch (error) {
+            this.logger.warn('Could not read the cached native keyboard layout.', error);
+        }
+        return undefined;
+    }
+
+    protected isNativeLayout(value: unknown): value is NativeKeyboardLayout {
+        return isObject<NativeKeyboardLayout>(value) && isObject(value.info) && isObject(value.mapping);
     }
 
     protected isSameLayout(a: NativeKeyboardLayout, b: NativeKeyboardLayout): boolean {

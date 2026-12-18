@@ -32,7 +32,9 @@ describe('CachedElectronKeyboardLayoutProvider', () => {
         readonly nativeChanges = new Emitter<NativeKeyboardLayout>();
         readonly backend = new Deferred<NativeKeyboardLayout>();
 
-        constructor(cached?: NativeKeyboardLayout) {
+        unreadable = false;
+
+        constructor(cached?: unknown) {
             super();
             if (cached) {
                 this.stored.set(CachedElectronKeyboardLayoutProvider.STORAGE_KEY, cached);
@@ -40,7 +42,13 @@ describe('CachedElectronKeyboardLayoutProvider', () => {
             Object.assign(this, {
                 delegate: { getNativeLayout: () => this.backend.promise },
                 storage: {
-                    getData: async (key: string) => this.stored.get(key),
+                    // Like `LocalStorageService`, which parses the stored text synchronously
+                    getData: (key: string) => {
+                        if (this.unreadable) {
+                            throw new SyntaxError('Unexpected end of JSON input');
+                        }
+                        return Promise.resolve(this.stored.get(key));
+                    },
                     setData: async (key: string, data: unknown) => { this.stored.set(key, data); }
                 },
                 changeNotifier: {
@@ -99,6 +107,33 @@ describe('CachedElectronKeyboardLayoutProvider', () => {
         expect(provider.cache).to.deep.equal(us);
         expect(provider.warnings).to.have.lengthOf(1);
     });
+
+    it('waits for the backend and caches its layout when the cached one cannot be read', async () => {
+        const provider = new TestProvider();
+        provider.unreadable = true;
+        const layout = provider.getNativeLayout();
+        provider.backend.resolve(us);
+        expect(await layout).to.deep.equal(us);
+        expect(provider.cache).to.deep.equal(us);
+        expect(provider.announced).to.be.empty;
+        expect(provider.warnings).to.have.lengthOf(1);
+    });
+
+    for (const [description, cached] of [
+        ['a string', 'com.apple.keylayout.US'],
+        ['an object without a mapping', { info: us.info }],
+        ['an object without layout information', { mapping: us.mapping }]
+    ]) {
+        it(`waits for the backend and caches its layout when the cached one is ${description}`, async () => {
+            const provider = new TestProvider(cached);
+            const layout = provider.getNativeLayout();
+            provider.backend.resolve(us);
+            expect(await layout).to.deep.equal(us);
+            expect(provider.cache).to.deep.equal(us);
+            expect(provider.announced).to.be.empty;
+            expect(provider.warnings).to.have.lengthOf(1);
+        });
+    }
 
     it('caches a native layout change announced by the main process', async () => {
         const provider = new TestProvider(us);
