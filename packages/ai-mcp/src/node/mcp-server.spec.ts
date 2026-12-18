@@ -115,6 +115,7 @@ function makeAuthProviderMock(extras: object = {}): MCPOAuthClientProvider {
 class TestMCPServer extends MCPServer {
     readonly clients: TestClient[] = [];
     readonly transports: StreamableHTTPClientTransport[] = [];
+    headers?: Record<string, string>;
     readonly sseTransports: Transport[] = [];
     finishedAuthCode?: string;
     readonly terminateSessionCalls: StreamableHTTPClientTransport[] = [];
@@ -163,7 +164,8 @@ class TestMCPServer extends MCPServer {
         return client as unknown as Client;
     }
 
-    protected override createStreamableHttpTransport(): StreamableHTTPClientTransport {
+    protected override createStreamableHttpTransport(headers?: Record<string, string>): StreamableHTTPClientTransport {
+        this.headers = headers;
         const transport = new StreamableHTTPClientTransport(new URL('https://mcp.example.com/mcp'));
         transport.finishAuth = async code => {
             this.finishedAuthCode = code;
@@ -831,6 +833,60 @@ describe('MCPServer stdio spawn parameters', () => {
     function parametersFor(description: Partial<LocalMCPServerDescription>): StdioServerParameters {
         return new TestMCPServer().testCreateStdioParameters({ name: 'test', command: 'npx', ...description });
     }
+
+    it('resolves environment references in configured values without modifying the configuration', () => {
+        const previous = process.env.THEIA_MCP_SPEC_REFERENCE;
+        process.env.THEIA_MCP_SPEC_REFERENCE = 'test-value';
+        try {
+            const env = { TOKEN: 'prefix-${env.THEIA_MCP_SPEC_REFERENCE}-${env:THEIA_MCP_SPEC_REFERENCE}' };
+            expect(parametersFor({ env }).env?.TOKEN).to.equal('prefix-test-value-test-value');
+            expect(env.TOKEN).to.equal('prefix-${env.THEIA_MCP_SPEC_REFERENCE}-${env:THEIA_MCP_SPEC_REFERENCE}');
+        } finally {
+            if (previous === undefined) {
+                delete process.env.THEIA_MCP_SPEC_REFERENCE;
+            } else {
+                process.env.THEIA_MCP_SPEC_REFERENCE = previous;
+            }
+        }
+    });
+
+    it('replaces missing environment variables with an empty string', () => {
+        const name = 'THEIA_MCP_SPEC_MISSING_REFERENCE';
+        const previous = process.env[name];
+        delete process.env[name];
+        try {
+            expect(parametersFor({ env: { TOKEN: '${env.THEIA_MCP_SPEC_MISSING_REFERENCE}' } }).env?.TOKEN)
+                .to.equal('');
+        } finally {
+            if (previous !== undefined) {
+                process.env[name] = previous;
+            }
+        }
+    });
+
+    it('resolves remote headers and authorization when connecting', async () => {
+        const previous = process.env.THEIA_MCP_SPEC_REMOTE_TOKEN;
+        process.env.THEIA_MCP_SPEC_REMOTE_TOKEN = 'remote-token';
+        try {
+            const server = new TestMCPServer();
+            const config: MCPServerDescription = {
+                name: 'remote',
+                serverUrl: 'https://mcp.example.com/mcp',
+                headers: { 'X-Token': '${env.THEIA_MCP_SPEC_REMOTE_TOKEN}' },
+                serverAuthToken: '${env:THEIA_MCP_SPEC_REMOTE_TOKEN}'
+            };
+            server.update(config);
+            await server.start();
+            expect(server.headers).to.deep.equal({ 'X-Token': 'remote-token', Authorization: 'Bearer remote-token' });
+            expect(server.getCachedDescription()).to.include({ serverAuthToken: '${env:THEIA_MCP_SPEC_REMOTE_TOKEN}' });
+        } finally {
+            if (previous === undefined) {
+                delete process.env.THEIA_MCP_SPEC_REMOTE_TOKEN;
+            } else {
+                process.env.THEIA_MCP_SPEC_REMOTE_TOKEN = previous;
+            }
+        }
+    });
 
     it('inherits the ambient environment of the Theia process', () => {
         const previous = process.env.THEIA_MCP_SPEC_AMBIENT;
