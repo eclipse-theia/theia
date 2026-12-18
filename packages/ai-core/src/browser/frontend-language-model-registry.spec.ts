@@ -1,4 +1,4 @@
-// *****************************************************************************
+﻿// *****************************************************************************
 // Copyright (C) 2025 EclipseSource.
 //
 // This program and the accompanying materials are made available under the
@@ -25,6 +25,7 @@ import {
     hasToolCallError,
     hasToolNotAvailableError,
     isToolCallContent,
+    LanguageModel,
     LanguageModelRequest,
     ToolCallContent,
     ToolCallErrorResult,
@@ -38,12 +39,57 @@ function getFirstErrorMessage(result: ToolCallContent): string | undefined {
     return errorItem?.data;
 }
 
-// This class provides a minimal implementation focused solely on testing the toolCall method.
+interface MockAliasRegistry {
+    ready: Promise<void>;
+    resolveAlias(alias: string): string[] | undefined;
+}
+
+// This class provides a minimal implementation focused solely on testing the toolCall and getReadyLanguageModel methods.
 // We cannot extend FrontendLanguageModelRegistryImpl directly due to issues in the test environment:
 //   - FrontendLanguageModelRegistryImpl imports dependencies that transitively depend on 'p-queue'
 //   - p-queue is an ESM-only module that cannot be loaded in the current test environment
 class TestableLanguageModelRegistry {
     private requests = new Map<string, LanguageModelRequest>();
+    private models = new Map<string, LanguageModel>();
+    private aliasRegistry: MockAliasRegistry = {
+        ready: Promise.resolve(),
+        resolveAlias: () => undefined
+    };
+
+    configureModels(models: LanguageModel[], aliasRegistry?: MockAliasRegistry): void {
+        this.models.clear();
+        for (const model of models) {
+            this.models.set(model.id, model);
+        }
+        if (aliasRegistry) {
+            this.aliasRegistry = aliasRegistry;
+        }
+    }
+
+    protected async getLanguageModel(id: string): Promise<LanguageModel | undefined> {
+        return this.models.get(id);
+    }
+
+    protected async getLanguageModels(): Promise<LanguageModel[]> {
+        return Array.from(this.models.values());
+    }
+
+    async getReadyLanguageModel(idOrAlias: string): Promise<LanguageModel | undefined> {
+        await this.aliasRegistry.ready;
+        const modelIds = this.aliasRegistry.resolveAlias(idOrAlias);
+        if (modelIds) {
+            for (const modelId of modelIds) {
+                const model = await this.getLanguageModel(modelId);
+                if (model?.status.status === 'ready') {
+                    return model;
+                }
+            }
+            const models = await this.getLanguageModels();
+            return models.find(model => model.status.status === 'ready');
+        }
+        const languageModel = await this.getLanguageModel(idOrAlias);
+        return languageModel?.status.status === 'ready' ? languageModel : undefined;
+    }
 
     async toolCall(id: string, toolId: string, arg_string: string): Promise<unknown> {
         if (!this.requests.has(id)) {
@@ -68,7 +114,21 @@ class TestableLanguageModelRegistry {
     }
 }
 
-describe('FrontendLanguageModelRegistryImpl toolCall functionality', () => {
+function createMockModel(id: string, status: 'ready' | 'unavailable'): LanguageModel {
+    return {
+        id,
+        name: id,
+        vendor: 'test',
+        version: '1.0',
+        family: 'test',
+        maxInputTokens: 4096,
+        maxOutputTokens: 1024,
+        status: status === 'ready' ? { status: 'ready' } : { status: 'unavailable', message: 'Not ready' },
+        request: async () => ({ text: '' })
+    } as unknown as LanguageModel;
+}
+
+describe('FrontendLanguageModelRegistryImpl functionality', () => {
     let registry: TestableLanguageModelRegistry;
 
     before(() => {
@@ -81,6 +141,52 @@ describe('FrontendLanguageModelRegistryImpl toolCall functionality', () => {
 
     beforeEach(() => {
         registry = new TestableLanguageModelRegistry();
+    });
+
+    describe('getReadyLanguageModel', () => {
+        it('should return the first ready model matching the alias', async () => {
+            const preferredReady = createMockModel('anthropic/claude-sonnet', 'ready');
+            const fallbackReady = createMockModel('openai/gpt-4o', 'ready');
+            registry.configureModels([preferredReady, fallbackReady], {
+                ready: Promise.resolve(),
+                resolveAlias: alias => alias === 'default' ? ['anthropic/claude-sonnet', 'openai/gpt-4o'] : undefined
+            });
+
+            const result = await registry.getReadyLanguageModel('default');
+            expect(result).to.equal(preferredReady);
+        });
+
+        it('should fall back to any ready model when no aliased model is ready', async () => {
+            const unavailableAliasModel = createMockModel('anthropic/claude-sonnet', 'unavailable');
+            const fallbackReadyModel = createMockModel('ollama/llama3', 'ready');
+            registry.configureModels([unavailableAliasModel, fallbackReadyModel], {
+                ready: Promise.resolve(),
+                resolveAlias: alias => alias === 'default' ? ['anthropic/claude-sonnet'] : undefined
+            });
+
+            const result = await registry.getReadyLanguageModel('default');
+            expect(result).to.equal(fallbackReadyModel);
+        });
+
+        it('should return undefined when alias resolves but no model is ready', async () => {
+            const unavailableModel = createMockModel('anthropic/claude-sonnet', 'unavailable');
+            registry.configureModels([unavailableModel], {
+                ready: Promise.resolve(),
+                resolveAlias: alias => alias === 'default' ? ['anthropic/claude-sonnet'] : undefined
+            });
+
+            const result = await registry.getReadyLanguageModel('default');
+            expect(result).to.be.undefined;
+        });
+
+        it('should return a direct model only when it is ready', async () => {
+            const readyDirect = createMockModel('direct-ready', 'ready');
+            const unavailableDirect = createMockModel('direct-unavailable', 'unavailable');
+            registry.configureModels([readyDirect, unavailableDirect]);
+
+            expect(await registry.getReadyLanguageModel('direct-ready')).to.equal(readyDirect);
+            expect(await registry.getReadyLanguageModel('direct-unavailable')).to.be.undefined;
+        });
     });
 
     describe('toolCall', () => {

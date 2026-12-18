@@ -369,7 +369,8 @@ export class FrontendLanguageModelRegistryImpl
                     return model;
                 }
             }
-            return undefined;
+            const models = await this.getLanguageModels();
+            return models.find(model => model.status.status === 'ready');
         }
         const languageModel = await this.getLanguageModel(idOrAlias);
         return languageModel?.status.status === 'ready' ? languageModel : undefined;
