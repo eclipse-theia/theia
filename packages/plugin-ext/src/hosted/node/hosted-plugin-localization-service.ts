@@ -22,7 +22,7 @@ import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { DeployedPlugin, Localization as PluginLocalization, PluginIdentifiers, Translation } from '../../common/index.js';
 import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
-import { Disposable, DisposableCollection, MaybePromise, nls, Path, URI, ILogger } from '@theia/core';
+import { Disposable, DisposableCollection, MaybePromise, nls, URI, ILogger } from '@theia/core';
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { LanguagePackBundle, LanguagePackService } from '../../common/language-pack-service.js';
 import { localizePackage } from '@theia/plugin-utils/lib/common/package-nls';
@@ -72,13 +72,13 @@ export class HostedPluginLocalizationService implements BackendApplicationContri
 
     async deployLocalizations(plugin: DeployedPlugin): Promise<void> {
         const disposable = new DisposableCollection();
-        if (plugin.contributes?.localizations) {
+        if (plugin.contributes?.localizations?.length) {
             // Indicator that this plugin is a vscode language pack
             // Language packs translate Theia and some builtin vscode extensions
             const localizations = buildLocalizations(plugin.metadata.model.packageUri, plugin.contributes.localizations);
             disposable.push(this.localizationProvider.addLocalizations(...localizations));
         }
-        if (plugin.metadata.model.l10n || plugin.contributes?.localizations) {
+        if (plugin.metadata.model.l10n || plugin.contributes?.localizations?.length) {
             // Indicator that this plugin is a vscode language pack or has its own localization bundles
             // These bundles are purely used for translating plugins
             // The branch above builds localizations for Theia's own strings
@@ -199,8 +199,12 @@ export class HostedPluginLocalizationService implements BackendApplicationContri
                 for (const localization of plugin.contributes.localizations) {
                     const config = configs.get(localization.languageId) || {};
                     for (const translation of localization.translations) {
-                        const fullPath = path.join(pluginPath, translation.path);
-                        config[translation.id] = fullPath;
+                        const fullPath = resolveTranslationPath(pluginPath, translation);
+                        if (fullPath) {
+                            config[translation.id] = fullPath;
+                        } else {
+                            this.logger.warn(`Ignoring translation '${translation.id}' of '${plugin.metadata.model.id}' outside of the plugin folder: '${translation.path}'`);
+                        }
                     }
                     configs.set(localization.languageId, config);
                 }
@@ -209,10 +213,18 @@ export class HostedPluginLocalizationService implements BackendApplicationContri
 
         for (const [language, config] of configs.entries()) {
             const languageConfigDir = path.join(cacheDir, language);
-            await fs.mkdirs(languageConfigDir);
-            const configFile = path.join(languageConfigDir, `nls.config.${language}.json`);
-            this.translationConfigFiles.set(language, configFile);
-            await fs.writeJson(configFile, config);
+            if (path.dirname(languageConfigDir) !== cacheDir || path.basename(languageConfigDir) !== language) {
+                this.logger.warn(`Skipping translation config for invalid language ID '${language}'.`);
+                continue;
+            }
+            try {
+                await fs.mkdirs(languageConfigDir);
+                const configFile = path.join(languageConfigDir, `nls.config.${language}.json`);
+                await fs.writeJson(configFile, config);
+                this.translationConfigFiles.set(language, configFile);
+            } catch (err) {
+                this.logger.error(`Failed to write translation config for language ID '${language}'.`, err);
+            }
         }
     }
 
@@ -223,6 +235,21 @@ export class HostedPluginLocalizationService implements BackendApplicationContri
     }
 }
 
+/**
+ * Resolves the path of a translation file against the plugin folder.
+ * Returns `undefined` if the translation file is not located inside the plugin folder.
+ */
+function resolveTranslationPath(pluginPath: string, translation: Translation): string | undefined {
+    if (typeof translation.path === 'string') {
+        const translationPath = path.resolve(pluginPath, translation.path);
+        const relativePath = path.relative(pluginPath, translationPath);
+        if (relativePath && relativePath !== '..' && !relativePath.startsWith(`..${path.sep}`) && !path.isAbsolute(relativePath)) {
+            return translationPath;
+        }
+    }
+    return undefined;
+}
+
 // New plugin localization logic using vscode.l10n
 
 async function getL10nTranslation(packageUri: string, translation: Translation): Promise<UnprocessedL10nBundle | undefined> {
@@ -231,7 +258,11 @@ async function getL10nTranslation(packageUri: string, translation: Translation):
     if (translation.cachedContents) {
         return translation.cachedContents.bundle;
     } else {
-        const translationPath = new URI(packageUri).path.join(translation.path).fsPath();
+        const translationPath = resolveTranslationPath(new URI(packageUri).path.fsPath(), translation);
+        if (!translationPath) {
+            translation.cachedContents = {};
+            return undefined;
+        }
         try {
             const translationJson = await fs.readJson(translationPath);
             translation.cachedContents = translationJson?.contents;
@@ -287,7 +318,7 @@ function processL10nBundle(bundle: UnprocessedL10nBundle): Record<string, string
 
 function buildLocalizations(packageUri: string, localizations: PluginLocalization[]): LazyLocalization[] {
     const theiaLocalizations: LazyLocalization[] = [];
-    const packagePath = new URI(packageUri).path;
+    const packagePath = new URI(packageUri).path.fsPath();
     for (const localization of localizations) {
         let cachedLocalization: Promise<Record<string, string>> | undefined;
         const theiaLocalization: LazyLocalization = {
@@ -305,10 +336,13 @@ function buildLocalizations(packageUri: string, localizations: PluginLocalizatio
     return theiaLocalizations;
 }
 
-async function loadTranslations(packagePath: Path, translations: Translation[]): Promise<Record<string, string>> {
+async function loadTranslations(packagePath: string, translations: Translation[]): Promise<Record<string, string>> {
     const allTranslations = await Promise.all(translations.map(async translation => {
         const values: Record<string, string> = {};
-        const translationPath = packagePath.join(translation.path).fsPath();
+        const translationPath = resolveTranslationPath(packagePath, translation);
+        if (!translationPath) {
+            return values;
+        }
         try {
             const translationJson = await fs.readJson(translationPath);
             const translationContents: Record<string, Record<string, string>> = translationJson?.contents;
