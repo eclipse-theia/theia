@@ -143,6 +143,15 @@ describe('ToolCallChatResponseContentImpl', () => {
             expect(toolResultMessage.content).to.equal('Tool execution result');
             expect(toolResultMessage.tool_use_id).to.equal('test-id');
         });
+
+        it('should replay a denial result as the tool loop sent it', () => {
+            const toolCall = new ToolCallChatResponseContentImpl('test-id', 'test-tool', '{}');
+            toolCall.deny('not now');
+
+            const [, toolResultMessage] = toolCall.toLanguageModelMessage();
+
+            expect(toolResultMessage.content).to.deep.equal({ denied: true, reason: 'not now' });
+        });
     });
 
     describe('updateResult', () => {
