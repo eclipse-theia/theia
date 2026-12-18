@@ -301,6 +301,10 @@ function f(x: number, y: string): void { }
 * Use a single declaration per variable statement <br />(i.e. use `var x = 1; var y = 2;` over `var x = 1, y = 2;`).
 * `else` goes on the line of the closing curly brace.
 
+## Frontend Application Lifecycle
+
+See [Frontend Application Lifecycle](frontend-application-lifecycle.md) for the startup order, contribution hooks, state-service timing, and service readiness guidance. In particular, do not assume that `attached_shell` means the layout is restored or that `initialized_layout` waits for all `onDidInitializeLayout` hooks.
+
 ## Dependency Injection
 
 <a name="property-injection"></a>
