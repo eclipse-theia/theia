@@ -84,6 +84,14 @@ export class BreakpointManager {
         this.onDidChangeMarkersEmitter.fire(uri);
     }
 
+    protected readonly onDidUpdateSessionDataEmitter = new Emitter<URI>();
+    /**
+     * Fires when a debug session reports the state of breakpoints, e.g. whether they are verified, or when that state is discarded.
+     * The URI is the one {@link onDidChangeMarkers} uses. That event does not fire in this case,
+     * because debug sessions send the breakpoints to their debug adapter on it.
+     */
+    readonly onDidUpdateSessionData = this.onDidUpdateSessionDataEmitter.event;
+
     protected readonly onDidChangeBreakpointsEmitter = new Emitter<SourceBreakpointsChangeEvent>();
     readonly onDidChangeBreakpoints = this.onDidChangeBreakpointsEmitter.event;
 
@@ -292,7 +300,9 @@ export class BreakpointManager {
             }
         }
         for (const changed of updatedUris.values()) {
-            this.fireTypedBreakpointEvent(changed[0].uri, [], changed, []);
+            const uri = changed[0].uri;
+            this.onDidUpdateSessionDataEmitter.fire(uri);
+            this.fireTypedBreakpointEvent(uri, [], changed, []);
         }
     }
 
