@@ -28,6 +28,12 @@ import { CopilotSdkApi, CopilotSdkLoader } from './copilot-sdk-loader.js';
 import { selectSdkModelIds } from './copilot-sdk-mappers.js';
 
 /**
+ * Name of the file in the Copilot home of this application whose content is given to every session as
+ * custom instructions, see {@link CopilotSdkClientProvider.getCustomInstructions}.
+ */
+export const COPILOT_CUSTOM_INSTRUCTIONS_FILE = 'copilot-instructions.md';
+
+/**
  * Manages the lifecycle of a {@link CopilotClient}, which spawns and talks to the
  * official Copilot CLI over JSON-RPC.
  *
@@ -207,6 +213,29 @@ export class CopilotSdkClientProvider {
         const home = join(configDirectory, 'copilot');
         await fs.mkdir(home, { recursive: true });
         return home;
+    }
+
+    /**
+     * Returns the custom instructions of the user, the content of {@link COPILOT_CUSTOM_INSTRUCTIONS_FILE}
+     * in the Copilot home of this application, or `undefined` when there is no such file or it is empty.
+     *
+     * The runtime runs in `empty` mode, which skips the discovery of instruction files on the host, see
+     * {@link createClientOptions}. Opting back into that discovery would also pick up instructions from
+     * the workspace and from the home of the user's own Copilot CLI, so the file is read here instead,
+     * and its content is passed to each session as organization custom instructions. The file is read
+     * for every session, so that a change applies to the next request without a restart.
+     */
+    async getCustomInstructions(): Promise<string | undefined> {
+        const file = join(await this.getCopilotHome(), COPILOT_CUSTOM_INSTRUCTIONS_FILE);
+        try {
+            const content = (await fs.readFile(file, 'utf8')).trim();
+            return content || undefined;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+                this.logger.warn(`Copilot SDK: failed to read the custom instructions from ${file}:`, error);
+            }
+            return undefined;
+        }
     }
 
     /**

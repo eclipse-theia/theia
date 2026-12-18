@@ -21,7 +21,7 @@ import { join } from 'path';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { FileUri } from '@theia/core/lib/common/file-uri';
 import { CopilotCredentials } from './copilot-credential-store.js';
-import { CopilotSdkClientProvider } from './copilot-sdk-client-provider.js';
+import { COPILOT_CUSTOM_INSTRUCTIONS_FILE, CopilotSdkClientProvider } from './copilot-sdk-client-provider.js';
 import type {
     CopilotClient, CopilotClientOptions, GroupedCopilotClientOptions, LegacyCopilotClientOptions, RuntimeConnectionFactory
 } from './copilot-sdk-types.js';
@@ -142,6 +142,48 @@ describe('CopilotSdkClientProvider - client options', () => {
         // letter on Windows, which addresses the same location.
         expect(options?.baseDirectory?.toLowerCase()).to.equal(home.toLowerCase());
         expect((await fs.stat(home)).isDirectory()).to.be.true;
+    });
+});
+
+describe('CopilotSdkClientProvider - custom instructions', () => {
+
+    let configDirectory: string;
+    let provider: TestableCopilotSdkClientProvider;
+
+    beforeEach(async () => {
+        configDirectory = await fs.mkdtemp(join(os.tmpdir(), 'theia-copilot-config-'));
+        provider = new TestableCopilotSdkClientProvider(sdkStub().api, configDirectory);
+    });
+
+    afterEach(async () => {
+        await fs.rm(configDirectory, { recursive: true, force: true });
+    });
+
+    async function writeInstructions(content: string): Promise<void> {
+        const home = join(configDirectory, 'copilot');
+        await fs.mkdir(home, { recursive: true });
+        await fs.writeFile(join(home, COPILOT_CUSTOM_INSTRUCTIONS_FILE), content);
+    }
+
+    it('should read the instructions file in the Copilot home of the application', async () => {
+        await writeInstructions('# My notes\n\nPrefer small commits.\n');
+        expect(await provider.getCustomInstructions()).to.equal('# My notes\n\nPrefer small commits.');
+    });
+
+    it('should have no instructions when the file does not exist', async () => {
+        expect(await provider.getCustomInstructions()).to.be.undefined;
+    });
+
+    it('should have no instructions when the file is blank', async () => {
+        await writeInstructions('  \n\n');
+        expect(await provider.getCustomInstructions()).to.be.undefined;
+    });
+
+    it('should pick up a changed file without a restart', async () => {
+        await writeInstructions('first');
+        expect(await provider.getCustomInstructions()).to.equal('first');
+        await writeInstructions('second');
+        expect(await provider.getCustomInstructions()).to.equal('second');
     });
 });
 
