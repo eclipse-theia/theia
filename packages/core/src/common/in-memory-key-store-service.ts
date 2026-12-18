@@ -15,11 +15,11 @@
 // *****************************************************************************
 
 import { injectable } from 'inversify';
-import { KeyStoreService } from '../common/key-store.js';
+import { KeyStoreService } from './key-store.js';
 
 /**
- * Keeps secrets in memory for the lifetime of the page. Browser-only applications have no OS keychain,
- * so like VS Code for the web without a secret storage provider, secrets do not survive a reload.
+ * Keeps secrets in memory when no OS keychain is available. Secrets do not survive a page reload
+ * or backend restart.
  */
 @injectable()
 export class InMemoryKeyStoreService implements KeyStoreService {
@@ -56,6 +56,10 @@ export class InMemoryKeyStoreService implements KeyStoreService {
 
     async findCredentials(service: string): Promise<Array<{ account: string, password: string }>> {
         return Array.from(this.services.get(service) ?? [], ([account, password]) => ({ account, password }));
+    }
+
+    async clear(): Promise<void> {
+        this.services.clear();
     }
 
     async keys(service: string): Promise<string[]> {

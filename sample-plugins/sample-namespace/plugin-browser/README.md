@@ -10,7 +10,7 @@ The worker loads it like VS Code's web extension host does, as a CommonJS module
 
 It contributes two commands:
 
-- `Hello from plugin-browser` displays an information message.
+- `Hello from plugin-browser` displays an information message with the supported VS Code API version (currently 1.144.0), not the Theia release version.
 - `Store a Secret from plugin-browser` stores a secret in `context.secrets` and displays the value it reads back.
 
 Run both commands. The extension activates without errors, and the browser console shows no `command … already registered` warning for its commands.

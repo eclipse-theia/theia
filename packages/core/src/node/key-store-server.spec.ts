@@ -15,15 +15,16 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { InMemoryKeyStoreService } from '../common/in-memory-key-store-service.js';
 import { KeyStoreServiceImpl, InMemoryCredentialsProvider } from './key-store-server.js';
 
 describe('KeyStoreServiceImpl', () => {
     let keyStoreService: KeyStoreServiceImpl;
-    let inMemoryProvider: InMemoryCredentialsProvider;
+    let inMemoryProvider: InMemoryKeyStoreService;
 
     beforeEach(() => {
         keyStoreService = new KeyStoreServiceImpl();
-        inMemoryProvider = new InMemoryCredentialsProvider();
+        inMemoryProvider = new InMemoryKeyStoreService();
         // Force the service to use the in-memory provider for testing
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (keyStoreService as any).keytarImplementation = inMemoryProvider;
@@ -118,6 +119,11 @@ describe('KeyStoreServiceImpl', () => {
             expect(password).to.be.undefined;
         });
 
+        it('should preserve an empty password', async () => {
+            await keyStoreService.setPassword('test-service', 'account1', '');
+            expect(await keyStoreService.getPassword('test-service', 'account1')).to.equal('');
+        });
+
         it('should retrieve a stored password', async () => {
             await keyStoreService.setPassword('test-service', 'account1', 'password1');
             const password = await keyStoreService.getPassword('test-service', 'account1');
@@ -151,10 +157,11 @@ describe('KeyStoreServiceImpl', () => {
             expect(result).to.be.undefined;
         });
 
-        it('should return the service credentials as JSON string', async () => {
+        it('should return one password for the service', async () => {
             await keyStoreService.setPassword('test-service', 'account1', 'password1');
+            await keyStoreService.setPassword('test-service', 'account2', 'password2');
             const result = await keyStoreService.findPassword('test-service');
-            expect(result).to.be.a('string');
+            expect(result).to.equal('password1');
         });
     });
 
@@ -224,10 +231,10 @@ describe('InMemoryCredentialsProvider', () => {
             expect(result).to.be.null;
         });
 
-        it('should return JSON string of service credentials', async () => {
+        it('should return one password for the service', async () => {
             await provider.setPassword('service1', 'account1', 'password1');
             const result = await provider.findPassword('service1');
-            expect(result).to.be.a('string');
+            expect(result).to.equal('password1');
         });
     });
 
