@@ -52,12 +52,15 @@ export interface OllamaModelParams {
     model: string;
     status: LanguageModelStatus;
     host: () => string | undefined;
+    /** The proxy, e.g. from the `http.proxy` preference. Without it, the proxy of the environment variables is used. */
     proxy?: string;
     /**
      * The undici request timeout in milliseconds applied to the Ollama client's fetch. `0` disables
      * the timeout; `undefined` keeps undici's defaults. See {@link createProxyFetch}.
      */
     requestTimeout?: number;
+    /** Hosts that bypass the proxy, e.g. from the `http.noProxy` preference. */
+    noProxy?: string[];
     reasoningSupport?: ReasoningSupport;
 }
 
@@ -84,16 +87,17 @@ export class OllamaModel implements LanguageModel {
     protected host: () => string | undefined;
     proxy?: string;
     requestTimeout?: number;
+    noProxy?: string[];
     reasoningSupport?: ReasoningSupport;
 
     /**
-     * Cached fetch returned by {@link createProxyFetch}. Recreated only when the proxy or request
-     * timeout change, so that the underlying undici connection pool is reused across requests
+     * Cached fetch returned by {@link createProxyFetch}. Recreated only when the proxy, its bypassed
+     * hosts or the request timeout change, so that the underlying undici connection pool is reused across requests
      * instead of a fresh {@link undici.Agent} being created per request. The {@link Ollama} client
      * itself is cheap and is created per request around this cached fetch.
      */
     protected proxyFetch?: typeof fetch;
-    protected proxyFetchConfig?: { proxy?: string; requestTimeout?: number };
+    protected proxyFetchConfig?: { proxy?: string; noProxy?: string[]; requestTimeout?: number };
 
     @inject(OllamaModelParams)
     protected readonly params: OllamaModelParams;
@@ -113,6 +117,7 @@ export class OllamaModel implements LanguageModel {
         this.host = params.host;
         this.proxy = params.proxy;
         this.requestTimeout = params.requestTimeout;
+        this.noProxy = params.noProxy;
         this.reasoningSupport = params.reasoningSupport;
     }
 
@@ -459,9 +464,10 @@ export class OllamaModel implements LanguageModel {
         }
         if (!this.proxyFetch
             || this.proxyFetchConfig?.proxy !== this.proxy
+            || this.proxyFetchConfig?.noProxy !== this.noProxy
             || this.proxyFetchConfig?.requestTimeout !== this.requestTimeout) {
-            this.proxyFetch = createProxyFetch(this.proxy, this.requestTimeout);
-            this.proxyFetchConfig = { proxy: this.proxy, requestTimeout: this.requestTimeout };
+            this.proxyFetch = createProxyFetch(this.proxy, { noProxy: this.noProxy, requestTimeout: this.requestTimeout });
+            this.proxyFetchConfig = { proxy: this.proxy, noProxy: this.noProxy, requestTimeout: this.requestTimeout };
         }
         return new Ollama({ host, fetch: this.proxyFetch });
     }
