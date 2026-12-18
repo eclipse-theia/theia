@@ -17,10 +17,11 @@
 import debounce from '../../shared/lodash.debounce/index.cjs';
 import { inject, injectable, named } from 'inversify';
 import { toArray } from '@lumino/algorithm';
-import { BoxLayout, DockLayout, DockPanel, ExtractableWidget, TabBar, Widget } from './widgets/index.js';
+import { BoxLayout, DockLayout, DockPanel, ExtractableWidget, TabBar, Title, Widget } from './widgets/index.js';
 import { MessageService } from '../common/message-service.js';
 import { ApplicationShell, DockPanelRenderer, MAIN_AREA_CLASS, MAIN_BOTTOM_AREA_CLASS } from './shell/application-shell.js';
-import { Emitter } from '../common/event.js';
+import { Disposable, DisposableCollection } from '../common/disposable.js';
+import { Emitter, Event } from '../common/event.js';
 import { environment } from '../common/index.js';
 import { isSecondaryWindow, SecondaryWindowOptions, SecondaryWindowRootWidget, SecondaryWindowService } from './window/secondary-window-service.js';
 import { KeybindingRegistry } from './keybinding.js';
@@ -31,6 +32,9 @@ import { NativeTabDragService } from './shell/native-tab-drag-service.js';
 import { WindowService } from './window/window-service.js';
 import { PreferenceService } from '../common/preferences/index.js';
 import { WindowFocusService } from './window/window-focus-service.js';
+import { WindowTitleService } from './window/window-title-service.js';
+import { FrontendApplicationConfigProvider } from './frontend-application-config-provider.js';
+import { Saveable } from './saveable.js';
 
 /** Widgets to be contained inside a DockPanel in the secondary window. */
 class SecondaryWindowDockPanelWidget extends SecondaryWindowRootWidget {
@@ -139,6 +143,21 @@ class SecondaryWindowDockPanelWidget extends SecondaryWindowRootWidget {
     restoreLayout(config: DockPanel.ILayoutConfig): void {
         this.dockPanel.restoreLayout(config);
     }
+
+    /** @returns the label of the currently active widget, or `undefined` if none */
+    get activeWidgetLabel(): string | undefined {
+        return this.dockPanel.currentTitle?.label;
+    }
+
+    /** @returns the currently active widget, or `undefined` if none */
+    get activeWidget(): Widget | undefined {
+        return this.dockPanel.currentTitle?.owner;
+    }
+
+    /** Fires when the active widget in this window's dock panel changes. */
+    get onDidChangeActiveWidget(): Event<Title<Widget> | undefined> {
+        return this.dockPanel.onDidChangeCurrent;
+    }
 }
 
 /**
@@ -200,6 +219,9 @@ export class SecondaryWindowHandler {
 
     @inject(WindowFocusService)
     protected readonly windowFocusService: WindowFocusService;
+
+    @inject(WindowTitleService)
+    protected readonly windowTitleService: WindowTitleService;
 
     /**
      * The secondary windows that are being restored, see {@link setLayoutData}, and have not been loaded yet.
@@ -315,17 +337,11 @@ export class SecondaryWindowHandler {
             return undefined;
         }
 
-        const mainWindowTitle = document.title;
-
         newWindow.addEventListener('load', () => {
             this.keybindings.registerEventListeners(newWindow);
             // tabs dragged from other windows must not be dropped on the default drop targets of this window
             const tabDragRegistration = this.nativeTabDragService.installWindow(newWindow);
             newWindow.addEventListener('pagehide', () => tabDragRegistration.dispose());
-            // Use the widget's title as the window title
-            // Even if the widget's label were malicious, this should be safe against XSS because the HTML standard defines this is inserted via a text node.
-            // See https://html.spec.whatwg.org/multipage/dom.html#document.title
-            newWindow.document.title = `${widget.title.label} — ${mainWindowTitle}`;
 
             this.setupHtmlLanguageAttributes(newWindow.document.documentElement);
 
@@ -356,6 +372,8 @@ export class SecondaryWindowHandler {
 
             populate(newWindow, rootWidget);
 
+            this.trackWindowTitle(newWindow, rootWidget);
+
             // debounce to avoid rapid updates while resizing the secondary window
             const updateWidget = debounce(() => {
                 rootWidget.update();
@@ -365,6 +383,60 @@ export class SecondaryWindowHandler {
             });
         });
         return newWindow;
+    }
+
+    /**
+     * Sets up dynamic window title tracking for a secondary window.
+     * The window title follows the active tab's label, mirroring the main window's title strategy.
+     * It updates when the active tab changes, the active widget's title changes, or the main window title changes.
+     *
+     * Even if the widget's label were malicious, this should be safe against XSS because the HTML standard defines
+     * the document title is inserted via a text node.
+     * See https://html.spec.whatwg.org/multipage/dom.html#document.title
+     */
+    protected trackWindowTitle(secondaryWindow: Window, rootWidget: SecondaryWindowDockPanelWidget): void {
+        const toDispose = new DisposableCollection();
+
+        const updateWindowTitle = () => {
+            if (secondaryWindow.closed) {
+                return;
+            }
+            const activeWidget = rootWidget.activeWidget;
+            const activeLabel = rootWidget.activeWidgetLabel;
+            const dirty = Saveable.isDirty(activeWidget) ? '● ' : '';
+            const suffix = this.windowTitleService.titleSuffix || FrontendApplicationConfigProvider.get().applicationName;
+            secondaryWindow.document.title = activeLabel ? `${dirty}${activeLabel} \u2014 ${suffix}` : suffix;
+        };
+
+        // Track the active widget's title and dirty state changes, re-attaching when the active tab changes
+        const toDisposeOnTabChange = new DisposableCollection();
+        toDispose.push(toDisposeOnTabChange);
+        const trackActiveWidget = () => {
+            toDisposeOnTabChange.dispose();
+            const activeWidget = rootWidget.activeWidget;
+            if (activeWidget) {
+                const onTitleChanged = () => updateWindowTitle();
+                activeWidget.title.changed.connect(onTitleChanged);
+                toDisposeOnTabChange.push(Disposable.create(() => activeWidget.title.changed.disconnect(onTitleChanged)));
+                const saveable = Saveable.get(activeWidget);
+                if (saveable) {
+                    toDisposeOnTabChange.push(saveable.onDirtyChanged(() => updateWindowTitle()));
+                }
+            }
+            updateWindowTitle();
+        };
+
+        // Listen for active tab changes in the dock panel
+        toDispose.push(rootWidget.onDidChangeActiveWidget(() => trackActiveWidget()));
+
+        // Listen for workspace/app-level title changes (e.g. workspace opened/closed)
+        toDispose.push(this.windowTitleService.onDidChangeTitleSuffix(() => updateWindowTitle()));
+
+        // Clean up when the window is closed
+        secondaryWindow.addEventListener('pagehide', () => toDispose.dispose());
+
+        // Set up initial tracking
+        trackActiveWidget();
     }
 
     /**
