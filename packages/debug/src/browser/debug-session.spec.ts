@@ -25,6 +25,8 @@ import { Container, interfaces } from '@theia/core/shared/inversify';
 import { CommandService, ContributionProvider, ILogger, MessageClient } from '@theia/core';
 import { LabelProvider } from '@theia/core/lib/browser';
 import { Event } from '@theia/core/lib/common/event';
+import { timeout } from '@theia/core/lib/common/promise-util';
+import URI from '@theia/core/lib/common/uri';
 import { EditorManager } from '@theia/editor/lib/browser';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { TerminalService } from '@theia/terminal/lib/browser/base/terminal-service';
@@ -82,10 +84,13 @@ describe('DebugSession', () => {
     before(() => disableJSDOM = enableJSDOM());
     after(() => disableJSDOM());
 
-    function createSession(channel: TestDebugChannel): { session: DebugSession; connection: DebugSessionConnection; loggerErrors: unknown[][] } {
+    function createSession(
+        channel: TestDebugChannel,
+        breakpoints: object = { onDidChangeMarkers: Event.None }
+    ): { session: DebugSession; connection: DebugSessionConnection; loggerErrors: unknown[][] } {
         const loggerErrors: unknown[][] = [];
         const container = new Container();
-        container.bind(BreakpointManager).toConstantValue({ onDidChangeMarkers: Event.None } as unknown as BreakpointManager);
+        container.bind(BreakpointManager).toConstantValue(breakpoints as BreakpointManager);
         container.bind(ContributionProvider).toConstantValue({ getContributions: () => [] }).whenTargetNamed(DebugContribution);
         container.bind(DebugPreferences).toConstantValue({} as DebugPreferences);
         container.bind(ILogger).toConstantValue({ error: (...args: unknown[]) => loggerErrors.push(args) } as unknown as ILogger);
@@ -125,6 +130,7 @@ describe('DebugSession', () => {
         it('fires for a capabilities event', async () => {
             await session.start();
             channel.receive({ type: 'event', seq: 0, event: 'capabilities', body: { capabilities: { supportsRestartFrame: false } } } as DebugProtocol.CapabilitiesEvent);
+            await timeout(0);
             expect(changes).to.equal(2);
             expect(session.capabilities.supportsRestartFrame).to.be.false;
         });
@@ -200,6 +206,80 @@ describe('DebugSession', () => {
             expect(connection.closed).to.be.false;
             expect(channel.sentCommands).to.include('disconnect');
             expect(loggerErrors).to.have.lengthOf(1);
+        });
+    });
+
+    describe('breakpoint events', () => {
+
+        /** One source breakpoint, with the data that the debug session gives it. */
+        class TestBreakpoints {
+            readonly onDidChangeMarkers = Event.None;
+            data: DebugProtocol.Breakpoint | undefined;
+            readonly breakpoint = {
+                id: 'bp',
+                enabled: true,
+                origin: { raw: { line: 1 } },
+                getIdForSession: () => this.data?.id
+            };
+            getBreakpoints(): object[] {
+                return [this.breakpoint];
+            }
+            allBreakpoints(): object[] {
+                return [this.breakpoint];
+            }
+            updateSessionData(sessionId: string, capabilities: DebugProtocol.Capabilities, updates?: Map<string, DebugProtocol.Breakpoint>): void {
+                const data = updates?.get(this.breakpoint.id);
+                if (data) {
+                    this.data = data;
+                }
+            }
+        }
+
+        const uri = new URI('debug:/test.js?1');
+        let channel: TestDebugChannel;
+        let breakpoints: TestBreakpoints;
+        let session: DebugSession;
+
+        function changed(breakpoint: DebugProtocol.Breakpoint): DebugProtocol.BreakpointEvent {
+            return { type: 'event', seq: 0, event: 'breakpoint', body: { reason: 'changed', breakpoint } };
+        }
+
+        function updateBreakpoints(): Promise<void> {
+            return (session as unknown as { updateBreakpoints(options: { uri: URI, sourceModified: boolean }): Promise<void> })
+                .updateBreakpoints({ uri, sourceModified: false });
+        }
+
+        beforeEach(async () => {
+            channel = new TestDebugChannel({});
+            breakpoints = new TestBreakpoints();
+            ({ session } = createSession(channel, breakpoints));
+            await session.start();
+        });
+
+        it('applies a changed event that the adapter sends right after the setBreakpoints response', async () => {
+            channel.send = content => {
+                const request: DebugProtocol.Request = JSON.parse(content);
+                const body = { breakpoints: [{ id: 1, verified: true }] };
+                channel.receive({ type: 'response', seq: 0, request_seq: request.seq, command: request.command, success: true, body } as DebugProtocol.Response);
+                // The adapter sends the event right after the response. It must be handled after the session has
+                // applied the response, which gives the breakpoint its id.
+                channel.receive(changed({ id: 1, verified: false, message: 'not loaded' }));
+            };
+            await updateBreakpoints();
+            await timeout(0);
+            expect(breakpoints.data).to.deep.equal({ id: 1, verified: false, message: 'not loaded' });
+        });
+
+        it('applies a changed event for a known breakpoint at once', async () => {
+            channel.send = content => {
+                const request: DebugProtocol.Request = JSON.parse(content);
+                const body = { breakpoints: [{ id: 1, verified: true }] };
+                channel.receive({ type: 'response', seq: 0, request_seq: request.seq, command: request.command, success: true, body } as DebugProtocol.Response);
+            };
+            await updateBreakpoints();
+            channel.receive(changed({ id: 1, verified: false }));
+            await timeout(0);
+            expect(breakpoints.data).to.deep.equal({ id: 1, verified: false });
         });
     });
 });
