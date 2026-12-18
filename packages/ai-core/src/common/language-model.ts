@@ -743,6 +743,11 @@ export interface LanguageModelMetaData {
     readonly serverTools?: ServerToolDescriptor[];
     /** Whether this model supports provider-native server-side compaction (capability, distinct from whether it is activated). */
     readonly serverSideCompactionSupport?: boolean;
+    /**
+     * Whether this model accepts image input. When `false`, providers send only the `[image attached]` placeholder text
+     * for images returned by tools, and not the images. When unset, providers send the images.
+     */
+    readonly imageInputSupport?: boolean;
 }
 
 export namespace LanguageModelMetaData {

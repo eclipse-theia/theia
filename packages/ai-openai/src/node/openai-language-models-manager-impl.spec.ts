@@ -28,6 +28,10 @@ class TestableOpenAiLanguageModelsManagerImpl extends OpenAiLanguageModelsManage
         return this.resolveServerTools(description);
     }
 
+    resolveImageInputSupportForTest(description: OpenAiModelDescription): boolean {
+        return this.resolveMetadata(description).imageInputSupport;
+    }
+
     public stubbedModels: Array<{ id: string; created?: number }> = [];
     public listCalls = 0;
     /** Throw {@link failWith} for the first `failTimes` list calls, then return {@link stubbedModels}. */
@@ -83,6 +87,22 @@ describe('OpenAiLanguageModelsManagerImpl server tools', () => {
 
     it('does not offer native web search without the Response API', () => {
         expect(manager.resolveServerToolsForTest(modelDescription())).to.equal(undefined);
+    });
+});
+
+describe('OpenAiLanguageModelsManagerImpl image input support', () => {
+    const manager = new TestableOpenAiLanguageModelsManagerImpl();
+
+    it('accepts image input by default', () => {
+        expect(manager.resolveImageInputSupportForTest(modelDescription())).to.equal(true);
+    });
+
+    it('does not accept image input when the description sets supportsImageInput to false', () => {
+        expect(manager.resolveImageInputSupportForTest(modelDescription({
+            model: 'meta-llama/llama-3.3-70b-instruct',
+            url: 'https://openrouter.ai/api/v1',
+            supportsImageInput: false
+        }))).to.equal(false);
     });
 });
 
