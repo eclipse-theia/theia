@@ -58,6 +58,13 @@ describe('PluginRegistryEntryResolver', () => {
         expect(resolved?.containedMcpServers.map(server => server.name)).to.deep.equal(['bigquery']);
     });
 
+    it('preserves the revision used to calculate the approved hash', () => {
+        const commit = 'e7ce51227503e1f0e3043476123aa20443803313';
+        const resolved = resolver.resolve(plugin({ source: { url: 'https://github.com/acme/monorepo', path: 'plugins/demo', commit } }));
+        expect(resolved?.sourceCommit).to.equal(commit);
+        expect(resolved?.sourcePath).to.equal('plugins/demo');
+    });
+
     it('keeps the in-repository plugin path when the source declares one', () => {
         expect(resolver.resolve(plugin({ source: { url: 'https://github.com/acme/monorepo', path: 'plugins/bigquery' } }))?.sourcePath)
             .to.equal('plugins/bigquery');
