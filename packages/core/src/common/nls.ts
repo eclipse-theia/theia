@@ -33,6 +33,11 @@ export namespace nls {
      * Automatically localizes a text if that text also exists in the vscode repository.
      */
     export function localizeByDefault(defaultValue: string, ...args: FormatType[]): string {
+        if (localization && !hasTranslations(localization)) {
+            // Only text replacements, which are found by the default value: building the index of the default keys
+            // for the first lookup would cost tens of milliseconds of the start-up for nothing.
+            return localize('', defaultValue, ...args);
+        }
         if (localization) {
             const key = getDefaultKey(defaultValue);
             if (key) {
@@ -42,6 +47,25 @@ export namespace nls {
             }
         }
         return Localization.format(defaultValue, args);
+    }
+
+    /**
+     * Whether a localization has any translations, by translations object: a language pack has tens of
+     * thousands of translations, and enumerating its keys on every call of `localizeByDefault` would be expensive.
+     */
+    const translationsPresent = new WeakMap<Record<string, string>, boolean>();
+
+    function hasTranslations(value: Localization): boolean {
+        const translations = value.translations;
+        if (!translations) {
+            return false;
+        }
+        let result = translationsPresent.get(translations);
+        if (result === undefined) {
+            result = Object.keys(translations).length > 0;
+            translationsPresent.set(translations, result);
+        }
+        return result;
     }
 
     export function getDefaultKey(defaultValue: string): string {
