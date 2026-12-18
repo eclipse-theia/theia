@@ -397,6 +397,11 @@ export interface ChangeSetDecoration {
     readonly additionalInfoSuffixIcon?: string[];
 }
 
+/**
+ * The session settings a chat request can bring along, see {@link ChatRequest.settings}.
+ */
+export type ChatRequestSettings = Pick<CommonChatSessionSettings, 'modelId' | 'reasoning'>;
+
 export interface ChatRequest {
     readonly text: string;
     readonly displayText?: string;
@@ -427,6 +432,13 @@ export interface ChatRequest {
      * the actually selected model's vendor is applied when sending the request.
      */
     readonly serverToolSelections?: Record<string, string[]>;
+
+    /**
+     * The model and reasoning level to handle this request with. If set, they are used instead of
+     * the ones of the session, also where a value is left out, which stands for the default.
+     * If not set, the request is handled with the session settings at the time it is sent.
+     */
+    readonly settings?: ChatRequestSettings;
 }
 
 export interface ChatContext {

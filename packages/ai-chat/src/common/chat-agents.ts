@@ -383,12 +383,12 @@ export abstract class AbstractChatAgent implements ChatAgent {
     }
 
     /**
-     * Resolves the language model for a request, honoring a per-session model override
+     * Resolves the language model for a request, honoring the model override of the request or the session
      * ({@link CommonChatSessionSettings.modelId}) when set and resolvable, and otherwise falling
      * back to the agent's configured model for the given purpose.
      */
     protected async getLanguageModelForRequest(request: MutableChatRequestModel, languageModelPurpose: string): Promise<LanguageModel> {
-        const overrideId = request.session.settings?.commonSettings?.modelId;
+        const overrideId = this.getSessionSettings(request).commonSettings?.modelId;
         if (overrideId) {
             // Resolve the override directly. We must not go through `selectLanguageModel` here, because
             // that honors the per-agent model configured in the AI settings, which would take
@@ -609,7 +609,8 @@ export abstract class AbstractChatAgent implements ChatAgent {
 
     /**
      * Extracts session settings from the request, separating Theia-specific common settings
-     * from arbitrary provider settings.
+     * from arbitrary provider settings. The model and reasoning level the request brings along
+     * ({@link ChatRequest.settings}) replace the ones of the session.
      *
      * @param request The chat request model containing session settings
      * @returns An object with `commonSettings` (Theia-specific) and `providerSettings` (passed to LLM)
@@ -619,7 +620,14 @@ export abstract class AbstractChatAgent implements ChatAgent {
         providerSettings: Record<string, unknown>;
     } {
         const { commonSettings, ...providerSettings } = request.session.settings ?? {};
-        return { commonSettings, providerSettings };
+        const requestSettings = request.request.settings;
+        if (!requestSettings) {
+            return { commonSettings, providerSettings };
+        }
+        return {
+            commonSettings: { ...commonSettings, modelId: requestSettings.modelId, reasoning: requestSettings.reasoning },
+            providerSettings
+        };
     }
 
     protected async sendLlmRequest(

@@ -249,6 +249,41 @@ describe('AbstractChatAgent.sendLlmRequest session metadata', () => {
     }
 });
 
+describe('AbstractChatAgent.sendLlmRequest reasoning', () => {
+    async function sentReasoning(requestSettings?: ChatRequest['settings']): Promise<UserRequest['reasoning']> {
+        let capturedRequest: UserRequest | undefined;
+        const agent = new class extends TestChatAgent {
+            protected override languageModelService = {
+                async sendRequest(_model: LanguageModel, request: UserRequest): Promise<LanguageModelResponse> {
+                    capturedRequest = request;
+                    return { text: '' };
+                }
+            } as unknown as LanguageModelService;
+        }();
+        const model = new MutableChatModel(ChatAgentLocation.Panel);
+        try {
+            model.setSettings({ commonSettings: { reasoning: { level: 'high' } } });
+            const request = model.addRequest(createParsedRequest('Hello', { settings: requestSettings }));
+            await agent.exposeSendLlmRequest(request, { id: 'test-model' } as LanguageModel);
+            return capturedRequest!.reasoning;
+        } finally {
+            model.dispose();
+        }
+    }
+
+    it('sends the reasoning level of the session', async () => {
+        expect(await sentReasoning()).to.deep.equal({ level: 'high' });
+    });
+
+    it('prefers the reasoning level of the request', async () => {
+        expect(await sentReasoning({ reasoning: { level: 'low' } })).to.deep.equal({ level: 'low' });
+    });
+
+    it('sends no reasoning level when the request was submitted without one', async () => {
+        expect(await sentReasoning({})).to.equal(undefined);
+    });
+});
+
 describe('AbstractChatAgent.sendLlmRequest server tools', () => {
 
     const ANTHROPIC_SERVER_TOOLS: ServerToolDescriptor[] = [
@@ -361,9 +396,9 @@ describe('AbstractChatAgent.getLanguageModelForRequest', () => {
         } as unknown as LanguageModelRegistry);
     });
 
-    function createRequest(modelOverride?: string): MutableChatRequestModel {
+    function createRequest(modelOverride?: string, requestSettings?: ChatRequest['settings']): MutableChatRequestModel {
         const model = new MutableChatModel(ChatAgentLocation.Panel);
-        const request = model.addRequest(createParsedRequest('Hello'));
+        const request = model.addRequest(createParsedRequest('Hello', { settings: requestSettings }));
         if (modelOverride !== undefined) {
             model.setSettings({ commonSettings: { modelId: modelOverride } });
         }
@@ -380,6 +415,17 @@ describe('AbstractChatAgent.getLanguageModelForRequest', () => {
         expect(resolved.id).to.equal(OVERRIDE_MODEL);
         // The override id must be the first thing tried.
         expect(requestedIdentifiers[0]).to.equal(OVERRIDE_MODEL);
+    });
+
+    it('prefers the model of the request over the session model override', async () => {
+        const resolved = await agent.exposeGetLanguageModelForRequest(createRequest('no-such-model', { modelId: OVERRIDE_MODEL }));
+        expect(resolved.id).to.equal(OVERRIDE_MODEL);
+        expect(requestedIdentifiers[0]).to.equal(OVERRIDE_MODEL);
+    });
+
+    it('uses the agent default when the request was submitted without a model override', async () => {
+        const resolved = await agent.exposeGetLanguageModelForRequest(createRequest(OVERRIDE_MODEL, {}));
+        expect(resolved.id).to.equal(DEFAULT_MODEL);
     });
 
     it('falls back to the agent default when the session override does not resolve', async () => {

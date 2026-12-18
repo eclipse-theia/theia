@@ -15,7 +15,7 @@
 // *****************************************************************************
 import { CommandService, ContributionProvider, deepClone, Emitter, Event, MessageService, URI, ILogger } from '@theia/core';
 import {
-    ChatRequest, ChatRequestModel, ChatService, ChatSession, ChatSessionSettings,
+    ChatRequest, ChatRequestInvocation, ChatRequestModel, ChatService, ChatSession, ChatSessionSettings,
     formatProviderError, formattedProviderErrorToShortString, isActiveSessionChangedEvent, MutableChatModel
 } from '@theia/ai-chat';
 import { GenericCapabilitySelections, AIVariableResolutionRequest } from '@theia/ai-core';
@@ -260,6 +260,28 @@ export class ChatViewWidget extends BaseWidget implements ExtractableWidget, Sta
                 };
         if (chatRequest.text.length === 0) { return; }
 
+        if (chatRequest.referencedRequestId !== undefined) {
+            // An edited request starts a new branch: it replaces the running request and drops the messages queued in the current one
+            this.chatService.getRequestQueue(this.chatSession.id)?.clear();
+            return this.sendRequestNow(chatRequest);
+        }
+        // Sent right away if the session is free, otherwise once it has finished. The session context is added
+        // when the request is sent, so the queued request only takes over the pending images of the input.
+        const sessionId = this.chatSession.id;
+        // Not awaited: the request may wait in the queue for a long time
+        this.chatService.enqueueRequest(sessionId, chatRequest, this.inputWidget.takePendingImageAttachments()).then(invocation => {
+            if (invocation) {
+                this.handleRequestInvocation(invocation);
+            }
+        }, () => this.reportRequestNotSent(chatRequest, sessionId));
+    }
+
+    protected reportRequestNotSent(chatRequest: ChatRequest, sessionId: string): void {
+        this.messageService.error(nls.localize('theia/ai/chat-ui/couldNotSendRequestToSession',
+            'Was not able to send request "{0}" to session {1}', chatRequest.text, sessionId));
+    }
+
+    protected async sendRequestNow(chatRequest: ChatRequest): Promise<void> {
         // Include all variables (context + pending image attachments) in the request
         const allVariables = this.inputWidget.getAllVariablesForRequest();
         const requestWithVariables: ChatRequest = allVariables.length > 0
@@ -273,7 +295,19 @@ export class ChatViewWidget extends BaseWidget implements ExtractableWidget, Sta
             // Clear pending image attachments now that they're included in the request
             this.inputWidget.clearPendingImageAttachments();
         }
-        requestProgress?.responseCompleted.then(responseModel => {
+        if (!requestProgress) {
+            this.reportRequestNotSent(chatRequest, this.chatSession.id);
+            return;
+        }
+        this.handleRequestInvocation(requestProgress);
+        // Tree Widget currently tracks the ChatModel itself. Therefore no notification necessary.
+    }
+
+    /**
+     * Reports a failed response and updates the pinned agent once the response of a sent request has completed.
+     */
+    protected handleRequestInvocation(invocation: ChatRequestInvocation): void {
+        invocation.responseCompleted.then(responseModel => {
             if (responseModel.isError) {
                 const rawError = responseModel.errorObject?.message;
                 const message = rawError
@@ -287,12 +321,6 @@ export class ChatViewWidget extends BaseWidget implements ExtractableWidget, Sta
         }).finally(() => {
             this.inputWidget.pinnedAgent = this.chatSession.pinnedAgent;
         });
-        if (!requestProgress) {
-            this.messageService.error(nls.localize('theia/ai/chat-ui/couldNotSendRequestToSession',
-                'Was not able to send request "{0}" to session {1}', chatRequest.text, this.chatSession.id));
-            return;
-        }
-        // Tree Widget currently tracks the ChatModel itself. Therefore no notification necessary.
     }
 
     protected onUnpin(): void {

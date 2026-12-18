@@ -843,6 +843,13 @@ export class ChatViewTreeWidget extends TreeWidget {
         return agent?.iconClass ?? codicon('copilot');
     }
 
+    /**
+     * The queued messages belong to the branch they were typed in, so switching branches drops them.
+     */
+    protected clearRequestQueue = (sessionId: string): void => {
+        this.chatService.getRequestQueue(sessionId)?.clear();
+    };
+
     protected renderDetail(node: RequestNode | ResponseNode): React.ReactNode {
         if (isRequestNode(node)) {
             return this.renderChatRequest(node);
@@ -859,6 +866,7 @@ export class ChatViewTreeWidget extends TreeWidget {
             chatAgentService={this.chatAgentService}
             variableService={this.variableService}
             openerService={this.openerService}
+            onBranchSwitch={this.clearRequestQueue}
             provideChatInputWidget={() => {
                 const editableNode = node;
                 if (isEditableRequestNode(editableNode)) {
@@ -986,7 +994,7 @@ const WidgetContainer: React.FC<WidgetContainerProps> = ({ widget }) => {
 export const ChatRequestRender = (
     {
         node, hoverService, chatAgentService, variableService, openerService,
-        provideChatInputWidget
+        provideChatInputWidget, onBranchSwitch
     }: {
         node: RequestNode,
         hoverService: HoverService,
@@ -994,6 +1002,8 @@ export const ChatRequestRender = (
         variableService: AIVariableService,
         openerService: OpenerService,
         provideChatInputWidget: () => ReactWidget | undefined,
+        /** Called before the user switches to another branch of the request. */
+        onBranchSwitch?: (sessionId: string) => void,
     }) => {
     const parts = node.request.message.parts;
     if (EditableChatRequestModel.isEditing(node.request)) {
@@ -1017,7 +1027,10 @@ export const ChatRequestRender = (
             <div className='theia-RequestNode-Footer'>
                 <div className={`item ${isFirst ? '' : 'enabled'}`}>
                     <div className="codicon codicon-chevron-left action-label" title="Previous" onClick={() => {
-                        node.branch.enablePrevious();
+                        if (!isFirst) {
+                            onBranchSwitch?.(node.sessionId);
+                            node.branch.enablePrevious();
+                        }
                     }}></div>
                 </div>
                 <small>
@@ -1026,7 +1039,10 @@ export const ChatRequestRender = (
                 </small>
                 <div className={`item ${isLast ? '' : 'enabled'}`}>
                     <div className='codicon codicon-chevron-right action-label' title="Next" onClick={() => {
-                        node.branch.enableNext();
+                        if (!isLast) {
+                            onBranchSwitch?.(node.sessionId);
+                            node.branch.enableNext();
+                        }
                     }}></div>
                 </div>
             </div>

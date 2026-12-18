@@ -16,7 +16,7 @@
 import {
     ChangeSet, ChangeSetElement, ChatAgent, ChatChangeEvent, ChatHierarchyBranch,
     ChatModel, ChatRequestModel, ChatService, ChatSuggestion, EditableChatRequestModel,
-    ChatRequestParser, ChatMode, ChatSession, MutableChatModel, ChatSessionSettings
+    ChatRequestParser, ChatMode, ChatSession, MutableChatModel, ChatSessionSettings, ChatRequestQueue, QueuedChatRequest
 } from '@theia/ai-chat';
 import { ChatAgentService } from '@theia/ai-chat/lib/common/chat-agent-service';
 import { ParsedChatRequest } from '@theia/ai-chat/lib/common/parsed-chat-request';
@@ -100,6 +100,8 @@ export interface AIChatInputConfiguration {
     showSuggestions?: boolean;
     showCapabilities?: boolean;
     enablePromptHistory?: boolean;
+    /** Whether to show the messages queued while a request is running. Defaults to `true`. */
+    showRequestQueue?: boolean;
 }
 
 @injectable()
@@ -1049,6 +1051,9 @@ export class AIChatInputWidget extends ReactWidget {
      * These are cleared after the message is sent.
      */
     protected pendingImageDisposables = new Map<string, Disposable>();
+
+    protected requestQueue: ChatRequestQueue | undefined;
+
     set chatModel(chatModel: ChatModel) {
         this.onDisposeForChatModel.dispose();
         this.onDisposeForChatModel = new DisposableCollection();
@@ -1093,6 +1098,10 @@ export class AIChatInputWidget extends ReactWidget {
                 this.update();
             }
         }));
+        this.requestQueue = this.chatService.getRequestQueue(chatModel.id);
+        if (this.requestQueue) {
+            this.onDisposeForChatModel.push(this.requestQueue.onDidChange(() => this.update()));
+        }
         this._chatModel = chatModel;
         // Evaluate the warning on attach. `notifiedSessions` lives on this widget
         // instance, so the warning fires at most once per (widget lifetime × session):
@@ -1625,6 +1634,11 @@ export class AIChatInputWidget extends ReactWidget {
                 currentRequest={currentRequest}
                 isEditing={isEditing}
                 pending={pending}
+                queuedRequests={this.configuration?.showRequestQueue !== false && this.requestQueue ? [...this.requestQueue.items] : []}
+                queuePaused={!!this.requestQueue?.paused}
+                onRemoveQueuedRequest={this.removeQueuedRequest}
+                onClearQueue={this.clearRequestQueue}
+                onResumeQueue={this.resumeRequestQueue}
                 heightInLines={this.heightInLines}
                 onResponseChanged={() => {
                     if (isPending() !== pending) {
@@ -1898,6 +1912,32 @@ export class AIChatInputWidget extends ReactWidget {
     }
 
     /**
+     * Hands the pending image attachments over, e.g. to a queued message, so that the input starts without any.
+     * The images stay registered until the returned disposable is disposed.
+     * @returns `undefined` if there are no pending images
+     */
+    takePendingImageAttachments(): Disposable | undefined {
+        if (this.pendingImageDisposables.size === 0) {
+            return undefined;
+        }
+        const attachments = new DisposableCollection(...this.pendingImageDisposables.values());
+        this.pendingImageDisposables.clear();
+        return attachments;
+    }
+
+    protected removeQueuedRequest = (id: string): void => {
+        this.requestQueue?.remove(id);
+    };
+
+    protected clearRequestQueue = (): void => {
+        this.requestQueue?.clear();
+    };
+
+    protected resumeRequestQueue = (): void => {
+        this.requestQueue?.resume();
+    };
+
+    /**
      * Get a meaningful base name for an image variable.
      * For dropped files (with wsRelativePath), use the workspace-relative path (like file variables).
      * For pasted images, use "pasted_image".
@@ -1986,6 +2026,11 @@ interface ChatInputProperties {
     currentRequest?: ChatRequestModel;
     isEditing: boolean;
     pending: boolean;
+    queuedRequests: readonly QueuedChatRequest[];
+    queuePaused: boolean;
+    onRemoveQueuedRequest: (id: string) => void;
+    onClearQueue: () => void;
+    onResumeQueue: () => void;
     heightInLines?: number;
     onResponseChanged: () => void;
     onResize: () => void;
@@ -2325,6 +2370,9 @@ const ChatInput: React.FunctionComponent<ChatInputProperties> = (props: ChatInpu
     // Without user input, if we can default to "Perform this task.", do so
     const submit = React.useCallback(function submitCallback(value: string): void {
         let effectiveValue = value;
+        if ((!value || value.trim().length === 0) && props.pending) {
+            return;
+        }
         if ((!value || value.trim().length === 0) && shouldUseTaskPlaceholder) {
             effectiveValue = taskPlaceholder;
         }
@@ -2341,7 +2389,7 @@ const ChatInput: React.FunctionComponent<ChatInputProperties> = (props: ChatInpu
             editorRef.current.focus();
         }
     }, [
-        props.context, props.onQuery, props.modeSelectorProps.currentMode, setValue,
+        props.context, props.onQuery, props.pending, props.modeSelectorProps.currentMode, setValue,
         shouldUseTaskPlaceholder, taskPlaceholder, getCapabilityOverridesRecord, getGenericCapabilitySelections, getServerToolSelections
     ]);
 
@@ -2456,6 +2504,15 @@ const ChatInput: React.FunctionComponent<ChatInputProperties> = (props: ChatInpu
                 }
             },
             className: 'codicon-stop-circle'
+        }, {
+            title: nls.localize('theia/ai/chat-ui/addToQueue', 'Add to Queue (Enter)'),
+            handler: () => {
+                if (props.isEnabled && !isInputEmpty) {
+                    submit(editorRef.current?.document.textEditorModel.getValue() || '');
+                }
+            },
+            className: 'codicon-send',
+            disabled: isInputEmpty || !props.isEnabled
         }];
     } else {
         rightOptions = [{
@@ -2488,7 +2545,16 @@ const ChatInput: React.FunctionComponent<ChatInputProperties> = (props: ChatInpu
         <div className="theia-ChatInput" data-ai-disabled={!props.isEnabled} onDragOver={props.onDragOver} onDrop={props.onDrop} ref={containerRef}>
             {props.showSuggestions !== false && <ChatInputAgentSuggestions suggestions={props.suggestions} opener={props.openerService} />}
             {props.showChangeSet && changeSetUI?.elements &&
-                <ChangeSetBox changeSet={changeSetUI} />
+                <ChangeSetBox changeSet={changeSetUI} collapse={props.queuedRequests.length > 0} />
+            }
+            {!isEditing && props.queuedRequests.length > 0 &&
+                <ChatInputQueue
+                    requests={props.queuedRequests}
+                    paused={props.queuePaused}
+                    onRemove={props.onRemoveQueuedRequest}
+                    onClear={props.onClearQueue}
+                    onResume={props.onResumeQueue}
+                />
             }
             <div className={`theia-ChatInput-Editor-Box${tokenIsWarningOrError ? ` token-usage-border-${tokenColorClass}` : ''}`}>
                 {props.showCapabilities !== false && (
@@ -3084,9 +3150,75 @@ interface ChangeSetUI {
     actions: ChangeSetActionRenderer[];
 }
 
+interface ChatInputQueueProps {
+    requests: readonly QueuedChatRequest[];
+    paused: boolean;
+    onRemove: (id: string) => void;
+    onClear: () => void;
+    onResume: () => void;
+}
+
+const ChatInputQueue: React.FunctionComponent<ChatInputQueueProps> = ({ requests, paused, onRemove, onClear, onResume }) => (
+    <div className='theia-ChatInput-Queue'>
+        <div className='theia-ChatInput-Queue-Header'>
+            <span className='theia-ChatInput-Queue-Title'>
+                {nls.localize('theia/ai/chat-ui/queuedMessages', 'Queued messages ({0})', requests.length)}
+            </span>
+            {paused &&
+                <span className='theia-ChatInput-Queue-Paused'>{nls.localizeByDefault('Paused')}</span>
+            }
+            <span className='theia-ChatInput-Queue-Actions'>
+                {paused &&
+                    <button className='theia-ChatInput-Queue-Action' onClick={onResume}>
+                        {nls.localizeByDefault('Resume')}
+                    </button>
+                }
+                <button className='theia-ChatInput-Queue-Action' onClick={onClear}>
+                    {nls.localizeByDefault('Clear')}
+                </button>
+            </span>
+        </div>
+        <ul className='theia-ChatInput-Queue-List'>
+            {requests.map((item, index) =>
+                <ChatInputQueueItem key={item.id} item={item} position={index + 1} onRemove={onRemove} />
+            )}
+        </ul>
+    </div>
+);
+
+const ChatInputQueueItem: React.FunctionComponent<{ item: QueuedChatRequest, position: number, onRemove: (id: string) => void }> = (
+    { item, position, onRemove }
+) => {
+    const remove = React.useCallback(() => onRemove(item.id), [item.id, onRemove]);
+    const text = item.request.displayText ?? item.request.text;
+    return (
+        <li className='theia-ChatInput-Queue-Item' title={text}>
+            <span className='theia-ChatInput-Queue-Item-Position'>{position}.</span>
+            <span className='theia-ChatInput-Queue-Item-Text'>{text}</span>
+            {item.attachments &&
+                <span className='codicon codicon-file-media theia-ChatInput-Queue-Item-Attachment'
+                    title={nls.localize('theia/ai/chat-ui/queuedMessageHasAttachments', 'Has attachments')} />
+            }
+            <button className='codicon codicon-close theia-ChatInput-Queue-Item-Remove'
+                title={nls.localizeByDefault('Remove')}
+                aria-label={nls.localizeByDefault('Remove')}
+                onClick={remove} />
+        </li>
+    );
+};
+
 /** Memo because the parent element rerenders on every key press in the chat widget. */
-const ChangeSetBox: React.FunctionComponent<{ changeSet: ChangeSetUI }> = React.memo(({ changeSet: { changeSet, title, deleteChangeSet, elements, actions } }) => {
+const ChangeSetBox: React.FunctionComponent<{ changeSet: ChangeSetUI, collapse?: boolean }> = React.memo((
+    { changeSet: { changeSet, title, deleteChangeSet, elements, actions }, collapse }
+) => {
     const [isCollapsed, setIsCollapsed] = React.useState(false);
+
+    // Collapse while messages are queued, so that the input area does not grow too much; it can still be expanded
+    React.useEffect(() => {
+        if (collapse) {
+            setIsCollapsed(true);
+        }
+    }, [collapse]);
 
     const toggleCollapse = React.useCallback(() => {
         setIsCollapsed(prev => !prev);
