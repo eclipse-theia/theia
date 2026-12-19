@@ -37,6 +37,7 @@ import { ShellCommandPermissionService } from '@theia/ai-terminal/lib/browser/sh
 import { Minimatch } from 'minimatch';
 import { FindFilesByPattern, GetWorkspaceFileList, WorkspaceFunctionScope } from './workspace-functions.js';
 import { WorkspaceSearchProvider } from './workspace-search-provider.js';
+import { CONSIDER_GITIGNORE_PREF } from '../common/workspace-preferences.js';
 
 disableJSDOM();
 
@@ -78,6 +79,10 @@ describe('Multi-root path consistency (#17612)', () => {
     let container: Container;
     let workspaceService: WorkspaceService;
     let workspaceScope: WorkspaceFunctionScope;
+    // The mock objects bound in the container. `WorkspaceFunctionScope` is a singleton holding
+    // references to them, so tests extend these in place (via `Object.assign`) instead of rebinding.
+    let fileServiceMock: FileService;
+    let preferenceMock: PreferenceService;
 
     let originalIsWindows: boolean;
     before(() => {
@@ -142,6 +147,7 @@ describe('Multi-root path consistency (#17612)', () => {
             exists: async (uri: URI) => FILES.includes(uri.toString()) || ROOTS.includes(uri.toString()),
             resolve: async (uri: URI) => ({ isDirectory: !FILES.includes(uri.toString()), children: [], resource: uri })
         } as unknown as FileService;
+        fileServiceMock = fileService;
 
         const aiConfigurationService = {
             get: <T>(_name: string, fallback?: T) => fallback,
@@ -156,7 +162,9 @@ describe('Multi-root path consistency (#17612)', () => {
         container.bind(ILogger).to(MockLogger);
         container.bind(WorkspaceService).toConstantValue(workspaceService);
         container.bind(FileService).toConstantValue(fileService);
-        container.bind(PreferenceService).toConstantValue({ get: <T>(_path: string, defaultValue: T) => defaultValue });
+        const preferenceService = { get: <T>(_path: string, defaultValue: T) => defaultValue } as unknown as PreferenceService;
+        preferenceMock = preferenceService;
+        container.bind(PreferenceService).toConstantValue(preferenceService);
         container.bind(AiConfigurationService).toConstantValue(aiConfigurationService);
         container.bind(EnvVariablesServer).toConstantValue(envVariablesServer);
         container.bind(FileSearchService).toConstantValue(makeFileSearchService());
@@ -259,12 +267,75 @@ describe('Multi-root path consistency (#17612)', () => {
 
     describe('getWorkspaceFileList', () => {
 
-        it('lists every workspace root at the top level (A1)', async () => {
+        const listWith = async (path: string): Promise<Record<string, string>> => {
             const tool = container.get(GetWorkspaceFileList).getTool();
-            const result: Record<string, string> = JSON.parse(await tool.handler(JSON.stringify({ path: '' }), undefined) as string);
+            return JSON.parse(await tool.handler(JSON.stringify({ path }), undefined) as string);
+        };
+
+        it('lists every workspace root at the top level (A1)', async () => {
+            const result = await listWith('');
             expect(Object.keys(result)).to.have.length(ROOTS.length);
             const resolved = await Promise.all(Object.keys(result).map(resolve));
             expect(resolved).to.have.members(ROOTS);
+        });
+
+        it('lists the first-depth contents of every root named at the top level', async () => {
+            Object.assign(fileServiceMock, {
+                resolve: async (uri: URI) => ({
+                    resource: uri,
+                    isDirectory: true,
+                    children: ROOTS.includes(uri.toString()) ? [
+                        { resource: uri.resolve('src'), isDirectory: true, children: [] },
+                        { resource: uri.resolve('file.txt'), isDirectory: false, children: [] }
+                    ] : []
+                })
+            });
+            const topLevel = await listWith('');
+            for (const rootName of Object.keys(topLevel)) {
+                expect(await listWith(rootName), `listing of root '${rootName}'`)
+                    .to.deep.equal({ src: 'directory', 'file.txt': 'file' });
+            }
+        });
+
+        // https://github.com/eclipse-theia/theia/issues/18559: the root itself has an empty
+        // root-relative path, which the gitignore matcher rejects by throwing. The tool masked
+        // that throw as "Directory not found", so listing a root with a .gitignore failed.
+        it('lists a root that has a .gitignore when gitignore consideration is enabled (#18559)', async () => {
+            Object.assign(preferenceMock, {
+                get: <T>(name: string, fallback?: T): T => name === CONSIDER_GITIGNORE_PREF ? true as T : fallback!
+            });
+            Object.assign(fileServiceMock, {
+                resolve: async (uri: URI) => ({
+                    resource: uri,
+                    isDirectory: true,
+                    children: [
+                        { resource: uri.resolve('node_modules'), isDirectory: true, children: [] },
+                        { resource: uri.resolve('src'), isDirectory: true, children: [] },
+                        { resource: uri.resolve('package.json'), isDirectory: false, children: [] }
+                    ]
+                }),
+                read: async (uri: URI) => {
+                    if (uri.toString() === 'file:///ws/theia/.gitignore') {
+                        return { value: 'node_modules\n' };
+                    }
+                    throw new Error('File not found');
+                },
+                watch: () => ({ dispose: () => { } }),
+                onDidFilesChange: () => ({ dispose: () => { } })
+            });
+
+            // The gitignored child is excluded, the root itself is listed.
+            expect(await listWith('theia')).to.deep.equal({ src: 'directory', 'package.json': 'file' });
+            // A root without a .gitignore has no matcher, so nothing is excluded.
+            expect(await listWith('other')).to.deep.equal({ node_modules: 'directory', src: 'directory', 'package.json': 'file' });
+        });
+
+        it('reports the underlying error instead of "Directory not found" when resolving a root fails unexpectedly', async () => {
+            Object.assign(fileServiceMock, {
+                resolve: async () => { throw new Error('backend exploded'); }
+            });
+            const result = await listWith('theia');
+            expect(result.error).to.equal('backend exploded');
         });
     });
 
