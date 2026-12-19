@@ -136,9 +136,7 @@ export class SaveableService implements FrontendApplicationContribution {
                 const widget = e.oldValue;
                 const saveable = Saveable.get(widget);
                 if (saveable && widget && this.shouldAutoSave(widget, saveable)) {
-                    saveable.save({
-                        saveReason: SaveReason.FocusChange
-                    });
+                    this.autoSaveWidgets(widget, saveable, SaveReason.FocusChange);
                 }
             }
         });
@@ -170,9 +168,7 @@ export class SaveableService implements FrontendApplicationContribution {
         for (const widget of this.shell.widgets) {
             const saveable = Saveable.get(widget);
             if (saveable && this.shouldAutoSave(widget, saveable)) {
-                saveable.save({
-                    saveReason: SaveReason.FocusChange
-                });
+                this.autoSaveWidgets(widget, saveable, SaveReason.FocusChange);
             }
         }
     }
@@ -190,9 +186,7 @@ export class SaveableService implements FrontendApplicationContribution {
             for (const widget of widgets) {
                 const saveable = Saveable.get(widget);
                 if (saveable && widget !== this.shell.currentWidget && this.shouldAutoSave(widget, saveable)) {
-                    saveable.save({
-                        saveReason: SaveReason.FocusChange
-                    });
+                    this.autoSaveWidgets(widget, saveable, SaveReason.FocusChange);
                 }
             }
         }
@@ -209,9 +203,7 @@ export class SaveableService implements FrontendApplicationContribution {
             this,
             () => {
                 if (this.saveMode === 'afterDelay' && this.shouldAutoSave(widget, saveable)) {
-                    saveable.save({
-                        saveReason: SaveReason.AfterDelay
-                    });
+                    this.autoSaveWidgets(widget, saveable, SaveReason.AfterDelay);
                 }
             }
         );
@@ -220,8 +212,18 @@ export class SaveableService implements FrontendApplicationContribution {
         return saveThrottle;
     }
 
-    protected shouldAutoSave(widget: Widget, saveable: Saveable): boolean {
-        const uri = NavigatableWidget.getUri(widget);
+    protected getSaveableUri(widget: Widget, saveable: Saveable): URI | undefined {
+        const candidate = (saveable as { uri?: string | URI }).uri;
+        if (candidate instanceof URI) {
+            return candidate;
+        }
+        if (typeof candidate === 'string' && candidate.length > 0) {
+            return new URI(candidate);
+        }
+        return NavigatableWidget.getUri(widget);
+    }
+
+    protected shouldAutoSaveSaveable(saveable: Saveable, uri: URI | undefined): boolean {
         if (uri?.scheme === UNTITLED_SCHEME) {
             // Never auto-save untitled documents
             return false;
@@ -235,6 +237,37 @@ export class SaveableService implements FrontendApplicationContribution {
             }
         }
         return true;
+    }
+
+    protected getAutoSaveTargets(widget: Widget, saveable: Saveable): Saveable[] {
+        if (Saveable.isSource(widget) && widget.getSaveables) {
+            return widget.getSaveables().filter(child =>
+                this.shouldAutoSaveSaveable(child, this.getSaveableUri(widget, child))
+            );
+        }
+        return this.shouldAutoSaveSaveable(saveable, NavigatableWidget.getUri(widget)) ? [saveable] : [];
+    }
+
+    protected async autoSaveWidgets(widget: Widget, saveable: Saveable, saveReason: SaveReason): Promise<void> {
+        if (Saveable.isSource(widget) && widget.getSaveables) {
+            await Promise.all(this.getAutoSaveTargets(widget, saveable).map(target => target.save({ saveReason })));
+            return;
+        }
+        await saveable.save({ saveReason });
+    }
+
+    protected canAutoSaveAllDirty(widget: Widget, saveable: Saveable): boolean {
+        if (Saveable.isSource(widget) && widget.getSaveables) {
+            const dirtyChildren = widget.getSaveables().filter(child => child.dirty);
+            return dirtyChildren.length > 0 && dirtyChildren.every(child =>
+                this.shouldAutoSaveSaveable(child, this.getSaveableUri(widget, child))
+            );
+        }
+        return this.shouldAutoSave(widget, saveable);
+    }
+
+    protected shouldAutoSave(widget: Widget, saveable: Saveable): boolean {
+        return this.getAutoSaveTargets(widget, saveable).length > 0;
     }
 
     protected applySaveableWidget(widget: Widget, saveable: Saveable): void {
@@ -298,7 +331,7 @@ export class SaveableService implements FrontendApplicationContribution {
             this.logger.warn('Saveable.get returned undefined on a known saveable widget. This is unexpected.');
         }
         // Enter branch if saveable absent since we cannot check autosaveability more definitely.
-        if (this.autoSave !== 'off' && (!saveable || this.shouldAutoSave(widget, saveable))) {
+        if (this.autoSave !== 'off' && (!saveable || this.canAutoSaveAllDirty(widget, saveable))) {
             return true;
         }
         const notLastWithDocument = !Saveable.closingWidgetWouldLoseSaveable(widget, Array.from(this.saveThrottles.keys()));
@@ -315,7 +348,7 @@ export class SaveableService implements FrontendApplicationContribution {
     protected async closeWithoutSaving(widget: PostCreationSaveableWidget, doRevert: boolean = true): Promise<void> {
         const saveable = Saveable.get(widget);
         if (saveable && doRevert && saveable.dirty && saveable.revert) {
-            await saveable.revert();
+            await Saveable.revertBeforeClose(widget, saveable, Array.from(this.saveThrottles.keys()));
         }
         widget[close]();
         return waitForClosed(widget);
@@ -340,7 +373,12 @@ export class SaveableService implements FrontendApplicationContribution {
      */
     async save(widget: Widget | undefined, options?: SaveOptions): Promise<URI | undefined> {
         if (this.canSaveNotSaveAs(widget)) {
-            await Saveable.save(widget, options);
+            const saveable = Saveable.get(widget);
+            if (saveable && options?.saveReason && !SaveReason.isManual(options.saveReason) && Saveable.isSource(widget) && widget.getSaveables) {
+                await this.autoSaveWidgets(widget, saveable, options.saveReason);
+            } else {
+                await Saveable.save(widget, options);
+            }
             return NavigatableWidget.getUri(widget);
         } else if (this.canSaveAs(widget)) {
             return this.saveAs(widget, options);

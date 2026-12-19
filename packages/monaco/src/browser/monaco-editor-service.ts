@@ -76,6 +76,14 @@ export class MonacoEditorService extends StandaloneCodeEditorService {
      * Monaco active editor is either focused or last focused editor.
      */
     override getActiveCodeEditor(): ICodeEditor | null {
+        if (!(this.shell.currentWidget instanceof EditorWidget)) {
+            for (const activeEditorProvider of this.activeMonacoEditorContribution.getContributions()) {
+                const activeEditor = activeEditorProvider.getActiveEditor();
+                if (activeEditor) {
+                    return activeEditor;
+                }
+            }
+        }
         let editor = MonacoEditor.getCurrent(this.editors);
         if (!editor && CustomEditorWidget.is(this.shell.activeWidget)) {
             const model = this.shell.activeWidget.modelRef.object;
@@ -87,12 +95,6 @@ export class MonacoEditorService extends StandaloneCodeEditorService {
         // Since we extend a private super class, we have to check that the thing that matches the public interface also matches the private expectations the superclass.
         if (candidate instanceof StandaloneCodeEditor) {
             return candidate;
-        }
-        for (const activeEditorProvider of this.activeMonacoEditorContribution.getContributions()) {
-            const activeEditor = activeEditorProvider.getActiveEditor();
-            if (activeEditor) {
-                return activeEditor;
-            }
         }
         /* eslint-disable-next-line no-null/no-null */
         return null;
