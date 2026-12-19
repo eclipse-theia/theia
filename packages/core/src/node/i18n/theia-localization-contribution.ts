@@ -36,5 +36,6 @@ export class TheiaLocalizationContribution implements LocalizationContribution {
         registry.registerLocalizationFromRequire('pl', (await import('../../../i18n/nls.pl.json', { with: { type: 'json' } })).default);
         registry.registerLocalizationFromRequire('cs', (await import('../../../i18n/nls.cs.json', { with: { type: 'json' } })).default);
         registry.registerLocalizationFromRequire('hu', (await import('../../../i18n/nls.hu.json', { with: { type: 'json' } })).default);
+        registry.registerLocalizationFromRequire('sv', (await import('../../../i18n/nls.sv.json', { with: { type: 'json' } })).default);
     }
 }
