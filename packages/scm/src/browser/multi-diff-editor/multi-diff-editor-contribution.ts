@@ -19,6 +19,7 @@ import { Command, CommandContribution, CommandHandler, CommandRegistry, Emitter,
 import { ApplicationShell, codicon, KeybindingContribution, KeybindingRegistry, Widget, WidgetManager } from '@theia/core/lib/browser';
 import { ContextKey, ContextKeyService } from '@theia/core/lib/browser/context-key-service';
 import { TabBarToolbarContribution, TabBarToolbarRegistry } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
+import { EditorCommands } from '@theia/editor/lib/browser';
 import { ICodeEditor } from '@theia/monaco-editor-core/esm/vs/editor/browser/editorBrowser.js';
 import { ActiveMonacoEditorContribution } from '@theia/monaco/lib/browser/monaco-editor-service';
 import { MultiDiffEditor } from './multi-diff-editor.js';
@@ -99,11 +100,22 @@ export class MultiDiffEditorContribution implements CommandContribution, Keybind
     }
 
     getActiveEditor(): ICodeEditor | undefined {
-        const active = this.findMultiDiffEditor(this.shell.activeWidget);
+        const active = this.findMultiDiffEditor(this.shell.activeWidget ?? this.shell.currentWidget);
         return active?.getActiveModifiedEditor() as ICodeEditor | undefined;
     }
 
     registerCommands(commands: CommandRegistry): void {
+        commands.registerHandler(EditorCommands.REVERT_EDITOR.id, this.newCommandHandler(
+            editor => editor.saveable.revert?.(),
+            editor => Boolean(editor.saveable.revert)
+        ));
+        commands.registerHandler(EditorCommands.REVERT_AND_CLOSE.id, this.newCommandHandler(
+            async editor => {
+                await editor.saveable.revert?.();
+                await this.shell.closeWidget(editor.id, { save: false });
+            },
+            editor => Boolean(editor.saveable.revert)
+        ));
         commands.registerCommand(MultiDiffEditorCommands.GO_TO_PREVIOUS_FILE, this.newCommandHandler(
             editor => editor.goToPreviousEntry(),
             editor => editor.hasPreviousEntry()

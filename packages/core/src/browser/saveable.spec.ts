@@ -20,11 +20,15 @@ let disableJSDOM = enableJSDOM();
 import { FrontendApplicationConfigProvider } from './frontend-application-config-provider.js';
 FrontendApplicationConfigProvider.set({});
 
+import { Container } from 'inversify';
 import { Widget } from '@lumino/widgets';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
-import { Emitter } from '../common/event.js';
-import { Saveable, SaveableSource, ShouldSaveDialog } from './saveable.js';
+import { ContributionProvider, Emitter, ILogger, URI } from '../common/index.js';
+import { FrontendApplication } from './frontend-application.js';
+import { Saveable, SaveableSource, SaveReason, ShouldSaveDialog } from './saveable.js';
+import { SaveErrorChecker, SaveableService } from './saveable-service.js';
+import { WindowFocusService } from './window/window-focus-service.js';
 
 disableJSDOM();
 
@@ -126,5 +130,51 @@ describe('Saveable', () => {
         expect(openStub.calledOnce).to.be.true;
         expect(sharedDirty.revert.calledOnce).to.be.true;
         expect(sharedDirty.dirty).to.be.false;
+    });
+
+    it('should apply per-file auto-save checks across composite getSaveables entries', async () => {
+        const container = new Container();
+        const errorChecker: SaveErrorChecker = {
+            hasErrors: (uri: URI) => uri.toString().endsWith('/error.ts'),
+            onDidErrorStateChange: () => ({ dispose: () => { } })
+        };
+        container.bind(ContributionProvider).toConstantValue({
+            getContributions: () => [errorChecker]
+        }).whenTargetNamed(SaveErrorChecker);
+        container.bind(WindowFocusService).toConstantValue({
+            onDidWindowChangeFocus: () => ({ dispose: () => { } })
+        } as unknown as WindowFocusService);
+        container.bind(ILogger).toConstantValue({ warn: sinon.stub() }).whenTargetNamed('core:SaveableService');
+        container.bind(SaveableService).toSelf();
+
+        const service = container.get(SaveableService);
+
+        const validModel = Object.assign(createMockSaveable(true), { uri: 'file:///workspace/ok.ts' });
+        const errorModel = Object.assign(createMockSaveable(true), { uri: 'file:///workspace/error.ts' });
+        const untitledModel = Object.assign(createMockSaveable(true), {
+            uri: 'untitled:/Untitled-1',
+            autosaveable: false
+        });
+        const composite = createCompositeWidget('mdiff', [validModel, errorModel, untitledModel]);
+        Object.assign(composite, { getResourceUri: () => new URI('multi-diff-editor:?title=Changes&resources=%5B%5D') });
+
+        const changeWidgetEmitter = new Emitter<{ oldValue?: Widget }>();
+        const mockShell = {
+            widgets: [composite],
+            currentWidget: undefined,
+            onDidAddWidget: () => ({ dispose: () => { } }),
+            onDidRemoveWidget: () => ({ dispose: () => { } }),
+            onDidChangeCurrentWidget: changeWidgetEmitter.event
+        };
+        service.onDidInitializeLayout({ shell: mockShell } as unknown as FrontendApplication);
+        service.autoSaveWhenNoErrors = true;
+        service.autoSave = 'onFocusChange';
+
+        changeWidgetEmitter.fire({ oldValue: composite });
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        expect(validModel.save.calledOnceWith({ saveReason: SaveReason.FocusChange })).to.be.true;
+        expect(errorModel.save.called).to.be.false;
+        expect(untitledModel.save.called).to.be.false;
     });
 });

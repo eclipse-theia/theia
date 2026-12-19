@@ -25,6 +25,7 @@ import { Command, CommandHandler, CommandRegistry, Emitter, Event, URI } from '@
 import { ApplicationShell, Keybinding, KeybindingRegistry, LabelProvider, Widget, WidgetManager } from '@theia/core/lib/browser';
 import { ContextKeyService } from '@theia/core/lib/browser/context-key-service';
 import { TabBarToolbarAction, TabBarToolbarRegistry } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
+import { EditorCommands } from '@theia/editor/lib/browser';
 import { Container } from '@theia/core/shared/inversify';
 import { Emitter as MonacoEmitter } from '@theia/monaco-editor-core/esm/vs/base/common/event.js';
 import { observableValue, transaction } from '@theia/monaco-editor-core/esm/vs/base/common/observable.js';
@@ -76,7 +77,8 @@ describe('MultiDiffEditorContribution', () => {
         expect(createKey.calledOnceWith(MULTI_DIFF_EDITOR_FOCUS, false)).to.be.true;
         const handlers = new Map<string, CommandHandler>();
         contribution.registerCommands({
-            registerCommand: (command: Command, handler: CommandHandler) => handlers.set(command.id, handler)
+            registerCommand: (command: Command, handler: CommandHandler) => handlers.set(command.id, handler),
+            registerHandler: (id: string, handler: CommandHandler) => handlers.set(id, handler)
         } as unknown as CommandRegistry);
         return { contribution, shell, activeWidgetChanged, widgetCreated, focusKey, handlers };
     }
@@ -231,5 +233,37 @@ describe('MultiDiffEditorContribution', () => {
             { command: MultiDiffEditorCommands.GO_TO_NEXT_CHANGE.id, keybinding: 'alt+f5', when: MULTI_DIFF_EDITOR_FOCUS },
             { command: MultiDiffEditorCommands.GO_TO_PREVIOUS_CHANGE.id, keybinding: 'shift+alt+f5', when: MULTI_DIFF_EDITOR_FOCUS }
         ]);
+    });
+
+    it('should resolve getActiveEditor via currentWidget fallback and handle revert commands on the active multi-diff editor', async () => {
+        const { contribution, shell, handlers } = setup();
+        const { editor } = createEditor(1);
+        const fakeCodeEditor = { getId: () => 'card-editor' };
+        sinon.stub(editor, 'getActiveModifiedEditor').returns(fakeCodeEditor);
+
+        // When activeWidget is undefined (e.g. Command Palette open), currentWidget still identifies the multi-diff editor
+        shell.activeWidget = undefined;
+        shell.currentWidget = editor;
+        expect(contribution.getActiveEditor()).to.equal(fakeCodeEditor);
+
+        // When activeWidget is an unrelated sidebar widget, do not hijack its active editor
+        shell.activeWidget = new Widget();
+        expect(contribution.getActiveEditor()).to.be.undefined;
+
+        const revertStub = sinon.stub(editor.saveable, 'revert').resolves();
+        const closeWidgetStub = sinon.stub().resolves(editor);
+        (shell as unknown as { closeWidget: unknown }).closeWidget = closeWidgetStub;
+
+        const revertHandler = handlers.get(EditorCommands.REVERT_EDITOR.id)!;
+        expect(revertHandler.isEnabled!()).to.be.true;
+        await revertHandler.execute();
+        expect(revertStub.calledOnce).to.be.true;
+
+        const revertAndCloseHandler = handlers.get(EditorCommands.REVERT_AND_CLOSE.id)!;
+        await revertAndCloseHandler.execute();
+        expect(revertStub.calledTwice).to.be.true;
+        expect(closeWidgetStub.calledOnceWith(editor.id, { save: false })).to.be.true;
+
+        editor.dispose();
     });
 });

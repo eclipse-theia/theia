@@ -31,6 +31,7 @@ import { MultiDiffEditorResourcePair, MultiDiffEditorUriData } from './multi-dif
 export const MultiDiffEditorCreator = Symbol('MultiDiffEditorCreator');
 
 const MAX_CONCURRENT_MODEL_LOADS = 6;
+const MODEL_LOAD_TIMEOUT_MS = 10_000;
 
 interface ResolvedModelResult {
     uri: monaco.Uri;
@@ -235,15 +236,44 @@ export class MultiDiffEditorWidgetFactory {
         return options as IDocumentDiffItem['options'];
     }
 
+    protected getModelLoadTimeoutMs(): number {
+        return MODEL_LOAD_TIMEOUT_MS;
+    }
+
     private async tryCreateModelReference(
         uri: URI,
         store: DisposableStore
     ): Promise<ResolvedModelResult> {
         const monacoUri = monaco.Uri.parse(uri.toString());
+        const timeoutMs = this.getModelLoadTimeoutMs();
+        let timedOut = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-            const ref = await this.textModelService.createModelReference(monacoUri);
-            if (store.isDisposed) {
-                ref.dispose();
+            const refPromise = this.textModelService.createModelReference(monacoUri).then(
+                resolvedRef => {
+                    if (timedOut || store.isDisposed) {
+                        resolvedRef.dispose();
+                        return undefined;
+                    }
+                    return resolvedRef;
+                },
+                error => {
+                    if (!timedOut) {
+                        throw error;
+                    }
+                    return undefined;
+                }
+            );
+            const timeoutPromise = new Promise<undefined>(resolve => {
+                timer = setTimeout(() => {
+                    timedOut = true;
+                    this.logger.warn?.(`Timed out after ${timeoutMs}ms loading model for ${uri.toString()}`);
+                    resolve(undefined);
+                }, timeoutMs);
+                store.add({ dispose: () => clearTimeout(timer) });
+            });
+            const ref = await Promise.race([refPromise, timeoutPromise]);
+            if (!ref) {
                 return { uri: monacoUri };
             }
             store.add(ref);
@@ -252,8 +282,12 @@ export class MultiDiffEditorWidgetFactory {
                 model: ref.object
             };
         } catch (error) {
-            this.logger.error(`Failed to load model for ${uri.toString()}`, error);
+            if (!timedOut) {
+                this.logger.error(`Failed to load model for ${uri.toString()}`, error);
+            }
             return { uri: monacoUri };
+        } finally {
+            clearTimeout(timer);
         }
     }
 }
