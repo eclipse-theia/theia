@@ -28,6 +28,7 @@ Currently not all of the configuration file properties are implemented. The foll
 - containerEnv
 - remoteEnv
 - remoteUser
+- updateRemoteUserUID (not for Docker Compose)
 - shutdownAction
 - postCreateCommand
 - postStartCommand

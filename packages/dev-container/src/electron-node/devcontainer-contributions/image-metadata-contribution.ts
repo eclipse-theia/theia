@@ -26,6 +26,7 @@ import { ContainerOutputProvider } from '../../electron-common/container-output-
 export interface ImageMetadataEntry {
     remoteUser?: string;
     containerUser?: string;
+    updateRemoteUserUID?: boolean;
     [key: string]: unknown;
 }
 
@@ -37,9 +38,9 @@ export namespace ImageMetadataEntry {
     export const LABEL = 'devcontainer.metadata';
 
     /**
-     * Properties merged from the image metadata. For each of them, the last entry that defines it wins.
+     * Properties merged from the image metadata, with their types. For each of them, the last entry that defines it wins.
      */
-    export const LAST_WINS_PROPERTIES = ['remoteUser', 'containerUser'] as const;
+    export const LAST_WINS_PROPERTIES = { remoteUser: 'string', containerUser: 'string', updateRemoteUserUID: 'boolean' } as const;
 }
 
 /**
@@ -56,7 +57,7 @@ export class ImageMetadataContribution implements ContainerCreationContribution 
             return;
         }
         const metadata = await this.getImageMetadata(api, createOptions.Image, outputProvider);
-        const fromImage = this.mergeMetadata(containerConfig, metadata);
+        const fromImage = this.mergeMetadata(containerConfig, metadata, outputProvider);
         for (const [property, value] of Object.entries(fromImage)) {
             outputProvider?.onRemoteOutput(`Using ${property} "${value}" from image metadata`);
         }
@@ -89,18 +90,24 @@ export class ImageMetadataContribution implements ContainerCreationContribution 
     /**
      * Merges the image metadata into the dev container configuration, as the reference implementation does:
      * the configuration is treated as the last entry, so its values take precedence over the image's.
+     * Values of the wrong type are reported and ignored.
      * Returns the properties that were taken from the image metadata.
      */
-    protected mergeMetadata(config: DevContainerConfiguration, metadata: ImageMetadataEntry[]): Partial<ImageMetadataEntry> {
-        const entries: ImageMetadataEntry[] = [...metadata, config];
+    protected mergeMetadata(config: DevContainerConfiguration, metadata: ImageMetadataEntry[],
+        outputProvider?: ContainerOutputProvider): Partial<ImageMetadataEntry> {
         const fromImage: Partial<ImageMetadataEntry> = {};
-        for (const property of ImageMetadataEntry.LAST_WINS_PROPERTIES) {
-            const value = entries.reduce<string | undefined>((last, entry) => typeof entry[property] === 'string' ? entry[property] : last, undefined);
+        for (const [property, type] of Object.entries(ImageMetadataEntry.LAST_WINS_PROPERTIES)) {
+            for (const entry of metadata) {
+                if (entry[property] !== undefined && typeof entry[property] !== type) {
+                    outputProvider?.onRemoteOutput(`Ignoring ${property} ${JSON.stringify(entry[property])} from image metadata: expected a ${type}`);
+                }
+            }
+            const value = metadata.findLast(entry => typeof entry[property] === type)?.[property];
             if (value !== undefined && config[property] === undefined) {
-                config[property] = value;
                 fromImage[property] = value;
             }
         }
+        Object.assign(config, fromImage);
         return fromImage;
     }
 }

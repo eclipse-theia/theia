@@ -116,10 +116,27 @@ describe('ImageMetadataContribution', () => {
             expect(config.containerUser).to.equal('image-user');
         });
 
-        it('should ignore values that are not strings', async () => {
+        it('should ignore values of the wrong type', async () => {
             const config: DevContainerConfiguration = { image: 'test' };
-            await handle(config, '[{"remoteUser":"image-user"},{"remoteUser":42}]');
+            const lines = await handle(config, '[{"remoteUser":"image-user","updateRemoteUserUID":false},{"remoteUser":42,"updateRemoteUserUID":"true"}]');
             expect(config.remoteUser).to.equal('image-user');
+            expect(config.updateRemoteUserUID).to.equal(false);
+            expect(lines).to.include.members([
+                'Ignoring remoteUser 42 from image metadata: expected a string',
+                'Ignoring updateRemoteUserUID "true" from image metadata: expected a boolean'
+            ]);
+        });
+
+        it('should keep a true value of the configuration', async () => {
+            const config: DevContainerConfiguration = { image: 'test', updateRemoteUserUID: true };
+            await handle(config, '[{"updateRemoteUserUID":false}]');
+            expect(config.updateRemoteUserUID).to.equal(true);
+        });
+
+        it('should keep a false value of the configuration', async () => {
+            const config: DevContainerConfiguration = { image: 'test', updateRemoteUserUID: false };
+            await handle(config, '[{"updateRemoteUserUID":true}]');
+            expect(config.updateRemoteUserUID).to.equal(false);
         });
     });
 
