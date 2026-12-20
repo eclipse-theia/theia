@@ -89,8 +89,7 @@ export class CopilotSdkLoader {
     }
 
     protected async doLoad(cli: string): Promise<CopilotSdkApi> {
-        const shipped = join(dirname(cli), 'copilot-sdk', 'index.js');
-        const candidate = await this.importShipped(shipped) ?? await this.importUnpacked(cli) ?? this.tryImportInstalled();
+        const candidate = await this.importShippedNextToCli(cli) ?? await this.importUnpacked(cli) ?? this.tryImportInstalled();
         const api = this.toApi(candidate);
         if (!api && candidate !== undefined) {
             // An SDK was found, but it does not provide what this integration uses.
@@ -104,6 +103,25 @@ export class CopilotSdkLoader {
                 + 'searched. Check that the CLI runs, for example with `copilot --version`, or reinstall it with `npm install -g @github/copilot`.', cli));
         }
         return api;
+    }
+
+    /**
+     * Imports the copy of the SDK that ships next to the executable, looked for both in the directory
+     * the CLI was found in and in the one it leads to when what was found is a link.
+     */
+    protected async importShippedNextToCli(cli: string): Promise<unknown | undefined> {
+        const directories = [dirname(cli)];
+        const target = dirname(await fs.realpath(cli).catch(() => cli));
+        if (!directories.includes(target)) {
+            directories.push(target);
+        }
+        for (const directory of directories) {
+            const loaded = await this.importShipped(join(directory, 'copilot-sdk', 'index.js'));
+            if (loaded !== undefined) {
+                return loaded;
+            }
+        }
+        return undefined;
     }
 
     /**
