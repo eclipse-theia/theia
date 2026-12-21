@@ -484,4 +484,49 @@ describe('Type converters:', () => {
             assert.strictEqual(Converter.convertCode({ value: 'string', target: uri }), 'string');
         });
     });
+
+    describe('hierarchy items:', () => {
+        const uri = types.URI.parse('file:///foo.ts');
+        const fullRange: model.Range = { startLineNumber: 3, startColumn: 1, endLineNumber: 12, endColumn: 2 };
+        const identifierRange: model.Range = { startLineNumber: 3, startColumn: 7, endLineNumber: 3, endColumn: 10 };
+
+        it('should keep the ranges of a type hierarchy item apart', () => {
+            const item = Converter.toTypeHierarchyItem({
+                kind: model.SymbolKind.Class,
+                name: 'Foo',
+                uri,
+                range: fullRange,
+                selectionRange: identifierRange
+            });
+
+            assert.deepStrictEqual(item.range, Converter.toRange(fullRange));
+            assert.deepStrictEqual(item.selectionRange, Converter.toRange(identifierRange));
+        });
+
+        it('should round-trip the ranges of a type hierarchy item', () => {
+            const item = Converter.fromTypeHierarchyItem(Converter.toTypeHierarchyItem({
+                kind: model.SymbolKind.Class,
+                name: 'Foo',
+                uri,
+                range: fullRange,
+                selectionRange: identifierRange
+            }));
+
+            assert.deepStrictEqual(item.range, fullRange);
+            assert.deepStrictEqual(item.selectionRange, identifierRange);
+        });
+
+        it('should keep the ranges of a call hierarchy item apart', () => {
+            const item = Converter.toCallHierarchyItem({
+                kind: model.SymbolKind.Function,
+                name: 'foo',
+                uri,
+                range: fullRange,
+                selectionRange: identifierRange
+            });
+
+            assert.deepStrictEqual(item.range, Converter.toRange(fullRange));
+            assert.deepStrictEqual(item.selectionRange, Converter.toRange(identifierRange));
+        });
+    });
 });

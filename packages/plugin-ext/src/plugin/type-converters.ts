@@ -907,8 +907,8 @@ export function toTypeHierarchyItem(value: model.TypeHierarchyItem): types.TypeH
         value.name,
         value.detail ? value.detail : '',
         URI.revive(value.uri),
-        toRange(value.selectionRange),
         toRange(value.range),
+        toRange(value.selectionRange),
     );
     item.tags = value.tags;
     item._itemId = value._itemId;
