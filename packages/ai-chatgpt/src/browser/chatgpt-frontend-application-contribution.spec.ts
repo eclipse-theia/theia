@@ -37,6 +37,8 @@ import { ChatGptCommands } from './chatgpt-command-contribution.js';
 disableJSDOM();
 
 class FakeManager implements ChatGptLanguageModelsManager {
+    readonly opened = new Emitter<void>();
+    readonly onDidOpenConnection = this.opened.event;
     readonly modes: ChatGptAuthenticationMode[] = [];
     onModeChanged: () => void = () => undefined;
     async setAuthenticationMode(mode: ChatGptAuthenticationMode): Promise<void> {
@@ -165,6 +167,29 @@ describe('ChatGptFrontendApplicationContribution', () => {
         setAuthState({ isAuthenticated: true });
         await flush();
         expect(registeredIds(manager.created[1])).to.deep.equal(['chatgpt/gpt-5.5']);
+    });
+
+    it('restores the current mode, proxy and models on each backend reconnect without a frontend reload', async () => {
+        preferences.values.set('http.proxy', 'http://proxy.example.com:3128');
+        manager.available = ['gpt-5.5'];
+        await start();
+        expect(manager.modes).to.deep.equal(['codex']);
+
+        for (const mode of ['codex', 'oss'] as const) {
+            if (mode === 'oss') {
+                preferences.set(CHATGPT_AUTHENTICATION_MODE_PREF, mode);
+                setAuthState({ isAuthenticated: true });
+                await flush();
+            }
+            const previousModes = manager.modes.length;
+            manager.created.length = 0;
+            manager.proxyUrl = undefined;
+            manager.opened.fire();
+            await flush();
+            expect(manager.modes.slice(previousModes)).to.deep.equal([mode]);
+            expect(manager.proxyUrl).to.equal('http://proxy.example.com:3128');
+            expect(manager.created.map(registeredIds)).to.deep.equal([['chatgpt/gpt-5.5']]);
+        }
     });
 
     it('changes backend modes immediately even while an older discovery is pending', async () => {

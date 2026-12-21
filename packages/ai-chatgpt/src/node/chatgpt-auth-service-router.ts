@@ -69,12 +69,15 @@ export class ChatGptAuthServiceRouter implements ChatGptBackendAuthService {
             throw new Error('Unknown ChatGPT authentication mode.');
         }
         const previous = this.mode;
+        if (previous === mode) {
+            return this.pendingSignOuts.size ? this.finishSignOuts() : this.transition;
+        }
         this.mode = mode;
         this.suspendInactiveSession();
         const transition = this.finishSignOuts();
         if (previous === undefined) {
             this.modeSelected.resolve();
-        } else if (previous !== mode) {
+        } else {
             ++this.generation;
             this.emitter.fire({ isAuthenticated: false });
         }

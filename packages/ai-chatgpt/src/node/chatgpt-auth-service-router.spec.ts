@@ -183,10 +183,13 @@ describe('ChatGPT authentication modes', () => {
             expect(read.called).to.equal(false);
 
             await router.setAuthenticationMode(mode);
-            const state = await commands;
-            expect(state).to.include({ isAuthenticated: true, canUseChatGptPlan: true });
-            expect(await statusBar).to.deep.equal(state);
+            const commandState = await commands;
+            expect(commandState).to.include({ isAuthenticated: true, canUseChatGptPlan: true });
+            expect(await statusBar).to.deep.equal(commandState);
+            read.resetHistory();
+            writeFile.resetHistory();
             await router.setAuthenticationMode(mode);
+            expect(read.called || writeFile.called).to.equal(false);
             expect(await router.getCredentials()).to.include({ authenticationMode: mode });
             expect(events).to.deep.equal([]);
             expect(fetchStub.called).to.equal(false);
@@ -454,6 +457,14 @@ describe('ChatGPT authentication modes', () => {
             expect(await router.getCredentials()).to.equal(undefined);
         });
     }
+
+    it('retries a failed inactive logout when the same mode is selected again', async () => {
+        secrets.set(CODEX_FILE, codexSession());
+        writeFile.onFirstCall().rejects(new Error('local persistence failure'));
+        await rejects(router.setAuthenticationMode('oss'));
+        await router.setAuthenticationMode('oss');
+        expect(JSON.parse(secrets.get(CODEX_FILE)!)).to.deep.equal({ version: 1 });
+    });
 
     it('retries a failed previous-mode logout even when changing modes again', async () => {
         secrets.set(CODEX_FILE, codexSession());
