@@ -47,6 +47,18 @@ Split this file into `ISSUES.md` and `LOG.md` next to it once a section gets too
 
 ## Known issues
 
+### `node-gyp@13.2.0` fails extracting Node headers when an unscoped or `lerna`-scoped `tar` 7.x override is present
+
+`node-gyp@13.2.0` moved to `tar@^8.0.2` and passes `input` (async iterator) to `tar.extract()` instead of piping to a stream. An unscoped `"tar": "^7.x"` override downgrades `node-gyp@13`'s `tar` to 7.x and fails with `There was a fatal problem while downloading/extracting the tarball`. A parent-scoped `"lerna": { "tar": "^7.x" }` override has the same effect because `lerna` transitively depends on `@npmcli/run-script` → `node-gyp@^13.0.0` → `tar@^8.0.2`, and npm cascades parent-scoped overrides across the entire `lerna` subtree. Remove the unscoped `tar` override and scope it strictly to `"scanoss": { "tar": "^7.5.24" }` (`scanoss` does not depend on `node-gyp` or `tar@8`), so `node-gyp@13` resolves `tar@8` (`node_modules/node-gyp/node_modules/tar`) while `scanoss` moves off `7.5.7`. (after 1.78.0)
+
+### Scoped `lerna.minimatch` cascades across majors into `@npmcli/arborist`
+
+npm applies a parent-scoped override (`"lerna": { "minimatch": "^11.0.20" }`) to the entire subtree beneath `lerna`, including `@npmcli/arborist` (which declares `minimatch@^10.0.3`). To patch only `lerna`/`nx`/`@nx/devkit`'s pinned `11.0.8` without crossing a major in `@npmcli/arborist`, use an exact-spec override (`"minimatch@11.0.8": "^11.0.20"`). (after 1.78.0)
+
+### Unscoped `js-yaml` `^4.x` override makes `mocha@12` invalid
+
+`mocha@12` declares `js-yaml@^5.0.0`, so an unscoped `"js-yaml": "^4.3.1"` override causes `npm ls js-yaml` to report `mocha/node_modules/js-yaml@5.x` as `invalid`. Scope the override to `"@istanbuljs/load-nyc-config": { "js-yaml": "^4.3.3" }` (the only remaining `js-yaml@3` consumer). (after 1.78.0)
+
 ### `npm ci` fails on Alpine / macOS / Windows CI after regenerating the lockfile
 
 npm 10 (Node 22) pruned platform-specific optional deps (`@esbuild/*`, `@nx/nx-*`, `@parcel/watcher-*`) and `libc` fields for other platforms. Regenerate with the npm bundled with Node 24+; `verify-lockfile-platforms.js` catches missing `libc` fields. (#17741, 5ef180bee, 75c28f857)
@@ -141,6 +153,7 @@ Newest first. One entry per merged update and target branch.
 
 | Date | Branch | From → To | PR | Notes |
 | --- | --- | --- | --- | --- |
+| 2026-12-21 | master | after 1.78.0 | TBD | Ranges aligned (incl. nested `undici` `^7.30.5` in `@theia/request` and `@theia/ai-core`); `opfs-worker` `2.3.1` → `2.4.0` (`@theia/filesystem`), `unzipper` `^0.9.15` → `^0.12.5` (`@theia/ffmpeg`); removed obsolete `dompurify` override; scoped `js-yaml` override to `@istanbuljs/load-nyc-config` (fixes `mocha@12` invalid edge); scoped `tar` override to `scanoss` (`^7.5.24`, lets `node-gyp@13.2.0` use `tar@8`); added `minimatch@11.0.8` → `^11.0.20` and scoped overrides for `open-collaboration-protocol` (`semver`) and `lerna` (`npm-packlist`, `semver`); `@types/vscode` held in sample plugins; reduces npm audit from 33 to 17 (0 critical). |
 | 2026-11-26 | master | major upgrades after 1.77.0 | #18418 | Lerna 10 (drops `lerna`/`nx` overrides), ESLint 10 flat config (`eslint-plugin-import-x`, drops `xss.eslintrc.json`/`eslint-plugin-react`/`eslint-plugin-no-unsanitized`), Sinon 22, Mocha 12, Chai 6 (drops `chai-string`/`chai-spies`), jsdom 31, unused `http(s)-proxy-agent` removed, ESM-only runtime/dev deps (`uuid` 14, `cookie` 2, `p-debounce` 6, `filenamify` 7, `valid-filename` 5, `trash` 10, `mime` 4, `archiver` 8, `string-argv` 0.4, `fix-path` 5, `mermaid` 12, `electron-store` 12, `yargs` 18, `chalk` 6, `log-update` 8, `escape-string-regexp` 5, `write-json-file` 7), `@theia/re-exports` ESM stub support, and Express 5 (`body-parser` 2, drops `express.qs` override). Excluded: TypeScript 7, InversifyJS 8. |
 | 2026-11-17 | master | after 1.77.0 | #18420 | Ranges aligned; puppeteer 25.17.0, minimatch 11, rimraf 6, zod floor 4.6.7 (drops zod 3); override `follow-redirects` (nx); `jsondiffpatch` override removed; `@types/vscode` held in sample plugins. Clean regen needed `node_modules` removed. Held back: `@vscode/proxy-agent`, `diff`, `mermaid` 12, lerna 10, TypeScript 7. |
 | 2026-10-12 | master | after 1.76.0 | #18149 | Ranges aligned (incl. `@playwright/test` 1.63.0), `simple-git` 4.0.2 in ai-ide, scoped overrides for `axios` (nx) and `basic-ftp`, full regen so `uuid`/`@tootallnate/once` overrides apply. |

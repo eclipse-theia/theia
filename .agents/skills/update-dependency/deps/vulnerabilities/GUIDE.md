@@ -56,11 +56,15 @@ Advisories of published npm packages are public; the last PRs name them like thi
 
 ### `opfs-worker` stays flagged after overriding `minimatch`
 
-`opfs-worker` bundles `minimatch` into its `dist` (the import is only visible in the source maps); its declared `minimatch` dependency does not affect the shipped code, so an override changes nothing. Every release is in the range (checked with 2.3.1); wait for an upstream release built against minimatch 11. (after 1.77.0)
+`opfs-worker` bundles `minimatch` into its `dist` (the import is only visible in the source maps); its declared `minimatch` dependency does not affect the shipped code, so an override changes nothing. Resolved in `opfs-worker@2.4.0` (built against `minimatch@^11.0.9`). (after 1.77.0; resolved after 1.78.0)
+
+### `tar@7` consumers cannot be overridden to `tar@8`
+
+`tar@8` replaced the Writable stream return of `tar.extract()` with an async function accepting `input`, so `tar@7` consumers (`scanoss`, `lerna`, `pacote`, `node-gyp@12` under `@electron/rebuild`) break on `tar@8`. Conversely, an unscoped or `lerna`-scoped `tar@7` override breaks `node-gyp@13.2.0` (which requires `tar@^8.0.2`, and is also pulled transitively by `lerna` via `@npmcli/run-script`). Scope the override to `"scanoss": { "tar": "^7.5.24" }` to eliminate critical `<7.5.8` advisories while letting `node-gyp@13` resolve `tar@8` (`lerna`'s `7.5.22` is already above `<7.5.8` and `7.5.24` remains high under `<8.0.0`/`<=8.0.1`), and leave the remaining `tar@7` high advisories to upstream `tar@8` adoption. (after 1.78.0)
 
 ### The lerna `@npmcli/*` chain has no fixed release
 
-Lerna 10 (with `nx` 24) resolves the `nx` overrides (`axios`, `brace-expansion`, `follow-redirects`, `smol-toml`) and the `pacote` override, but `@npmcli/arborist` / `npm-packlist` pulled by lerna still depend on older `minimatch` versions. `npm audit` suggests downgrading lerna; ignore it. (updated with Lerna 10)
+Lerna 10 (with `nx` 24) resolves the `nx` overrides (`axios`, `brace-expansion`, `follow-redirects`, `smol-toml`) and the `pacote` override, and overriding `lerna`'s `npm-packlist` to `^11.3.2` moves it onto `glob@14`/`minimatch@11`, but `@npmcli/arborist` pulled by lerna still depends on `minimatch@10`. `npm audit` suggests downgrading lerna; ignore it. (updated after 1.78.0)
 
 ### Overriding nested `minimatch` 9/10 to 11 breaks nx and typedoc
 
@@ -84,6 +88,7 @@ Newest first. One entry per run. Record what is left open (severity and package)
 
 | Date | Branch | Left open | PR | Notes |
 | --- | --- | --- | --- | --- |
+| 2026-12-21 | master | high: `tar` in `scanoss` and `lerna`; moderate: `minimatch`/`glob` in tooling (`@npmcli/arborist`/lerna, `archiver`/`readdir-glob`, `mocha`/`electron-mocha`, `nyc`/`test-exclude`, `typedoc`, `temp`/`rimraf`), `stream-json` (`scanoss`); low: `diff`; no critical | TBD | Range alignment cleared `cross-spawn` (critical), `dompurify`, `ws`/`engine.io`/`engine.io-client`/`socket.io-adapter`; bumped `opfs-worker` to `2.4.0` and `unzipper` to `^0.12.5`; added exact-spec `minimatch@11.0.8` → `^11.0.20`, plus scoped overrides for `scanoss` (`tar` `^7.5.24`), `open-collaboration-protocol` (`semver`), `lerna` (`npm-packlist`, `semver`), and `@istanbuljs/load-nyc-config` (`js-yaml`); removed obsolete `dompurify` override; clean regen re-applied `@tootallnate/once`. |
 | 2026-11-26 | master | moderate: `minimatch`/`glob` in tooling (`@npmcli/arborist`/`npm-packlist`/lerna, mocha/electron-mocha, nyc/`test-exclude`, typedoc, `readdir-glob`/`archiver`), `opfs-worker` (bundled), `stream-json` (scanoss); low: `diff`; no critical or high | #18418 | Lerna 10 (`nx` 24) dropped the `nx` `minimatch` chain and `lerna`/`nx` overrides; Mermaid 12 dropped `katex` low advisories; Express 5 dropped `overrides.express.qs`. |
 | 2026-11-17 | master | moderate: `minimatch`/`glob` in tooling (lerna/nx, mocha, nyc, typedoc), `opfs-worker` (bundled), `stream-json` (scanoss); low: `diff`, `katex` (mermaid 11); no critical or high | #18420 | Range alignment; puppeteer 25.17.0 (zod 4 for chromium-bidi), minimatch 11 in our packages, rimraf 6, override `follow-redirects` (nx); `jsondiffpatch` override removed; `decompress` gone since #18207. |
 | 2026-10-12 | master | critical: `decompress` | #18149 | Overrides `axios` (nx), `basic-ftp`. |

@@ -60,7 +60,7 @@
     "semver": "^7.8.6",
     "tslib": "^2.9.1",
     "vhost": "^3.0.2",
-    "vscode-textmate": "^9.3.2"
+    "vscode-textmate": "^9.4.1"
   },
   "publishConfig": {
     "access": "public"

@@ -56,10 +56,10 @@
     "puppeteer": "25.17.0",
     "puppeteer-core": "25.17.0",
     "puppeteer-to-istanbul": "1.4.0",
-    "tar-stream": "^3.2.2",
+    "tar-stream": "^3.3.0",
     "temp": "^0.9.4",
     "tslib": "^2.9.1",
-    "yargs": "^18.2.0",
+    "yargs": "^18.2.1",
     "yauzl": "^3.4.0"
   },
   "devDependencies": {

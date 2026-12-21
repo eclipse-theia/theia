@@ -4,7 +4,7 @@
   "description": "Theia - Hugging Face Integration",
   "type": "module",
   "dependencies": {
-    "@huggingface/inference": "^4.13.33",
+    "@huggingface/inference": "^4.14.3",
     "@theia/ai-core": "1.78.0",
     "@theia/core": "1.78.0",
     "tslib": "^2.9.1"

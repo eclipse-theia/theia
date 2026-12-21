@@ -8,7 +8,7 @@
     "@theia/core": "1.78.0",
     "@theia/filesystem": "1.78.0",
     "@theia/workspace": "1.78.0",
-    "openai": "^7.57.0",
+    "openai": "^7.80.0",
     "tslib": "^2.9.1"
   },
   "publishConfig": {

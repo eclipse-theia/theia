@@ -14,7 +14,7 @@
     "@theia/monaco-editor-core": "1.144.1",
     "@theia/preferences": "1.78.0",
     "@theia/workspace": "1.78.0",
-    "mermaid": "^12.3.0",
+    "mermaid": "^12.4.1",
     "tslib": "^2.9.1"
   },
   "publishConfig": {
