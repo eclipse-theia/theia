@@ -19,7 +19,7 @@ import { Container, injectable } from '@theia/core/shared/inversify';
 import { ILogger } from '@theia/core';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import {
-    ANTHROPIC_RESULT_BLOCK_DATA_KEY, AnthropicModel, AnthropicModelParams, DEFAULT_MAX_TOKENS, addCacheControlToLastMessage,
+    ANTHROPIC_MESSAGE_ID_DATA_KEY, ANTHROPIC_RESULT_BLOCK_DATA_KEY, AnthropicModel, AnthropicModelParams, DEFAULT_MAX_TOKENS, addCacheControlToLastMessage,
     createAnthropicClient, mergeConsecutiveSameRoleMessages, transformToAnthropicParams
 } from './anthropic-language-model.js';
 import {
@@ -360,6 +360,73 @@ describe('AnthropicModel', () => {
         });
     });
 
+    describe('transformToAnthropicParams parallel tool calls', () => {
+        function toolCall(id: string, messageId?: string): LanguageModelMessage[] {
+            return [
+                { actor: 'ai', type: 'tool_use', id, name: 'tool', input: {}, data: messageId ? { [ANTHROPIC_MESSAGE_ID_DATA_KEY]: messageId } : undefined },
+                { actor: 'user', type: 'tool_result', tool_use_id: id, name: 'tool', content: `result ${id}` }
+            ];
+        }
+
+        it('replays parallel tool calls as the tool loop sent them: all tool_use blocks, then all tool_result blocks', () => {
+            const messages: LanguageModelMessage[] = [
+                { actor: 'user', type: 'text', text: 'question' },
+                { actor: 'ai', type: 'thinking', thinking: 'plan', signature: 'signature1' },
+                ...toolCall('a', 'msg_1'),
+                ...toolCall('b', 'msg_1'),
+                { actor: 'ai', type: 'thinking', thinking: 'next', signature: 'signature2' },
+                ...toolCall('c', 'msg_2'),
+                { actor: 'ai', type: 'text', text: 'answer' }
+            ];
+
+            const { messages: result } = transformToAnthropicParams(messages, false);
+
+            expect(result.map(message => ({
+                role: message.role,
+                blocks: (message.content as Anthropic.Messages.ContentBlockParam[]).map(block => block.type)
+            }))).to.deep.equal([
+                { role: 'user', blocks: ['text'] },
+                { role: 'assistant', blocks: ['thinking', 'tool_use', 'tool_use'] },
+                { role: 'user', blocks: ['tool_result', 'tool_result'] },
+                { role: 'assistant', blocks: ['thinking', 'tool_use'] },
+                { role: 'user', blocks: ['tool_result'] },
+                { role: 'assistant', blocks: ['text'] }
+            ]);
+        });
+
+        function blockIds(result: MessageParam[]): string[][] {
+            return result.map(message => (message.content as Anthropic.Messages.ContentBlockParam[])
+                .map(block => block.type === 'tool_use' ? block.id : block.type === 'tool_result' ? block.tool_use_id : block.type));
+        }
+
+        it('keeps back-to-back tool rounds apart when the tool calls record the response they came from', () => {
+            const messages: LanguageModelMessage[] = [
+                { actor: 'user', type: 'text', text: 'question' },
+                ...toolCall('a', 'msg_1'),
+                ...toolCall('b', 'msg_1'),
+                ...toolCall('c', 'msg_2'),
+                { actor: 'ai', type: 'text', text: 'answer' }
+            ];
+
+            const { messages: result } = transformToAnthropicParams(messages, false);
+
+            expect(blockIds(result)).to.deep.equal([['text'], ['a', 'b'], ['a', 'b'], ['c'], ['c'], ['text']]);
+        });
+
+        it('keeps the stored order of tool calls without a response id, as in sessions saved before it was recorded', () => {
+            const messages: LanguageModelMessage[] = [
+                { actor: 'user', type: 'text', text: 'question' },
+                ...toolCall('a'),
+                ...toolCall('b'),
+                { actor: 'ai', type: 'text', text: 'answer' }
+            ];
+
+            const { messages: result } = transformToAnthropicParams(messages, false);
+
+            expect(blockIds(result)).to.deep.equal([['text'], ['a'], ['a'], ['b'], ['b'], ['text']]);
+        });
+    });
+
     describe('transformToAnthropicParams thinking blocks', () => {
         function thinkingMessage(thinking: string, signature: string): LanguageModelMessage {
             return { actor: 'ai', type: 'thinking', thinking, signature };
@@ -553,6 +620,26 @@ describe('AnthropicModel', () => {
             // The rest of the streamed assistant turn and the tool result still replay.
             expect(blocks.some(block => block.type === 'tool_use' && block.id === 'call_1')).to.be.true;
             expect(blocks.some(block => block.type === 'tool_result' && block.tool_use_id === 'call_1')).to.be.true;
+        });
+
+        it('records the id of the response that requested a tool call', async () => {
+            const events = toolLoopEvents({ type: 'thinking', thinking: 'some reasoning', signature: 'sig' });
+            (events[0] as { message: { id?: string } }).message.id = 'msg_1';
+            const model = createToolLoopModel(events, []);
+            const response = await model.request({
+                messages: [{ actor: 'user', type: 'text', text: 'do something' }],
+                tools: [{ id: 'myTool', name: 'myTool', parameters: { type: 'object', properties: {} }, handler: async () => 'ok' }],
+                agentId: 'test', sessionId: 'session', requestId: 'req'
+            });
+            const parts: LanguageModelStreamResponsePart[] = [];
+            if ('stream' in response) {
+                for await (const part of response.stream) {
+                    parts.push(part);
+                }
+            }
+
+            const started = parts.flatMap(part => 'tool_calls' in part ? part.tool_calls : []).find(call => call.id === 'call_1' && call.data);
+            expect(started?.data).to.deep.equal({ [ANTHROPIC_MESSAGE_ID_DATA_KEY]: 'msg_1' });
         });
 
         it('replays a valid thinking block unchanged in the tool loop follow-up request', async () => {
@@ -1394,6 +1481,130 @@ describe('AnthropicModel', () => {
                 expect(beta.context_management).to.equal(undefined);
             });
         });
+    });
+
+    describe('thinking prefix mismatch retry', () => {
+        const PREFIX_MISMATCH_MESSAGE = '400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.';
+
+        function apiError(message: string): Error {
+            return Object.assign(new Error(message), { status: 400 });
+        }
+
+        function stream(events: object[], error?: Error): AsyncGenerator<object> {
+            async function* iterate(): AsyncGenerator<object> {
+                if (error) {
+                    throw error;
+                }
+                for (const event of events) {
+                    yield event;
+                }
+            }
+            const iter = iterate();
+            (iter as unknown as Record<string, unknown>).on = () => { /* no-op */ };
+            (iter as unknown as Record<string, unknown>).abort = () => { /* no-op */ };
+            return iter;
+        }
+
+        const answer = [
+            { type: 'message_start', message: { role: 'assistant', content: [], usage: { input_tokens: 10, output_tokens: 0 } } },
+            { type: 'content_block_start', index: 0, content_block: { type: 'text', text: 'answer' } },
+            { type: 'content_block_stop', index: 0 },
+            { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } },
+            { type: 'message_stop' }
+        ];
+
+        /** The first request is rejected with the given error, every later one is answered. */
+        function createModel(error: Error, stableParams: Anthropic.MessageCreateParams[], betaParams: object[]): AnthropicModel {
+            let call = 0;
+            const ModelClass = injectable()(class extends AnthropicModel {
+                protected override initializeAnthropic(): Anthropic {
+                    return {
+                        baseURL: 'https://api.anthropic.com',
+                        messages: {
+                            stream: (params: Anthropic.MessageCreateParams) => {
+                                stableParams.push(params);
+                                return call++ === 0 ? stream([], error) : stream(answer);
+                            }
+                        },
+                        beta: { messages: { stream: (params: object) => { betaParams.push(params); return stream(answer); } } }
+                    } as unknown as Anthropic;
+                }
+            });
+            return buildModel(ModelClass, {
+                id: 'test-id', model: 'claude-fable-5-2', status: { status: 'ready' }, enableStreaming: true, useCaching: false,
+                apiKey: () => 'test-key', url: undefined, reasoningApi: 'effort',
+                reasoningSupport: { supportedLevels: ['off', 'low', 'medium', 'high', 'auto'], defaultLevel: 'auto' }
+            });
+        }
+
+        async function send(model: AnthropicModel, reasoning: ReasoningLevel): Promise<LanguageModelStreamResponsePart[]> {
+            const response = await model.request({
+                messages: [
+                    { actor: 'user', type: 'text', text: 'first question' },
+                    { actor: 'ai', type: 'thinking', thinking: 'reasoning', signature: 'sig' },
+                    { actor: 'ai', type: 'text', text: 'first answer' },
+                    { actor: 'user', type: 'text', text: 'next question' }
+                ],
+                reasoning: { level: reasoning },
+                agentId: 'test', sessionId: 'session', requestId: 'req'
+            });
+            const parts: LanguageModelStreamResponsePart[] = [];
+            if ('stream' in response) {
+                for await (const part of response.stream) {
+                    parts.push(part);
+                }
+            }
+            return parts;
+        }
+
+        it('retries once and lets the API drop the thinking blocks that no longer match', async () => {
+            const stableParams: Anthropic.MessageCreateParams[] = [];
+            const betaParams: Record<string, unknown>[] = [];
+            const parts = await send(createModel(apiError(PREFIX_MISMATCH_MESSAGE), stableParams, betaParams), 'high');
+
+            expect(stableParams).to.have.lengthOf(1);
+            expect(betaParams).to.have.lengthOf(1);
+            expect(betaParams[0].betas).to.deep.equal(['thinking-binding-controls-2026-08-01']);
+            expect(betaParams[0].thinking).to.deep.equal({
+                type: 'adaptive', display: 'summarized', block_binding: { prefix_mismatch_behavior: 'drop_block' }
+            });
+            expect(parts.some(part => 'content' in part && part.content === 'answer')).to.be.true;
+        });
+
+        it('retries once without the thinking of earlier turns when no thinking setting is sent', async () => {
+            // Models such as Fable 5.2 think by default, so the history holds thinking blocks even with reasoning off.
+            const stableParams: Anthropic.MessageCreateParams[] = [];
+            const betaParams: object[] = [];
+            const parts = await send(createModel(apiError(PREFIX_MISMATCH_MESSAGE), stableParams, betaParams), 'off');
+
+            expect(stableParams).to.have.lengthOf(2);
+            expect(betaParams).to.be.empty;
+            expect(stableParams[0].messages[1].content).to.deep.include({ type: 'thinking', thinking: 'reasoning', signature: 'sig' });
+            expect(stableParams[1].messages.map(message => message.role)).to.deep.equal(['user', 'assistant', 'user']);
+            expect(stableParams[1].messages[1].content).to.deep.equal([{ type: 'text', text: 'first answer' }]);
+            expect(stableParams[1].thinking).to.equal(undefined);
+            expect(parts.some(part => 'content' in part && part.content === 'answer')).to.be.true;
+        });
+
+        it('does not retry other errors', async () => {
+            const stableParams: Anthropic.MessageCreateParams[] = [];
+            const betaParams: object[] = [];
+            const model = createModel(apiError('400 messages.1: some other problem'), stableParams, betaParams);
+
+            await expectRejection(send(model, 'high'), 'some other problem');
+            expect(stableParams).to.have.lengthOf(1);
+            expect(betaParams).to.be.empty;
+        });
+
+        async function expectRejection(promise: Promise<unknown>, message: string): Promise<void> {
+            try {
+                await promise;
+            } catch (error) {
+                expect((error as Error).message).to.contain(message);
+                return;
+            }
+            expect.fail('expected the request to fail');
+        }
     });
 });
 
