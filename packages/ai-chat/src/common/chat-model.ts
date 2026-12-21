@@ -2861,14 +2861,8 @@ export class ToolCallChatResponseContentImpl implements ToolCallChatResponseCont
     }
 
     toLanguageModelMessage(): [ToolUseMessage, ToolResultMessage] {
-        // Format denial results as a human-readable message for the LLM
-        let content = this.result;
-        if (ToolCallChatResponseContent.isDenialResult(this.result)) {
-            content = this.result.reason
-                ? `The user denied the tool with reason: ${this.result.reason}.`
-                : 'The user denied the tool.';
-        }
-
+        // Replay the result exactly as the tool loop sent it, denials included. Rewriting it here would change
+        // an earlier turn, and providers such as Anthropic reject the thinking blocks that followed it.
         return [{
             actor: 'ai',
             type: 'tool_use',
@@ -2880,7 +2874,7 @@ export class ToolCallChatResponseContentImpl implements ToolCallChatResponseCont
             actor: 'user',
             type: 'tool_result',
             tool_use_id: this.id ?? '',
-            content,
+            content: this.result,
             name: this.name ?? ''
         }];
     }
