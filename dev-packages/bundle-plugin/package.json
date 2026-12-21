@@ -1,6 +1,6 @@
 {
   "name": "@theia/bundle-plugin",
-  "version": "1.78.0",
+  "version": "1.78.1",
   "description": "Contains bundler plugins for Theia.",
   "publishConfig": {
     "access": "public"

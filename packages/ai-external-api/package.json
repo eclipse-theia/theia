@@ -1,13 +1,13 @@
 {
   "name": "@theia/ai-external-api",
-  "version": "1.78.0",
+  "version": "1.78.1",
   "description": "Theia - AI External API",
   "type": "module",
   "dependencies": {
-    "@theia/ai-chat": "1.78.0",
-    "@theia/core": "1.78.0",
-    "@theia/external-api": "1.78.0",
-    "@theia/workspace": "1.78.0",
+    "@theia/ai-chat": "1.78.1",
+    "@theia/core": "1.78.1",
+    "@theia/external-api": "1.78.1",
+    "@theia/workspace": "1.78.1",
     "tslib": "^2.9.1"
   },
   "publishConfig": {
@@ -56,7 +56,7 @@
     "watch": "theiaext watch"
   },
   "devDependencies": {
-    "@theia/ext-scripts": "1.78.0"
+    "@theia/ext-scripts": "1.78.1"
   },
   "nyc": {
     "extends": "../../configs/nyc.json"
