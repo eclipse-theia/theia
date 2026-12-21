@@ -122,7 +122,8 @@ describe('CachedElectronKeyboardLayoutProvider', () => {
     for (const [description, cached] of [
         ['a string', 'com.apple.keylayout.US'],
         ['an object without a mapping', { info: us.info }],
-        ['an object without layout information', { mapping: us.mapping }]
+        ['an object without layout information', { mapping: us.mapping }],
+        ['a layout with a key that has no mapping', { info: us.info, mapping: JSON.parse('{ "KeyA": null }') }]
     ]) {
         it(`waits for the backend and caches its layout when the cached one is ${description}`, async () => {
             const provider = new TestProvider(cached);

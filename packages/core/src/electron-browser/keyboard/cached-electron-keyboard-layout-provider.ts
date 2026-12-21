@@ -91,7 +91,8 @@ export class CachedElectronKeyboardLayoutProvider implements KeyboardLayoutProvi
     }
 
     protected isNativeLayout(value: unknown): value is NativeKeyboardLayout {
-        return isObject<NativeKeyboardLayout>(value) && isObject(value.info) && isObject(value.mapping);
+        return isObject<NativeKeyboardLayout>(value) && isObject(value.info) && isObject(value.mapping)
+            && Object.values(value.mapping).every(keyMapping => isObject(keyMapping));
     }
 
     protected isSameLayout(a: NativeKeyboardLayout, b: NativeKeyboardLayout): boolean {
