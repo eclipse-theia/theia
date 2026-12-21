@@ -62,6 +62,27 @@ export const ANTHROPIC_MESSAGE_ID_DATA_KEY = 'anthropicMessageId';
 /** Origin of the official Anthropic API, the SDK's default base URL. */
 const ANTHROPIC_API_ORIGIN = 'https://api.anthropic.com';
 
+/** Beta that adds `thinking.block_binding`, see {@link AnthropicModel.applyDropMismatchedThinking}. */
+const THINKING_BINDING_CONTROLS_BETA = 'thinking-binding-controls-2026-08-01';
+
+/**
+ * Whether the API rejected the request because a replayed thinking block no longer matches the content before it,
+ * e.g. because the system prompt, the tools or an earlier message changed since the block was created.
+ */
+const isThinkingPrefixMismatch = (error: unknown): boolean =>
+    error instanceof Error && (error as { status?: unknown }).status === 400 && error.message.includes('bound to a different conversation');
+
+/** Leaves out all thinking blocks, which the API accepts as long as none is left out in between. */
+const removeThinking = (messages: readonly MessageParam[]): MessageParam[] => mergeConsecutiveSameRoleMessages(messages
+    .map(message => ({ ...message, content: Array.isArray(message.content) ? message.content.filter(isNonThinkingParam) : message.content }))
+    .filter(message => !Array.isArray(message.content) || message.content.length > 0));
+
+/** The `thinking.block_binding` setting is only accepted while thinking is on. */
+const canBindThinkingBlocks = (thinking: unknown): boolean => {
+    const type = (thinking as { type?: unknown } | undefined)?.type;
+    return type === 'adaptive' || type === 'enabled';
+};
+
 interface ToolCallback {
     readonly name: string;
     readonly id: string;
@@ -541,6 +562,25 @@ export class AnthropicModel implements LanguageModel {
         return betaParams;
     }
 
+    /**
+     * Lets the API drop replayed thinking blocks that no longer match the content before them, instead of rejecting the request.
+     * The model then continues without that reasoning. Only used to retry a request that was rejected for that reason.
+     */
+    protected applyDropMismatchedThinking<T extends Anthropic.MessageCreateParams>(params: T): T {
+        const betaParams = params as T & { betas?: string[] };
+        betaParams.thinking = {
+            ...params.thinking,
+            block_binding: { prefix_mismatch_behavior: 'drop_block' }
+        } as unknown as Anthropic.ThinkingConfigParam;
+        betaParams.betas = [...(betaParams.betas ?? []), THINKING_BINDING_CONTROLS_BETA];
+        return betaParams;
+    }
+
+    /** Whether the streaming request is retried once without the thinking blocks that no longer match, after this error. */
+    protected willRetryWithoutMismatchedThinking(error: unknown, dropMismatchedThinking: boolean): boolean {
+        return !dropMismatchedThinking && isThinkingPrefixMismatch(error);
+    }
+
     async request(request: UserRequest, cancellationToken?: CancellationToken): Promise<LanguageModelResponse> {
         if (!request.messages?.length) {
             throw new Error('Request must contain at least one message');
@@ -563,13 +603,19 @@ export class AnthropicModel implements LanguageModel {
         anthropic: Anthropic,
         request: UserRequest,
         cancellationToken?: CancellationToken,
-        toolMessages?: readonly Anthropic.Messages.MessageParam[]
+        toolMessages?: readonly Anthropic.Messages.MessageParam[],
+        dropMismatchedThinking = false
     ): Promise<LanguageModelStreamResponse> {
         const settings = this.getSettings(request);
         const useCompaction = this.useServerSideCompaction(request);
         const { messages, systemMessage } = transformToAnthropicParams(request.messages, this.useCaching, useCompaction, this.isCustomEndpoint(anthropic));
+        // With thinking on, the API drops the blocks that no longer match (see applyDropMismatchedThinking). Without a thinking setting to carry
+        // that option, e.g. when a model thinks by default, the thinking blocks of earlier turns are left out instead. The thinking of the
+        // current turn's tool loop (toolMessages) was created after that and stays.
+        const canDropMismatchedThinking = canBindThinkingBlocks(settings.thinking);
+        const historyMessages = dropMismatchedThinking && !canDropMismatchedThinking ? removeThinking(messages) : messages;
 
-        let anthropicMessages = [...messages, ...(toolMessages ?? [])];
+        let anthropicMessages = [...historyMessages, ...(toolMessages ?? [])];
 
         if (this.useCaching && anthropicMessages.length) {
             anthropicMessages = addCacheControlToLastMessage(anthropicMessages);
@@ -583,7 +629,7 @@ export class AnthropicModel implements LanguageModel {
                 defer_loading: 'defer_loading' in tool ? tool.defer_loading : undefined
             })));
         }
-        const params: Anthropic.MessageCreateParams = this.applyCompactionParams({
+        let params: Anthropic.MessageCreateParams = this.applyCompactionParams({
             max_tokens: this.maxTokens,
             messages: anthropicMessages,
             tools,
@@ -592,10 +638,14 @@ export class AnthropicModel implements LanguageModel {
             ...(systemMessage && { system: systemMessage }),
             ...settings
         }, request);
+        if (dropMismatchedThinking && canDropMismatchedThinking) {
+            params = this.applyDropMismatchedThinking(params);
+        }
+        const useBeta = useCompaction || (dropMismatchedThinking && canDropMismatchedThinking);
         // The beta message params are a structural superset of the stable ones for the content we build, so the cast at the beta call boundary is safe.
         // The beta stream is likewise structurally compatible with the stable MessageStream: we narrow compaction events via explicit casts in the
         // loop below, and casting the stream here keeps the iterator and lifecycle handling identical on both paths.
-        const stream = useCompaction
+        const stream = useBeta
             ? anthropic.beta.messages.stream(params as unknown as Anthropic.Beta.Messages.MessageCreateParamsStreaming,
                 { maxRetries: this.maxRetries }) as unknown as ReturnType<Anthropic['messages']['stream']>
             : anthropic.messages.stream(params, { maxRetries: this.maxRetries });
@@ -619,6 +669,7 @@ export class AnthropicModel implements LanguageModel {
                 let usageYielded = false;
                 // Accumulator for a streamed compaction block (beta path only): content + opaque encrypted_content across start + deltas.
                 let compaction: { index: number; content: string | null; encrypted_content: string | null } | undefined;
+                let retryWithoutMismatchedThinking = false;
 
                 try {
                     for await (const event of stream) {
@@ -738,6 +789,10 @@ export class AnthropicModel implements LanguageModel {
                             currentMessages.push(event.message);
                             currentMessage = event.message;
                             currentOutputTokens = 0;
+                            const inputTransformations = (event.message as { input_transformations?: unknown[] }).input_transformations;
+                            if (inputTransformations?.length) {
+                                that.logger.info('Anthropic: the API changed the request input:', inputTransformations);
+                            }
                         } else if (event.type === 'message_stop') {
                             if (currentMessage) {
                                 usageYielded = true;
@@ -750,6 +805,15 @@ export class AnthropicModel implements LanguageModel {
                             }
                         }
                     }
+                } catch (error) {
+                    // Replayed thinking blocks are bound to the exact content before them. If that changed, retry once and let the API
+                    // drop the affected blocks, so that the chat can continue. Only possible as long as nothing was streamed yet.
+                    if (!currentMessage && that.willRetryWithoutMismatchedThinking(error, dropMismatchedThinking)) {
+                        that.logger.warn('Anthropic: retrying without the thinking blocks that no longer match the conversation:', (error as Error).message);
+                        retryWithoutMismatchedThinking = true;
+                    } else {
+                        throw error;
+                    }
                 } finally {
                     // Yield partial usage data when stream is aborted before message_stop
                     if (!usageYielded && currentMessage) {
@@ -760,6 +824,13 @@ export class AnthropicModel implements LanguageModel {
                             cache_read_input_tokens: currentMessage.usage.cache_read_input_tokens || undefined,
                         };
                     }
+                }
+                if (retryWithoutMismatchedThinking) {
+                    const retry = await that.handleStreamingRequest(anthropic, request, cancellationToken, toolMessages, true);
+                    for await (const retryEvent of retry.stream) {
+                        yield retryEvent;
+                    }
+                    return;
                 }
                 if (toolCalls.length > 0) {
                     const toolResult = await that.toolCallExecutor.executeToolCalls(
@@ -788,7 +859,8 @@ export class AnthropicModel implements LanguageModel {
                             ...currentMessages.map(m => ({ role: m.role, content: dropUnreplayableThinking(m.content, that.isCustomEndpoint(anthropic)) }))
                                 .filter(m => m.content.length > 0),
                             toolResponseMessage
-                        ]
+                        ],
+                        dropMismatchedThinking
                     );
                     for await (const nestedEvent of result.stream) {
                         yield nestedEvent;
@@ -798,7 +870,10 @@ export class AnthropicModel implements LanguageModel {
         };
 
         stream.on('error', (error: Error) => {
-            this.logger.error('Error in Anthropic streaming:', error);
+            // A mismatch that is retried below is logged as a warning there.
+            if (!this.willRetryWithoutMismatchedThinking(error, dropMismatchedThinking)) {
+                this.logger.error('Error in Anthropic streaming:', error);
+            }
         });
 
         return { stream: asyncIterator };
