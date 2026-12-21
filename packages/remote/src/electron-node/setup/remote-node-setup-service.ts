@@ -29,7 +29,7 @@ import { OS } from '@theia/core';
  *
  * Native dependencies are compiled against this version.
  */
-export const REMOTE_NODE_VERSION = '24.22.3';
+export const REMOTE_NODE_VERSION = '24.24.0';
 
 @injectable()
 export class RemoteNodeSetupService {

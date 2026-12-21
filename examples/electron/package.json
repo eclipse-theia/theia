@@ -127,6 +127,6 @@
   },
   "devDependencies": {
     "@theia/cli": "1.78.0",
-    "electron": "45.4.1"
+    "electron": "45.8.2"
   }
 }
