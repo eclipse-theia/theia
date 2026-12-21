@@ -55,7 +55,7 @@ export class FileReadTrackerImpl implements FileReadTracker {
     /** A file grown past this is not read to compare, so a flagged one stays reported as changed. The read tools hand an agent far less. */
     protected readonly maxComparedFileSize: number = 4 * 1024 * 1024;
 
-    /** Only flags entries; reading and hashing happens in {@link isStale} and {@link getChangedFiles}. */
+    /** Only flags entries; reading and hashing happens when they are checked. */
     @postConstruct()
     protected init(): void {
         this.fileChanges(event => this.handleFileChanges(event));
@@ -97,9 +97,12 @@ export class FileReadTrackerImpl implements FileReadTracker {
         }
         const key = uri.toString();
         const tracked = files.get(key);
-        if (!tracked?.maybeStale) {
+        // An entry whose read is still in flight has nothing to compare against unless a change was signalled during it.
+        if (!tracked || (tracked.seenHash === undefined && !tracked.maybeStale)) {
             return false;
         }
+        // Compared even when nothing flagged it: the file watcher reports a change some time after it happened,
+        // and a write in between would otherwise discard it. This costs one read per guarded write.
         return await this.recheck(files, key, tracked) === 'changed';
     }
 
@@ -145,23 +148,56 @@ export class FileReadTrackerImpl implements FileReadTracker {
         }
     }
 
-    /** Compares a flagged file against what the agent saw, clearing the flag when the contents match again. */
+    /**
+     * Compares a file against what the agent saw, clearing the flag when the contents match again and setting it
+     * when they do not, so that a change found here is reported like one the file watcher signalled.
+     */
     protected async recheck(files: Map<string, TrackedFile>, key: string, tracked: TrackedFile): Promise<'unchanged' | 'changed' | 'gone'> {
+        const uri = new URI(key);
         let current: string;
         try {
-            current = await this.readCurrentContent(new URI(key));
+            await this.syncOpenDocument(uri);
+            current = await this.readCurrentContent(uri);
         } catch (error) {
             if (this.isFileNotFound(error)) {
                 files.delete(key);
                 return 'gone';
             }
-            return 'changed';
+            // Not comparable now, e.g. grown past `maxComparedFileSize` or no longer text: only a signalled change
+            // counts. Re-reading it records the same content again, so otherwise it could never be written again.
+            return tracked.maybeStale ? 'changed' : 'unchanged';
         }
         if (hash(current) === tracked.seenHash) {
             tracked.maybeStale = false;
             return 'unchanged';
         }
+        tracked.maybeStale = true;
         return 'changed';
+    }
+
+    /**
+     * Brings an open document without unsaved changes up to date with the file, which it only follows once the
+     * file watcher reports a change. Otherwise the comparison would see the same outdated text the agent was handed,
+     * and the agent would be handed it again on its next read. A document with unsaved changes is left as it is:
+     * its text is what the agent sees and what a write replaces.
+     *
+     * The file is read here first, and the document synced only when it differs: a file that is no longer text, or
+     * too large, then fails this read instead of making the editor ask whether to open it as text, which an agent
+     * run waits on with nobody there to answer.
+     */
+    protected async syncOpenDocument(uri: URI): Promise<void> {
+        const document = this.monacoWorkspace.getTextDocument(uri.toString());
+        if (!document || document.dirty) {
+            return;
+        }
+        const onDisk = await this.fileService.read(uri, {
+            encoding: document.getEncoding(),
+            acceptTextOnly: true,
+            limits: { size: this.maxComparedFileSize }
+        });
+        if (onDisk.value !== document.getText()) {
+            await document.sync();
+        }
     }
 
     protected isFileNotFound(error: unknown): boolean {
