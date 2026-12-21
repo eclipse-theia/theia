@@ -19,6 +19,11 @@ import { Widget } from './widget.js';
 
 /**
  * A contract for widgets that are extractable to a secondary window.
+ *
+ * Extractable widgets should implement `onActivateRequest` and ensure that a DOM element
+ * within the widget accepts focus. Failing to do so may cause keybinding issues when
+ * switching between windows. See `SampleExtractableView` in `examples/api-samples`
+ * for a reference implementation.
  */
 export interface ExtractableWidget extends Widget {
     /** Set to `true` to mark the widget to be extractable. */

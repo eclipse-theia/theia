@@ -42,6 +42,7 @@ import { Deferred } from '../../common/promise-util.js';
 import { SaveableService } from '../saveable-service.js';
 import { nls } from '../../common/nls.js';
 import { extractSecondaryWindow, extractSecondaryWindowRootWidget, SecondaryWindowHandler } from '../secondary-window-handler.js';
+import { WindowFocusService } from '../window/window-focus-service.js';
 import URI from '../../common/uri.js';
 import { OpenerService } from '../opener-service.js';
 import { PreviewableWidget } from '../widgets/previewable-widget.js';
@@ -261,6 +262,9 @@ export class ApplicationShell extends Widget {
     @inject(ContextKeyService)
     protected readonly contextKeyService: ContextKeyService;
 
+    @inject(WindowFocusService)
+    protected readonly windowFocusService: WindowFocusService;
+
     @inject(OpenerService)
     protected readonly openerService: OpenerService;
 
@@ -360,6 +364,7 @@ export class ApplicationShell extends Widget {
         this.initializeShell();
         this.initSidebarVisibleKeyContext();
         this.initFocusKeyContexts();
+        this.initReactivateOnWindowFocus();
 
         if (!environment.electron.is()) {
             this.corePreferences.ready.then(() => {
@@ -441,6 +446,52 @@ export class ApplicationShell extends Widget {
         };
         updateFocusContextKeys();
         this.onDidChangeActiveWidget(updateFocusContextKeys);
+    }
+
+    /**
+     * Re-activates the current main-window widget when the main window gains OS-level focus (e.g. via alt-tab).
+     *
+     * Without this, the Lumino {@link FocusTracker} may keep pointing at a widget in another window
+     * (or at a stale widget within the same window), causing keybindings like Ctrl+Tab to operate on
+     * the wrong window's tabs.
+     */
+    protected initReactivateOnWindowFocus(): void {
+        this.windowFocusService.onDidWindowChangeFocus(({ win, hasFocus }) => {
+            if (hasFocus && win === window) {
+                if (this.renotifyFocusTracker(win)) {
+                    return;
+                }
+                // No element inside a tracked widget has focus — activate the main window's last-active widget
+                const widget = this.getCurrentWidget('main') ?? this.getCurrentWidget('bottom');
+                if (widget && !widget.isDisposed) {
+                    widget.activate();
+                }
+            }
+        });
+    }
+
+    /**
+     * When a window regains OS focus, the previously focused DOM element is typically still
+     * `document.activeElement`, but no new `focus` event fires. The Lumino {@link FocusTracker}
+     * only updates on `focus` events, so its `currentWidget` can become stale.
+     *
+     * This method re-dispatches a synthetic `focus` event on the active element so that the
+     * FocusTracker picks it up, without changing which element has focus.
+     *
+     * @returns `true` if the active element is inside a tracked widget and was re-notified
+     */
+    renotifyFocusTracker(win: Window): boolean {
+        const activeElement = win.document.activeElement;
+        if (!activeElement || activeElement === win.document.body) {
+            return false;
+        }
+        // Check if the active element is inside any tracked widget
+        const trackedWidget = this.tracker.widgets.find(w => w.node.contains(activeElement));
+        if (trackedWidget) {
+            activeElement.dispatchEvent(new FocusEvent('focus', { bubbles: false, cancelable: false, relatedTarget: undefined }));
+            return true;
+        }
+        return false;
     }
 
     protected setTopPanelVisibility(preference: string): void {

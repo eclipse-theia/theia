@@ -14,7 +14,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { ApplicationShell, codicon, ReactWidget } from '@theia/core/lib/browser';
+import { ApplicationShell, codicon, Message, ReactWidget } from '@theia/core/lib/browser';
 import { ExtractableWidget } from '@theia/core/lib/browser/widgets/extractable-widget';
 import { injectable, postConstruct } from '@theia/core/shared/inversify';
 import * as React from '@theia/core/shared/react';
@@ -53,7 +53,18 @@ export class SampleExtractableView extends ReactWidget implements ExtractableWid
         this.title.iconClass = codicon('symbol-color');
         this.title.closable = true;
         this.addClass('sample-extractable-view');
+        // Allow the widget node to receive programmatic focus (see onActivateRequest).
+        this.node.tabIndex = -1;
         this.update();
+    }
+
+    /**
+     * Accept focus when activated. Widgets that embed a focusable child (e.g. an editor)
+     * should focus that child instead of the widget node.
+     */
+    protected override onActivateRequest(msg: Message): void {
+        super.onActivateRequest(msg);
+        this.node.focus({ preventScroll: true });
     }
 
     toggleColors(): void {

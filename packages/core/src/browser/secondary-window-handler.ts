@@ -373,6 +373,7 @@ export class SecondaryWindowHandler {
             populate(newWindow, rootWidget);
 
             this.trackWindowTitle(newWindow, rootWidget);
+            this.reactivateWidgetOnWindowFocus(newWindow, rootWidget);
 
             // debounce to avoid rapid updates while resizing the secondary window
             const updateWidget = debounce(() => {
@@ -437,6 +438,25 @@ export class SecondaryWindowHandler {
 
         // Set up initial tracking
         trackActiveWidget();
+    }
+
+    /**
+     * Re-activates the current widget in a secondary window when it gains OS-level focus (e.g. via alt-tab).
+     *
+     * Without this, the Lumino {@link FocusTracker} may keep pointing at a widget in another window,
+     * causing keybindings like Ctrl+Tab to operate on the wrong window's tabs.
+     */
+    protected reactivateWidgetOnWindowFocus(secondaryWindow: Window, rootWidget: SecondaryWindowDockPanelWidget): void {
+        secondaryWindow.addEventListener('focus', () => {
+            if (this.applicationShell.renotifyFocusTracker(secondaryWindow)) {
+                return;
+            }
+            // No element inside a tracked widget has focus — activate the window's last-active widget
+            const activeWidget = rootWidget.activeWidget;
+            if (activeWidget && !activeWidget.isDisposed) {
+                activeWidget.activate();
+            }
+        });
     }
 
     /**
