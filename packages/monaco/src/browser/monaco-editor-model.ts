@@ -415,9 +415,28 @@ export class MonacoEditorModel implements IResolvedTextEditorModel, TextEditorDo
         return this.syncCancellationTokenSource.token;
     }
 
+    /** The last sync requested, resolving to whether it ran or was skipped because a later one had been requested. */
+    protected lastSync = Promise.resolve(true);
+
+    /**
+     * Resolves once the model is synced with the resource as it was at the call or later. A sync skipped because
+     * a later one was requested before it started waits for that one, which is queued after it.
+     */
     async sync(): Promise<void> {
         const token = this.cancelSync();
-        return this.run(() => this.doSync(token));
+        let sync = this.lastSync = this.runSync(token);
+        while (!await sync && sync !== this.lastSync) {
+            sync = this.lastSync;
+        }
+    }
+    /** Resolves to `false` if the sync was skipped, `true` once it ran (or could not run at all). */
+    protected async runSync(token: CancellationToken): Promise<boolean> {
+        let ran = true;
+        await this.run(async () => {
+            ran = !token.isCancellationRequested;
+            await this.doSync(token);
+        });
+        return ran;
     }
     protected async doSync(token: CancellationToken): Promise<void> {
         this.trace(log => log('MonacoEditorModel.doSync - enter'));
@@ -431,10 +450,8 @@ export class MonacoEditorModel implements IResolvedTextEditorModel, TextEditorDo
             this.trace(log => log('MonacoEditorModel.doSync - exit - resource not found'));
             return;
         }
-        if (token.isCancellationRequested) {
-            this.trace(log => log('MonacoEditorModel.doSync - exit - cancelled while looking for a resource'));
-            return;
-        }
+        // Applied even if a later sync was requested meanwhile: that one runs next and applies newer content, and
+        // dropping this read instead would leave the model behind for as long as the resource keeps changing.
         if (this._dirty) {
             this.trace(log => log('MonacoEditorModel.doSync - exit - pending dirty changes'));
             return;
