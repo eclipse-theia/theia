@@ -242,4 +242,25 @@ describe('CodexFrontendService', () => {
             expect(backendRequest.options?.sandboxMode).to.equal('workspace-write');
         });
     });
+    describe('Cancellation Listener Cleanup', () => {
+        it('should dispose the cancellation listener when the stream completes', async () => {
+            (mockPreferenceService.get as sinon.SinonStub).withArgs(CODEX_API_KEY_PREF).returns('test-key');
+            const service = container.get<CodexFrontendService>(CodexFrontendServiceConstructor);
+            const client = container.get<CodexClientImpl>(CodexClientImplConstructor);
+
+            const dispose = sinon.spy();
+            const token = {
+                isCancellationRequested: false,
+                onCancellationRequested: sinon.stub().returns({ dispose })
+            } as unknown as import('@theia/core').CancellationToken;
+
+            const iterable = await service.send({ prompt: 'test', sessionId: 'session-1' }, token);
+            const streamId = (mockBackendService.send as sinon.SinonStub).firstCall.args[1];
+            client.sendToken(streamId, undefined);
+            for await (const _event of iterable) { /* drain */ }
+
+            expect((token.onCancellationRequested as sinon.SinonStub).calledOnce).to.be.true;
+            expect(dispose.calledOnce).to.be.true;
+        });
+    });
 });

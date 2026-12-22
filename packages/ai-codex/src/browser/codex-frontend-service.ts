@@ -15,7 +15,7 @@
 // *****************************************************************************
 
 import { inject, injectable } from '@theia/core/shared/inversify';
-import { CancellationToken, generateUuid, PreferenceService } from '@theia/core';
+import { CancellationToken, Disposable, generateUuid, PreferenceService } from '@theia/core';
 import { FileUri } from '@theia/core/lib/common/file-uri';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { API_KEY_PREF } from '@theia/ai-openai/lib/common/openai-preferences';
@@ -72,6 +72,7 @@ interface StreamState {
     error?: Error;
     pendingResolve?: () => void;
     pendingReject?: (error: Error) => void;
+    cancellationListener?: Disposable;
 }
 
 @injectable()
@@ -101,7 +102,7 @@ export class CodexFrontendService {
         this.streams.set(streamState.id, streamState);
         this.setupStreamHandlers(streamState);
 
-        cancellationToken?.onCancellationRequested(() => {
+        streamState.cancellationListener = cancellationToken?.onCancellationRequested(() => {
             this.backendService.cancel(streamState.id);
             this.cleanup(streamState.id);
         });
@@ -188,6 +189,7 @@ export class CodexFrontendService {
 
     protected cleanup(streamId: string): void {
         this.client.unregisterHandlers(streamId);
+        this.streams.get(streamId)?.cancellationListener?.dispose();
         this.streams.delete(streamId);
     }
 

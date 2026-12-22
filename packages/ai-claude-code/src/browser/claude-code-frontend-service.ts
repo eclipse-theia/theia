@@ -14,7 +14,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { CancellationToken, generateUuid, ILogger, PreferenceService } from '@theia/core';
+import { CancellationToken, Disposable, generateUuid, ILogger, PreferenceService } from '@theia/core';
 import { FileUri } from '@theia/core/lib/common/file-uri';
 import { inject, injectable, LazyServiceIdentifier, named } from '@theia/core/shared/inversify';
 import {
@@ -77,6 +77,7 @@ interface StreamState {
     error?: Error;
     pendingResolve?: () => void;
     pendingReject?: (error: Error) => void;
+    cancellationListener?: Disposable;
 }
 
 @injectable()
@@ -112,7 +113,7 @@ export class ClaudeCodeFrontendService {
         this.streams.set(streamState.id, streamState);
         this.setupStreamHandlers(streamState);
 
-        cancellationToken?.onCancellationRequested(() => this.claudeCodeBackendService.cancel(streamState.id));
+        streamState.cancellationListener = cancellationToken?.onCancellationRequested(() => this.claudeCodeBackendService.cancel(streamState.id));
 
         const roots = await this.workspaceService.roots;
         const rootsUris = roots.map(root => FileUri.fsPath(root.resource.toString()));
@@ -198,6 +199,7 @@ export class ClaudeCodeFrontendService {
 
         // Cleanup
         this.client.unregisterHandlers(streamState.id);
+        streamState.cancellationListener?.dispose();
         this.streams.delete(streamState.id);
     }
 
