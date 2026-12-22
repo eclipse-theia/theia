@@ -150,10 +150,12 @@ export namespace VariableResolverService {
             try {
                 let variableName = name;
                 let argument: string | undefined;
-                const parts = name.split(':', 2);
-                if (parts.length > 1) {
-                    variableName = parts[0];
-                    argument = parts[1];
+                // Split on the FIRST colon only: arguments may contain
+                // further colons (e.g. '${myVar:arg:with:colons}').
+                const colonIndex = name.indexOf(':');
+                if (colonIndex !== -1) {
+                    variableName = name.slice(0, colonIndex);
+                    argument = name.slice(colonIndex + 1);
                 }
                 const variable = this.variableRegistry.getVariable(variableName);
                 const resolved = await variable?.resolve(

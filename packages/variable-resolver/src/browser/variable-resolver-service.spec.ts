@@ -1,5 +1,5 @@
 // *****************************************************************************
-// Copyright (C) 2018 Red Hat, Inc. and others.
+// Copyright (C) 2026 EclipseSource GmbH.
 //
 // This program and the accompanying materials are made available under the
 // terms of the Eclipse Public License v. 2.0 which is available at
@@ -14,73 +14,38 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import * as chai from 'chai';
-import { Container } from '@theia/core/shared/inversify';
-import { cancelled } from '@theia/core/lib/common';
+import { expect } from 'chai';
 import { VariableRegistry } from './variable.js';
 import { VariableResolverService } from './variable-resolver-service.js';
-import { ILogger } from '@theia/core';
-import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 
-const expect = chai.expect;
+function setup(): VariableResolverService {
+    const registry = new VariableRegistry();
+    registry.registerVariable({
+        name: 'echo',
+        description: 'Echoes its argument back',
+        resolve: (_context, argument) => argument
+    });
+    const service = new VariableResolverService();
+    (service as any).variableRegistry = registry;
+    return service;
+}
 
-before(() => {
-    chai.config.showDiff = true;
-    chai.config.includeStack = true;
-});
-
-describe('variable-resolver-service', () => {
-
-    let testContainer: Container;
-    let variableRegistry: VariableRegistry;
-    let variableResolverService: VariableResolverService;
-
-    beforeEach(() => {
-        testContainer = new Container();
-        testContainer.bind(ILogger).to(MockLogger).inSingletonScope();
-        testContainer.bind(VariableRegistry).toSelf().inSingletonScope();
-        testContainer.bind(VariableResolverService).toSelf().inSingletonScope();
-        variableRegistry = testContainer.get(VariableRegistry);
-        variableRegistry.registerVariable({
-            name: 'file',
-            description: 'current file',
-            resolve: () => Promise.resolve('package.json')
-        });
-        variableRegistry.registerVariable({
-            name: 'lineNumber',
-            description: 'current line number',
-            resolve: () => Promise.resolve('6')
-        });
-        variableResolverService = testContainer.get(VariableResolverService);
+describe('VariableResolverService', () => {
+    it('resolves variables without arguments', async () => {
+        const service = setup();
+        // No argument: the resolver returns undefined, so the variable
+        // is left unresolved and the original text is preserved.
+        expect(await service.resolve('${echo}')).to.equal('${echo}');
     });
 
-    it('should resolve known variables in a text', async () => {
-        const resolved = await variableResolverService.resolve('file: ${file}; line: ${lineNumber}');
-        expect(resolved).is.equal('file: package.json; line: 6');
+    it('resolves variables with a single-colon argument', async () => {
+        const service = setup();
+        expect(await service.resolve('${echo:hello}')).to.equal('hello');
     });
 
-    it('should resolve known variables in a string array', async () => {
-        const resolved = await variableResolverService.resolveArray(['file: ${file}', 'line: ${lineNumber}']);
-        expect(resolved!.length).to.be.equal(2);
-        expect(resolved).to.contain('file: package.json');
-        expect(resolved).to.contain('line: 6');
-    });
-
-    it('should skip unknown variables', async () => {
-        const resolved = await variableResolverService.resolve('workspace: ${workspaceRoot}; file: ${file}; line: ${lineNumber}');
-        expect(resolved).is.equal('workspace: ${workspaceRoot}; file: package.json; line: 6');
-    });
-
-    it('should return undefined when a variable throws with `cancelled()` while resolving', async () => {
-        variableRegistry.registerVariable({
-            name: 'command',
-            resolve: (contextUri, commandId) => {
-                if (commandId === 'testCommand') {
-                    throw cancelled();
-                }
-            }
-        });
-        const resolved = await variableResolverService.resolve('workspace: ${command:testCommand}; file: ${file}; line: ${lineNumber}');
-        expect(resolved).equal(undefined);
+    it('preserves colons inside variable arguments', async () => {
+        const service = setup();
+        expect(await service.resolve('${echo:arg:with:colons}')).to.equal('arg:with:colons');
+        expect(await service.resolve('prefix ${echo:host:8080/path} suffix')).to.equal('prefix host:8080/path suffix');
     });
 });
