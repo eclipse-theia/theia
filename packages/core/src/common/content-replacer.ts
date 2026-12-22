@@ -58,23 +58,39 @@ export class ContentReplacerV1Impl implements ContentReplacer {
                 return;
             }
 
-            let matchIndices = this.findExactMatches(updatedContent, oldContent);
-
-            if (matchIndices.length === 0) {
-                matchIndices = this.findLineTrimmedMatches(updatedContent, oldContent);
+            const exactMatches = this.findExactMatches(updatedContent, oldContent);
+            if (exactMatches.length > 0) {
+                if (exactMatches.length > 1) {
+                    if (multiple) {
+                        updatedContent = this.replaceContentAll(updatedContent, oldContent, newContent);
+                    } else {
+                        errorMessages.push(`Multiple occurrences found for: "${oldContent}". Set 'multiple' to true if multiple occurrences of the oldContent are expected to be ` +
+                            'replaced at once.');
+                    }
+                } else {
+                    updatedContent = this.replaceContentOnce(updatedContent, oldContent, newContent);
+                }
+                return;
             }
 
-            if (matchIndices.length === 0) {
+            // No exact match: fall back to lines whose trimmed content matches.
+            // The old content itself does not occur verbatim here, so the
+            // matched lines must be replaced by range, not by exact search.
+            const trimmedMatches = this.findLineTrimmedMatches(updatedContent, oldContent);
+            if (trimmedMatches.length === 0) {
                 errorMessages.push(`Content to replace not found: "${oldContent}"`);
-            } else if (matchIndices.length > 1) {
+            } else if (trimmedMatches.length > 1) {
                 if (multiple) {
-                    updatedContent = this.replaceContentAll(updatedContent, oldContent, newContent);
+                    // Replace right-to-left so earlier indices stay valid.
+                    for (let i = trimmedMatches.length - 1; i >= 0; i--) {
+                        updatedContent = this.replaceLineRange(updatedContent, trimmedMatches[i].startIndex, trimmedMatches[i].endIndex, newContent);
+                    }
                 } else {
                     errorMessages.push(`Multiple occurrences found for: "${oldContent}". Set 'multiple' to true if multiple occurrences of the oldContent are expected to be ` +
                         'replaced at once.');
                 }
             } else {
-                updatedContent = this.replaceContentOnce(updatedContent, oldContent, newContent);
+                updatedContent = this.replaceLineRange(updatedContent, trimmedMatches[0].startIndex, trimmedMatches[0].endIndex, newContent);
             }
         });
 
@@ -105,35 +121,18 @@ export class ContentReplacerV1Impl implements ContentReplacer {
      * @param search The substring to search for, potentially with varying whitespace.
      * @returns An array of starting indices where a trimmed match is found.
      */
-    private findLineTrimmedMatches(content: string, search: string): number[] {
+    private findLineTrimmedMatches(content: string, search: string): { startIndex: number, endIndex: number }[] {
         const trimmedSearch = search.trim();
         const lines = content.split('\n');
-
+        const matches: { startIndex: number, endIndex: number }[] = [];
+        let offset = 0;
         for (let i = 0; i < lines.length; i++) {
-            const trimmedLine = lines[i].trim();
-            if (trimmedLine === trimmedSearch) {
-                // Calculate the starting index of this line in the original content
-                const startIndex = this.getLineStartIndex(content, i);
-                return [startIndex];
+            if (lines[i].trim() === trimmedSearch) {
+                matches.push({ startIndex: offset, endIndex: offset + lines[i].length });
             }
+            offset += lines[i].length + 1; // +1 for the newline character
         }
-
-        return [];
-    }
-
-    /**
-     * Calculates the starting index of a specific line number in the content.
-     * @param content The original content.
-     * @param lineNumber The zero-based line number.
-     * @returns The starting index of the specified line.
-     */
-    private getLineStartIndex(content: string, lineNumber: number): number {
-        const lines = content.split('\n');
-        let index = 0;
-        for (let i = 0; i < lineNumber; i++) {
-            index += lines[i].length + 1; // +1 for the newline character
-        }
-        return index;
+        return matches;
     }
 
     /**
@@ -158,5 +157,11 @@ export class ContentReplacerV1Impl implements ContentReplacer {
      */
     private replaceContentAll(content: string, oldContent: string, newContent: string): string {
         return content.split(oldContent).join(newContent);
+    }
+    /**
+     * Replaces the content between `startIndex` and `endIndex` (exclusive) with `newContent`.
+     */
+    private replaceLineRange(content: string, startIndex: number, endIndex: number, newContent: string): string {
+        return content.substring(0, startIndex) + newContent + content.substring(endIndex);
     }
 }

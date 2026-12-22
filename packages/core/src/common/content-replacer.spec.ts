@@ -45,6 +45,37 @@ describe('ContentReplacerV1Impl', () => {
         expect(result.updatedContent).to.equal(expectedContent);
         expect(result.errors).to.be.empty;
     });
+    it('should replace a line when only a whitespace-trimmed match exists', () => {
+        // oldContent itself does not occur verbatim; only its trimmed form
+        // matches the trimmed line, so the fallback must replace the line.
+        const originalContent = 'Line one\nindented\nLine three';
+        const replacements: Replacement[] = [
+            { oldContent: 'indented ', newContent: 'REPLACED' }
+        ];
+        const result = contentReplacer.applyReplacements(originalContent, replacements);
+        expect(result.updatedContent).to.equal('Line one\nREPLACED\nLine three');
+        expect(result.errors).to.be.empty;
+    });
+
+    it('should replace all lines when only whitespace-trimmed matches exist and multiple is true', () => {
+        const originalContent = '  indented\n    indented\n';
+        const replacements: Replacement[] = [
+            { oldContent: 'indented ', newContent: 'REPLACED', multiple: true }
+        ];
+        const result = contentReplacer.applyReplacements(originalContent, replacements);
+        expect(result.updatedContent).to.equal('REPLACED\nREPLACED\n');
+        expect(result.errors).to.be.empty;
+    });
+
+    it('should return an error when only whitespace-trimmed matches exist and multiple is false', () => {
+        const originalContent = '  indented\n    indented\n';
+        const replacements: Replacement[] = [
+            { oldContent: 'indented ', newContent: 'REPLACED' }
+        ];
+        const result = contentReplacer.applyReplacements(originalContent, replacements);
+        expect(result.updatedContent).to.equal(originalContent);
+        expect(result.errors).to.have.lengthOf(1);
+    });
 
     it('should return an error when oldContent is not found', () => {
         const originalContent = 'Sample content';
