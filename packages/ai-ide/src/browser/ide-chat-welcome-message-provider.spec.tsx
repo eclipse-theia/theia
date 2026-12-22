@@ -28,12 +28,13 @@ if (!(global as any).DragEvent) {
 import { expect } from 'chai';
 import { flushSync } from '@theia/core/shared/react-dom';
 import { createRoot } from '@theia/core/shared/react-dom/client';
-import { CommandRegistry, Emitter } from '@theia/core';
+import { CommandRegistry, Emitter, nls } from '@theia/core';
 import { MarkdownRenderer } from '@theia/core/lib/browser';
 import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/frontend-application-config-provider';
 import { FrontendLanguageModelRegistry, LanguageModel } from '@theia/ai-core/lib/common';
 import { ModelDiscoveryStatus } from '@theia/ai-core/lib/common/model-discovery-status';
 import { AIActivationService, ModelDiscoveryStatusService } from '@theia/ai-core/lib/browser';
+import { AiSettingsRowService } from '@theia/ai-core-ui/lib/browser/ai-configuration/components/ai-settings-row-service';
 import { PreferenceService } from '@theia/core/lib/common';
 import { WalkthroughService } from '@theia/getting-started/lib/browser/walkthrough-service';
 import { IdeChatWelcomeMessageProvider } from './ide-chat-welcome-message-provider.js';
@@ -43,13 +44,14 @@ disableJSDOM();
 
 interface ModelConfig {
     hasModels: boolean;
-    hasProviders: boolean;
     errorMessages: string[];
 }
 
 type ProviderProbe = IdeChatWelcomeMessageProvider & {
     init(): void;
+    checkLanguageModelStatus(): Promise<void>;
     analyzeModelConfiguration(): Promise<ModelConfig>;
+    _hasProviders: boolean;
     modelConfig: ModelConfig | undefined;
 };
 
@@ -66,6 +68,7 @@ describe('IdeChatWelcomeMessageProvider', () => {
     function createProvider(options: {
         models?: LanguageModel[];
         statuses?: ModelDiscoveryStatus[];
+        providerPreferenceIds?: string[];
     } = {}): {
         provider: ProviderProbe;
         discoveryEmitter: Emitter<ModelDiscoveryStatus>;
@@ -73,6 +76,7 @@ describe('IdeChatWelcomeMessageProvider', () => {
     } {
         const models = options.models ?? [];
         const statuses = options.statuses ? [...options.statuses] : [];
+        const providerPreferenceIds = options.providerPreferenceIds ?? [];
         const registryEmitter = new Emitter<void>();
         const discoveryEmitter = new Emitter<ModelDiscoveryStatus>();
         const prefEmitter = new Emitter<unknown>();
@@ -116,6 +120,10 @@ describe('IdeChatWelcomeMessageProvider', () => {
             getStatuses: () => statuses,
             onDidChange: discoveryEmitter.event
         } as unknown as ModelDiscoveryStatusService;
+        deps.settingsRowService = {
+            aiFeaturePreferenceIds: () => providerPreferenceIds,
+            isModelProviderPreference: (id: string) => providerPreferenceIds.includes(id)
+        } as unknown as AiSettingsRowService;
 
         provider.init();
         return { provider, discoveryEmitter, statuses };
@@ -132,11 +140,11 @@ describe('IdeChatWelcomeMessageProvider', () => {
         return text;
     }
 
-    it('shows the no-providers message when neither models nor discovery providers are present', async () => {
-        const { provider } = createProvider({ models: [], statuses: [] });
-        provider.modelConfig = await provider.analyzeModelConfiguration();
+    it('shows the no-providers message when neither models nor providers are present', async () => {
+        const { provider } = createProvider({ models: [], statuses: [], providerPreferenceIds: [] });
+        await provider.checkLanguageModelStatus();
 
-        expect(provider.modelConfig.hasProviders).to.equal(false);
+        expect(provider._hasProviders).to.equal(false);
         const text = renderText(provider);
         expect(text).to.include('No Language Model Providers Available');
         expect(text).to.include('No language model provider packages are installed in this IDE');
@@ -152,11 +160,11 @@ describe('IdeChatWelcomeMessageProvider', () => {
                 message: 'Not signed in to GitHub Copilot. Sign in to discover the models it offers.'
             }]
         });
-        provider.modelConfig = await provider.analyzeModelConfiguration();
+        await provider.checkLanguageModelStatus();
 
-        expect(provider.modelConfig.hasModels).to.equal(false);
-        expect(provider.modelConfig.hasProviders).to.equal(true);
-        expect(provider.modelConfig.errorMessages).to.deep.equal([
+        expect(provider.modelConfig?.hasModels).to.equal(false);
+        expect(provider._hasProviders).to.equal(true);
+        expect(provider.modelConfig?.errorMessages).to.deep.equal([
             'Not signed in to GitHub Copilot. Sign in to discover the models it offers.'
         ]);
 
@@ -166,7 +174,37 @@ describe('IdeChatWelcomeMessageProvider', () => {
         expect(text).to.not.include('No language model provider packages are installed in this IDE');
     });
 
-    it('ignores discovery messages for ready providers and deduplicates messages', async () => {
+    it('detects non-discovery providers such as Ollama via preference metadata', async () => {
+        const { provider } = createProvider({
+            models: [],
+            statuses: [],
+            providerPreferenceIds: ['ai-features.ollama.ollamaHost']
+        });
+        await provider.checkLanguageModelStatus();
+
+        expect(provider._hasProviders).to.equal(true);
+        const text = renderText(provider);
+        expect(text).to.include('Configure a Language Model');
+        expect(text).to.not.include('No language model provider packages are installed in this IDE');
+    });
+
+    it('does not treat Claude Code or Codex as Theia language model providers', async () => {
+        const { provider } = createProvider({
+            models: [],
+            statuses: [],
+            providerPreferenceIds: [
+                'ai-features.claudeCode.executablePath',
+                'ai-features.codex.apiKey'
+            ]
+        });
+        await provider.checkLanguageModelStatus();
+
+        expect(provider._hasProviders).to.equal(false);
+        const text = renderText(provider);
+        expect(text).to.include('No Language Model Providers Available');
+    });
+
+    it('ignores ready, overridden, idle, and disabled discovery statuses in errorMessages', async () => {
         const { provider } = createProvider({
             models: [{
                 id: 'openai/gpt-4',
@@ -184,19 +222,41 @@ describe('IdeChatWelcomeMessageProvider', () => {
                     label: 'Anthropic',
                     state: 'ready',
                     message: 'Loaded 3 models'
+                },
+                {
+                    providerId: 'openAiOfficial',
+                    label: 'OpenAI',
+                    state: 'overridden',
+                    message: 'The model list is configured manually.'
+                },
+                {
+                    providerId: 'copilot',
+                    label: 'GitHub Copilot',
+                    state: 'no-credentials',
+                    stateLabel: nls.localizeByDefault('Disabled'),
+                    message: 'The GitHub Copilot provider is disabled. Enable it to discover models.'
+                },
+                {
+                    providerId: 'google',
+                    label: 'Google',
+                    state: 'error',
+                    message: 'Request timed out'
                 }
             ]
         });
-        provider.modelConfig = await provider.analyzeModelConfiguration();
+        await provider.checkLanguageModelStatus();
 
-        expect(provider.modelConfig.hasProviders).to.equal(true);
-        expect(provider.modelConfig.errorMessages).to.deep.equal(['API key missing']);
+        expect(provider._hasProviders).to.equal(true);
+        expect(provider.modelConfig?.errorMessages).to.deep.equal([
+            'API key missing',
+            'Google: Request timed out'
+        ]);
     });
 
-    it('updates modelConfig when discoveryStatus fires onDidChange', async () => {
+    it('updates status when discoveryStatus fires onDidChange', async () => {
         const { provider, discoveryEmitter, statuses } = createProvider({ models: [], statuses: [] });
         await new Promise(resolve => setTimeout(resolve, 0));
-        expect(provider.modelConfig?.hasProviders).to.equal(false);
+        expect(provider._hasProviders).to.equal(false);
 
         const nextStatus: ModelDiscoveryStatus = {
             providerId: 'copilot',
@@ -208,7 +268,7 @@ describe('IdeChatWelcomeMessageProvider', () => {
         discoveryEmitter.fire(nextStatus);
         await new Promise(resolve => setTimeout(resolve, 0));
 
-        expect(provider.modelConfig?.hasProviders).to.equal(true);
+        expect(provider._hasProviders).to.equal(true);
         expect(provider.modelConfig?.errorMessages).to.deep.equal(['Sign in required']);
     });
 });
