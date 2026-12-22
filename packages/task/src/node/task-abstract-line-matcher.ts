@@ -31,6 +31,14 @@ import { MAX_SAFE_INTEGER } from '@theia/core/lib/common/numbers';
 import { join } from 'path';
 
 const endOfLine: string = EOL;
+/**
+ * Whether `filename` is an absolute path, on POSIX (`/…`) or Windows (`C:\…`, `\\server\share`).
+ * Backslashes are normalized first so Windows-style paths are recognized on any host.
+ */
+function isAbsolutePath(filename: string): boolean {
+    const normalized = filename.replace(/\\/g, '/');
+    return normalized.startsWith('/') || /^[a-zA-Z]:\//.test(normalized);
+}
 
 export interface ProblemData {
     kind?: ProblemLocationKind;
@@ -251,9 +259,9 @@ export abstract class AbstractLineMatcher {
     private getResource(filename: string, matcher: ProblemMatcher): URI {
         const kind = matcher.fileLocation;
         let fullPath: string | undefined;
-        if (kind === FileLocationKind.Absolute) {
+        if (kind === FileLocationKind.Absolute || (kind === FileLocationKind.Auto && isAbsolutePath(filename))) {
             fullPath = filename;
-        } else if ((kind === FileLocationKind.Relative) && matcher.filePrefix) {
+        } else if ((kind === FileLocationKind.Relative || kind === FileLocationKind.Auto) && matcher.filePrefix) {
             let relativeFileName = filename.replace(/\\/g, '/');
             if (relativeFileName.startsWith('./')) {
                 relativeFileName = relativeFileName.slice(2);

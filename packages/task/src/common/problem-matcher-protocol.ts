@@ -56,7 +56,9 @@ export enum FileLocationKind {
 export namespace FileLocationKind {
     export function fromString(value: string): FileLocationKind | undefined {
         value = value.toLowerCase();
-        if (value === 'absolute') {
+        if (value === 'auto') {
+            return FileLocationKind.Auto;
+        } else if (value === 'absolute') {
             return FileLocationKind.Absolute;
         } else if (value === 'relative') {
             return FileLocationKind.Relative;

@@ -203,18 +203,20 @@ export class ProblemMatcherRegistry {
             if (Array.isArray(matcher.fileLocation)) {
                 if (matcher.fileLocation.length > 0) {
                     const locationKind = FileLocationKind.fromString(matcher.fileLocation[0]);
-                    if (matcher.fileLocation.length === 1 && locationKind === FileLocationKind.Absolute) {
+                    if (matcher.fileLocation.length === 1 && locationKind !== undefined) {
+                        // 'absolute' or 'auto' — the default prefix applies
+                        // to relative paths under 'auto'.
                         fileLocation = locationKind;
-                    } else if (matcher.fileLocation.length === 2 && locationKind === FileLocationKind.Relative && matcher.fileLocation[1]) {
+                    } else if (matcher.fileLocation.length === 2 && (locationKind === FileLocationKind.Relative || locationKind === FileLocationKind.Auto) && matcher.fileLocation[1]) {
                         fileLocation = locationKind;
                         filePrefix = matcher.fileLocation[1];
                     }
                 }
             } else {
                 const locationKind = FileLocationKind.fromString(matcher.fileLocation);
-                if (locationKind) {
+                if (locationKind !== undefined) {
                     fileLocation = locationKind;
-                    if (locationKind === FileLocationKind.Relative) {
+                    if (locationKind === FileLocationKind.Relative || locationKind === FileLocationKind.Auto) {
                         filePrefix = '${workspaceFolder}';
                     }
                 }
