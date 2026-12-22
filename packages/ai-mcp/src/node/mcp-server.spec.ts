@@ -18,6 +18,9 @@ import { expect } from 'chai';
 import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import { InvalidScopeError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { ListResourcesRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
@@ -909,5 +912,74 @@ describe('MCPServer stdio spawn parameters', () => {
 
         expect(parameters.command).to.equal('./bin/validator');
         expect(parameters.args).to.deep.equal(['--data', '/tmp/validator']);
+    });
+});
+
+class PagedMCPServer extends MCPServer {
+    constructor() {
+        super({ name: 'paged', command: 'unused' }, new TestOAuthClientProviderFactory() as unknown as MCPOAuthClientProviderFactory);
+    }
+
+    /** Connects a real SDK client to the given server in memory. */
+    async connectTo(server: Server): Promise<void> {
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        this.client = new Client({ name: 'test', version: '1.0.0' });
+        await server.connect(serverTransport);
+        await this.client.connect(clientTransport);
+        this.setStatus(MCPServerStatus.Connected);
+    }
+}
+
+/** A server that hands out its tools and resources one per page. `nextCursor` maps a page to the cursor it returns. */
+function createPagedServer(names: string[], nextCursor: (page: number) => string | undefined, requested: (string | undefined)[]): Server {
+    const server = new Server({ name: 'paged', version: '1.0.0' }, { capabilities: { tools: {}, resources: {} } });
+    const pageOf = (cursor: string | undefined): number => cursor === undefined ? 0 : Number(cursor);
+    server.setRequestHandler(ListToolsRequestSchema, async request => {
+        requested.push(request.params?.cursor);
+        const page = pageOf(request.params?.cursor);
+        return { tools: [{ name: names[page], inputSchema: { type: 'object' as const } }], nextCursor: nextCursor(page) };
+    });
+    server.setRequestHandler(ListResourcesRequestSchema, async request => {
+        const page = pageOf(request.params?.cursor);
+        return { resources: [{ name: names[page], uri: `test://${names[page]}` }], nextCursor: nextCursor(page) };
+    });
+    return server;
+}
+
+describe('MCPServer paginated lists', () => {
+    const names = ['first', 'second', 'third'];
+    const following = (page: number): string | undefined => page + 1 < names.length ? String(page + 1) : undefined;
+
+    it('returns the tools of every page', async () => {
+        const requested: (string | undefined)[] = [];
+        const server = new PagedMCPServer();
+        await server.connectTo(createPagedServer(names, following, requested));
+
+        const result = await server.getTools();
+
+        expect(result.tools.map(tool => tool.name)).to.deep.equal(names);
+        expect(result.nextCursor).to.equal(undefined);
+        expect(requested).to.deep.equal([undefined, '1', '2']);
+    });
+
+    it('returns the resources of every page', async () => {
+        const server = new PagedMCPServer();
+        await server.connectTo(createPagedServer(names, following, []));
+
+        const result = await server.getResources();
+
+        expect(result.resources.map(resource => resource.name)).to.deep.equal(names);
+        expect(result.nextCursor).to.equal(undefined);
+    });
+
+    it('stops when a server hands out the same cursor again', async () => {
+        const requested: (string | undefined)[] = [];
+        const server = new PagedMCPServer();
+        await server.connectTo(createPagedServer(names, () => '1', requested));
+
+        const result = await server.getTools();
+
+        expect(result.tools.map(tool => tool.name)).to.deep.equal(['first', 'second']);
+        expect(requested).to.deep.equal([undefined, '1']);
     });
 });
