@@ -143,7 +143,9 @@ describe('Shell arguments escaping:', () => {
                     { input: 'ab c', expected: '"ab c"' },
                     { input: 'ab"c', expected: '"ab`"c"' },
                     { input: 'ab\'c', expected: '"ab\'c"' },
-                    { input: 'ab` c`', expected: '"ab` c``"' },
+                    { input: 'ab` c`', expected: '"ab`` c``"' },
+                    { input: 'a`nb', expected: '"a``nb"' },
+                    { input: '`"', expected: '"```""' },
                     {
                         input: 'setTimeout(() => { console.log(1, "2\'3"); }, 100)',
                         expected: '"setTimeout(() => { console.log(1, `"2\'3`"); }, 100)"',

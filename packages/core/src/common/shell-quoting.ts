@@ -226,11 +226,10 @@ export const PowershellQuotingFunctions: Required<ShellQuotingFunctions> = {
     },
     weak(arg): string {
         return `"${arg
-            // Escape escape-characters.
-            .replace(/`"/g, '``"')
-            // Escape user-specified backticks.
-            .replace(/"/g, '`"')
-            // Escape trailing (`), we don't want the user to escape our last quote.
-            .replace(/`$/g, '``')}"`;
-    },
+            // Escape escape-characters: every backtick must be doubled,
+            // otherwise PowerShell expands sequences like `n or `t.
+            .replace(/`/g, '``')
+            // Escape user-specified double-quotes.
+            .replace(/"/g, '`"')}"`;
+    }
 };
