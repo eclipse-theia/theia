@@ -178,7 +178,10 @@ export class DefaultFrontendVariableService extends DefaultAIVariableService imp
     unregisterOpener(variable: AIVariable, opener: AIVariableOpener): void {
         const key = this.getKey(variable.name);
         const registeredOpeners = this.openers.get(key);
-        registeredOpeners?.splice(registeredOpeners.indexOf(opener), 1);
+        const index = registeredOpeners?.indexOf(opener);
+        if (index !== undefined && index !== -1) {
+            registeredOpeners.splice(index, 1);
+        }
     }
 
     async getOpener(name: string, arg: string | undefined, context: AIVariableContext = {}): Promise<AIVariableOpener | undefined> {
