@@ -348,18 +348,7 @@ export class RipgrepSearchInWorkspaceServer implements SearchInWorkspaceServer {
                         const match = bytesOrTextToString(submatch.match);
                         let lineInfo: string | LinePreview = lineText.trimRight();
                         if (lineInfo.length > 300) {
-                            const prefixLength = 25;
-                            const start = Math.max(startOffset - prefixLength, 0);
-                            const length = prefixLength + match.length + 70;
-                            let prefix = '';
-                            if (start >= prefixLength) {
-                                prefix = '...';
-                            }
-                            const character = (start < prefixLength ? start : prefixLength) + prefix.length + 1;
-                            lineInfo = <LinePreview>{
-                                text: prefix + lineInfo.substring(start, start + length),
-                                character
-                            };
+                            lineInfo = RipgrepSearchInWorkspaceServer.createLinePreview(lineInfo, startOffset, match.length);
                         }
                         currentSearchResult.matches.push({
                             line,
@@ -468,6 +457,23 @@ export class RipgrepSearchInWorkspaceServer implements SearchInWorkspaceServer {
      * @param filePath string path of the file
      * @param rootUris string URIs of the root folders in the current workspace
      */
+    /**
+     * Builds a truncated preview window around a match in a long line.
+     * `startOffset` is the 0-based character offset of the match in `line`.
+     * The preview keeps up to 25 characters of context before the match and
+     * 70 after it; `character` is the 1-based offset of the match within the
+     * preview text (including the leading '...' when the window is cut).
+     */
+    protected static createLinePreview(line: string, startOffset: number, matchLength: number): LinePreview {
+        const prefixLength = 25;
+        const start = Math.max(startOffset - prefixLength, 0);
+        const length = prefixLength + matchLength + 70;
+        const prefix = start >= prefixLength ? '...' : '';
+        return {
+            text: prefix + line.substring(start, start + length),
+            character: (startOffset - start) + prefix.length + 1
+        };
+    }
     private getRoot(filePath: string, rootUris: string[]): URI {
         const roots = rootUris.filter(root => new URI(root).withScheme('file').isEqualOrParent(FileUri.create(filePath).withScheme('file')));
         if (roots.length > 0) {
