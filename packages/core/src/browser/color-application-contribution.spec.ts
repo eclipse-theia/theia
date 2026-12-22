@@ -19,9 +19,13 @@ let disableJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import './shell/application-shell.js'; // load first to avoid a circular import failure via `SecondaryWindowHandler`
-import { ColorApplicationContribution } from './color-application-contribution.js';
+import { ContributionProvider } from '../common/contribution-provider.js';
+import { Event } from '../common/event.js';
+import { ColorApplicationContribution, ColorContribution } from './color-application-contribution.js';
 import { ColorRegistry } from './color-registry.js';
+import { DEFAULT_BACKGROUND_COLOR_STORAGE_KEY } from './frontend-application-config-provider.js';
 import { ThemeService } from './theming.js';
+import { SecondaryWindowService } from './window/secondary-window-service.js';
 disableJSDOM();
 
 class TestColorRegistry extends ColorRegistry {
@@ -39,7 +43,16 @@ class TestColorRegistry extends ColorRegistry {
 
 class TestColorApplicationContribution extends ColorApplicationContribution {
 
-    protected override readonly themeService = { getCurrentTheme: () => ({ type: 'dark' }) } as unknown as ThemeService;
+    protected override readonly themeService = {
+        getCurrentTheme: () => ({ type: 'dark' }),
+        initialized: Promise.resolve(),
+        onDidColorThemeChange: Event.None
+    } as unknown as ThemeService;
+    protected override readonly colorContributions: ContributionProvider<ColorContribution> = { getContributions: () => [] };
+    protected override readonly secondaryWindowService = {
+        onWindowLoaded: Event.None,
+        onWindowClosed: Event.None
+    } as unknown as SecondaryWindowService;
 
     constructor(protected override readonly colors: ColorRegistry) {
         super();
@@ -47,6 +60,11 @@ class TestColorApplicationContribution extends ColorApplicationContribution {
 
     updateWindowForTest(win: Window): void {
         this.updateWindow(win);
+    }
+
+    async startForTest(): Promise<void> {
+        this.onStart();
+        await this.themeService.initialized;
     }
 }
 
@@ -104,5 +122,11 @@ describe('ColorApplicationContribution', () => {
         expect(style.getPropertyValue('--vscode-scmGraph-historyItemHoverAdditionsForeground')).to.equal('');
         expect(style.getPropertyValue('--theia-editor-background')).to.equal('#1e1e1e');
         expect(style.length).to.equal(2);
+    });
+
+    it('replaces the stored background of the last session if the theme was activated before the start', async () => {
+        window.localStorage.setItem(DEFAULT_BACKGROUND_COLOR_STORAGE_KEY, '#FDF6E3');
+        await contribution.startForTest();
+        expect(window.localStorage.getItem(DEFAULT_BACKGROUND_COLOR_STORAGE_KEY)).to.equal('#1e1e1e');
     });
 });
