@@ -283,4 +283,19 @@ describe('DecorationsServiceImpl', () => {
         expect(service.getDecoration(uriA, false)).to.have.lengthOf(0);
     });
 
+    it('disposing the same provider registration twice keeps other providers', async () => {
+        const late = new TestDecorationsProvider();
+        late.asynchronous = false;
+        provider.asynchronous = false;
+        late.decorations.set(uriA.toString(), { letter: 'L' });
+        const registration = service.registerDecorationsProvider(late);
+        registration.dispose();
+        // Disposable.create has no double-dispose guard, so a second dispose
+        // must not splice(-1, 1) and drop the last provider.
+        registration.dispose();
+        provider.decorations.set(uriA.toString(), { letter: 'P' });
+        expect(service.getDecoration(uriA, false)).to.have.lengthOf(1);
+        expect(service.getDecoration(uriA, false)[0].letter).to.equal('P');
+    });
+
 });

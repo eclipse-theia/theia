@@ -311,7 +311,10 @@ export class DecorationsServiceImpl implements DecorationsService {
         return Disposable.create(() => {
             // dispose and remove the provider, then signal that
             // any of its previously provided decorations may be gone.
-            this.data.splice(this.data.indexOf(wrapper), 1);
+            const index = this.data.indexOf(wrapper);
+            if (index !== -1) {
+                this.data.splice(index, 1);
+            }
             wrapper.dispose();
             this.notifyFlush();
         });
