@@ -20,7 +20,7 @@
 // some code copied and modified from https://github.com/microsoft/vscode/blob/da5fb7d5b865aa522abc7e82c10b746834b98639/src/vs/workbench/api/node/extHostExtensionService.ts
 
 import { generateUuid } from '@theia/core/lib/common/uuid';
-import { injectable, inject, named } from '@theia/core/shared/inversify';
+import { injectable, inject, named, postConstruct } from '@theia/core/shared/inversify';
 import { getPluginId, DeployedPlugin, PluginDeployer } from '@theia/plugin-ext/lib/common/plugin-protocol';
 import { setUpPluginApi } from '../../main/node/main-context.js';
 import { RPCProtocol, RPCProtocolImpl } from '@theia/plugin-ext/lib/common/rpc-protocol';
@@ -69,11 +69,23 @@ export class HeadlessHostedPluginSupport extends AbstractHostedPluginSupport<Hea
     @named(SupportedHeadlessActivationEvents)
     protected readonly supportedActivationEventsContributions: ContributionProvider<string[]>;
 
+    protected readonly toDispose = new DisposableCollection();
+
     constructor() {
         super(generateUuid());
     }
 
+    @postConstruct()
+    protected override init(): void {
+        super.init();
+
+        // Load the plugins of each deployment, such as the installation of a plugin, as the frontend's hosts do.
+        // Syncing waits for the start-up deployment, so loading for it again only finds nothing new.
+        this.toDispose.push(this.pluginDeployer.onDidDeploy(() => this.load()));
+    }
+
     shutDown(): void {
+        this.toDispose.dispose();
         this.pluginProcess.terminatePluginServer();
     }
 
@@ -99,16 +111,6 @@ export class HeadlessHostedPluginSupport extends AbstractHostedPluginSupport<Hea
     protected handleContributions(_plugin: DeployedPlugin): Disposable {
         // We have no contribution points, yet, for headless plugins
         return Disposable.NULL;
-    }
-
-    protected override async beforeSyncPlugins(toDisconnect: DisposableCollection): Promise<void> {
-        await super.beforeSyncPlugins(toDisconnect);
-
-        // Plugin deployment is asynchronous, so wait until that's finished.
-        return new Promise<void>((resolve, reject) => {
-            this.pluginDeployer.onDidDeploy(resolve);
-            toDisconnect.push(Disposable.create(reject));
-        });
     }
 
     protected async obtainManager(host: string, hostContributions: PluginContributions[], toDisconnect: DisposableCollection): Promise<HeadlessPluginManagerExt | undefined> {
