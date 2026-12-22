@@ -21,7 +21,7 @@ If a rule causes distress during discussions itself, it has to be reviewed on [t
 
 <a name="pr-limits"></a>
 
-- [2.](#pr-limits) GitHub enforces [limits on open PRs](../CONTRIBUTING.md#pull-request-limits), including drafts.
+- [2.](#pr-limits) GitHub enforces [limits on open PRs](../CONTRIBUTING.md#pull-request-limits) for contributors without write access, including drafts.
 
 <a name="pr-template"></a>
 
