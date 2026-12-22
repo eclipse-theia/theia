@@ -316,11 +316,9 @@ export class Path {
             }
         });
         if (resultArray.length === 0) {
-            if (this.isRoot) {
-                return new Path('/');
-            } else {
-                return new Path('.');
-            }
+            // Absolute paths that collapse to the root (e.g. '/foo/..')
+            // must stay absolute; only relative ones become '.'.
+            return new Path(this.isAbsolute ? '/' : '.');
         }
         return new Path((this.isAbsolute ? '/' : '') + resultArray.join('/') + (trailingSlash ? '/' : ''));
     }

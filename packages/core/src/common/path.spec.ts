@@ -247,6 +247,20 @@ describe('Path', () => {
         from: 'foo/bar/../../../',
         expectation: '../'
     });
+    assertNormalize({
+        from: '/foo/..',
+        expectation: '/'
+    });
+
+    assertNormalize({
+        from: '/..',
+        expectation: '/'
+    });
+
+    assertNormalize({
+        from: '/foo/bar/../../',
+        expectation: '/'
+    });
 
     function assertNormalize({ from, expectation }: {
         from: string,
