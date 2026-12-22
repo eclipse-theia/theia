@@ -70,7 +70,10 @@ export class NotebookRendererRegistry {
             entrypoint
         });
         return Disposable.create(() => {
-            this._notebookRenderers.splice(this._notebookRenderers.findIndex(renderer => renderer.id === type.id), 1);
+            const index = this._notebookRenderers.findIndex(renderer => renderer.id === type.id);
+            if (index !== -1) {
+                this._notebookRenderers.splice(index, 1);
+            }
         });
     }
 
@@ -78,7 +81,10 @@ export class NotebookRendererRegistry {
         const staticPreload = { type, entrypoint: new Path(basePath).join(entrypoint).toString() };
         this._staticNotebookPreloads.push(staticPreload);
         return Disposable.create(() => {
-            this._staticNotebookPreloads.splice(this._staticNotebookPreloads.indexOf(staticPreload), 1);
+            const index = this._staticNotebookPreloads.indexOf(staticPreload);
+            if (index !== -1) {
+                this._staticNotebookPreloads.splice(index, 1);
+            }
         });
     }
 }
