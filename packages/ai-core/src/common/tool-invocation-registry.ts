@@ -150,14 +150,14 @@ export class ToolInvocationRegistryImpl implements ToolInvocationRegistry {
     }
 
     getFunctions(...toolIds: string[]): ToolRequest[] {
-        const tools: ToolRequest[] = toolIds.map(toolId => {
+        const tools: ToolRequest[] = [];
+        for (const toolId of toolIds) {
             const tool = this.tools.get(toolId);
             if (tool) {
-                return tool;
-            } else {
-                throw new Error(`Function with id ${toolId} does not exist.`);
+                tools.push(tool);
             }
-        });
+            // Missing tool IDs are skipped, per the interface contract.
+        }
         return tools;
     }
 }
