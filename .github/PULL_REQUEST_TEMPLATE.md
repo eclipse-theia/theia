@@ -12,7 +12,11 @@ vulnerabilities.
 
 #### What it does
 
-<!-- Include relevant issues and describe how they are addressed. -->
+<!-- Link relevant issues and describe how this PR addresses them.
+For substantial changes, link the issue where the project team agreed on
+the general direction before implementation. This also applies to drafts.
+PRs without prior discussion may be closed without a detailed review.
+-->
 
 #### How to test
 
