@@ -1398,6 +1398,22 @@ describe('keybindings', () => {
 
         disable();
     });
+
+    it('keeps keymaps sorted by increasing stroke count regardless of registration order', () => {
+        commandRegistry.registerCommand({ id: 'test.one-stroke' }, { execute: () => { } });
+        commandRegistry.registerCommand({ id: 'test.three-strokes' }, { execute: () => { } });
+        commandRegistry.registerCommand({ id: 'test.two-strokes' }, { execute: () => { } });
+        keybindingRegistry.setKeymap(KeybindingScope.DEFAULT, [
+            { keybinding: 'a', command: 'test.one-stroke' },
+            { keybinding: 'a b c', command: 'test.three-strokes' },
+            { keybinding: 'a b', command: 'test.two-strokes' }
+        ]);
+        const keymaps = (keybindingRegistry as unknown as { keymaps: Keybinding[][] }).keymaps;
+        const registered = keymaps[KeybindingScope.DEFAULT]
+            .filter(binding => ['test.one-stroke', 'test.three-strokes', 'test.two-strokes'].includes(binding.command))
+            .map(binding => binding.keybinding);
+        expect(registered).to.deep.equal(['a', 'a b', 'a b c']);
+    });
 });
 
 describe('keybindings displayed for a command', () => {

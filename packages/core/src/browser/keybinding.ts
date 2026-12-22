@@ -282,9 +282,9 @@ export class KeybindingRegistry {
         const scopedKeymap = this.keymaps[scope];
         const getNumberOfKeystrokes = (binding: common.Keybinding): number => (binding.keybinding.trim().match(/\s/g)?.length ?? 0) + 1;
         const numberOfKeystrokesInBinding = getNumberOfKeystrokes(item);
-        const indexOfFirstItemWithEqualStrokes = scopedKeymap.findIndex(existingBinding => getNumberOfKeystrokes(existingBinding) === numberOfKeystrokesInBinding);
-        if (indexOfFirstItemWithEqualStrokes > -1) {
-            scopedKeymap.splice(indexOfFirstItemWithEqualStrokes, 0, item);
+        const indexOfFirstItemWithAtLeastAsManyStrokes = scopedKeymap.findIndex(existingBinding => getNumberOfKeystrokes(existingBinding) >= numberOfKeystrokesInBinding);
+        if (indexOfFirstItemWithAtLeastAsManyStrokes > -1) {
+            scopedKeymap.splice(indexOfFirstItemWithAtLeastAsManyStrokes, 0, item);
         } else {
             scopedKeymap.push(item);
         }
