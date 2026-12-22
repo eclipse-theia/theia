@@ -40,7 +40,10 @@ export class NotebookOpenHandler extends NavigatableWidgetOpenHandler<NotebookEd
     registerNotebookType(notebookType: NotebookTypeDescriptor): Disposable {
         this.notebookTypes.push(notebookType);
         return Disposable.create(() => {
-            this.notebookTypes.splice(this.notebookTypes.indexOf(notebookType), 1);
+            const index = this.notebookTypes.indexOf(notebookType);
+            if (index !== -1) {
+                this.notebookTypes.splice(index, 1);
+            }
         });
     }
 
