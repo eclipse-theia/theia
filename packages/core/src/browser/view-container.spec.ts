@@ -210,4 +210,26 @@ describe('ViewContainer', () => {
         expect(appliedSizes).to.deep.equal([[0.25, 0.75]]);
     });
 
+    it('moves a part before its target when dragging it forward', () => {
+        container.addWidget(createWidget('first'));
+        container.addWidget(createWidget('second'));
+        container.addWidget(createWidget('third'));
+        const moveBefore = (container as unknown as { moveBefore(toMovedId: string, moveBeforeThisId: string): void }).moveBefore.bind(container);
+
+        moveBefore('test-container--first', 'test-container--third');
+
+        expect(container.getParts().map(part => part.id)).to.deep.equal(['test-container--second', 'test-container--first', 'test-container--third']);
+    });
+
+    it('moves a part before its target when dragging it backward', () => {
+        container.addWidget(createWidget('first'));
+        container.addWidget(createWidget('second'));
+        container.addWidget(createWidget('third'));
+        const moveBefore = (container as unknown as { moveBefore(toMovedId: string, moveBeforeThisId: string): void }).moveBefore.bind(container);
+
+        moveBefore('test-container--third', 'test-container--first');
+
+        expect(container.getParts().map(part => part.id)).to.deep.equal(['test-container--third', 'test-container--first', 'test-container--second']);
+    });
+
 });

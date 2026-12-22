@@ -690,7 +690,10 @@ export class ViewContainer extends BaseWidget implements StatefulWidget, Applica
         const indexToMove = parts.findIndex(part => part.id === toMovedId);
         const targetIndex = parts.findIndex(part => part.id === moveBeforeThisId);
         if (indexToMove >= 0 && targetIndex >= 0) {
-            this.containerLayout.insertWidget(targetIndex, parts[indexToMove]);
+            // insertWidget moves the widget to the given index in the array
+            // after removal, so a forward move must target one slot earlier
+            // to land before (not after) the target widget.
+            this.containerLayout.insertWidget(indexToMove < targetIndex ? targetIndex - 1 : targetIndex, parts[indexToMove]);
             for (let index = Math.min(indexToMove, targetIndex); index < parts.length; index++) {
                 this.refreshMenu(parts[index]);
                 this.activate();
