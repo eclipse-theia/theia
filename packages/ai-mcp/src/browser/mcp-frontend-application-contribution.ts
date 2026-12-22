@@ -70,6 +70,8 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
 
     protected serverChangeQueue: Promise<void> = Promise.resolve();
 
+    protected toolRefreshQueue: Promise<void> = Promise.resolve();
+
     /** Pending OAuth sign-in prompts, keyed by server name. */
     protected readonly pendingSignInPrompts = new Map<string, Progress>();
 
@@ -82,6 +84,7 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
         this.mcpNotificationService.onDidUpdateMCPServers(() => {
             this.dismissSettledSignInPrompts().catch(error => this.logger.error('Failed to dismiss settled MCP OAuth sign-in prompts', error));
         });
+        this.mcpNotificationService.onDidChangeMCPServerTools(serverName => this.enqueueToolRefresh(serverName));
 
         this.aiConfigurationService.ready.then(async () => {
             const servers = filterValidValues(this.preferenceService.get(
@@ -294,6 +297,17 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
                 this.messageService.warn(nls.localize('theia/ai/mcp/warn/serverPreferenceChangeFailed',
                     'Failed to apply MCP server preference changes: {0}', error instanceof Error ? error.message : String(error)));
             });
+    }
+
+    /** Registers a server's tools again. Queued, so that an earlier refresh cannot overwrite a later one. */
+    protected enqueueToolRefresh(serverName: string): void {
+        this.toolRefreshQueue = this.toolRefreshQueue
+            .then(async () => {
+                if (await this.frontendMCPService.isServerStarted(serverName)) {
+                    await this.frontendMCPService.registerTools(serverName);
+                }
+            })
+            .catch(error => this.logger.error(`Failed to refresh the tools of MCP server "${serverName}"`, error));
     }
 
     protected async handleServerChanges(newServers: MCPServersPreference): Promise<void> {

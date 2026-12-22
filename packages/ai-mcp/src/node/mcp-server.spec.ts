@@ -27,6 +27,9 @@ import { MCPOAuthClientProviderFactory } from './mcp-oauth-client-provider-facto
 import { MCPOAuthAuthorizationRequiredError, MCPOAuthAuthorizationServerError } from './mcp-oauth-errors.js';
 import { MCPOAuthCancelledError } from './mcp-oauth-callback-service.js';
 import { StdioServerParameters } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Deferred, timeout } from '@theia/core/lib/common/promise-util';
 import { LocalMCPServerDescription, MCPServerDescription, MCPServerStatus } from '../common/index.js';
 
 class TestClient {
@@ -909,5 +912,48 @@ describe('MCPServer stdio spawn parameters', () => {
 
         expect(parameters.command).to.equal('./bin/validator');
         expect(parameters.args).to.deep.equal(['--data', '/tmp/validator']);
+    });
+});
+
+describe('MCPServer tool list changes', () => {
+
+    class ConnectableMCPServer extends MCPServer {
+        /** Connects the real SDK client the server creates, without spawning a process. */
+        async connectTo(transport: Transport): Promise<Client> {
+            this.client = this.createClient();
+            await this.client.connect(transport);
+            return this.client;
+        }
+    }
+
+    const reply = async () => ({ content: [] });
+
+    it('reports tools registered at runtime, once per burst', async () => {
+        const remote = new McpServer({ name: 'dynamic', version: '1.0.0' });
+        remote.registerTool('first', {}, reply);
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        await remote.connect(serverTransport);
+
+        const server = new ConnectableMCPServer(
+            { name: 'dynamic', command: 'node' },
+            new TestOAuthClientProviderFactory() as unknown as MCPOAuthClientProviderFactory
+        );
+        const changed = new Deferred<void>();
+        let changes = 0;
+        server.onDidChangeTools(() => {
+            changes++;
+            changed.resolve();
+        });
+        const client = await server.connectTo(clientTransport);
+
+        remote.registerTool('second', {}, reply);
+        remote.registerTool('third', {}, reply);
+        await changed.promise;
+        // Longer than the SDK's debounce window, so a second event would have arrived by now.
+        await timeout(400);
+
+        expect(changes).to.equal(1);
+        expect((await client.listTools()).tools.map(tool => tool.name)).to.deep.equal(['first', 'second', 'third']);
+        await client.close();
     });
 });

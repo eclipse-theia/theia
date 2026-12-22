@@ -39,6 +39,8 @@ export interface MCPFrontendService {
     signIn(serverName: string): Promise<boolean>;
     hasServer(serverName: string): Promise<boolean>;
     isServerStarted(serverName: string): Promise<boolean>;
+    /** Registers the tools the server offers now, replacing the ones registered for it before. */
+    registerTools(serverName: string): Promise<void>;
     registerToolsForAllStartedServers(): Promise<void>;
     stopServer(serverName: string): Promise<void>;
     signOut(serverName: string): Promise<void>;
@@ -59,6 +61,9 @@ export const MCPFrontendNotificationService = Symbol('MCPFrontendNotificationSer
 export interface MCPFrontendNotificationService {
     readonly onDidUpdateMCPServers: Event<void>;
     didUpdateMCPServers(): void;
+    /** Fires with the name of a server that reported a change of its tool list. */
+    readonly onDidChangeMCPServerTools: Event<string>;
+    didChangeMCPServerTools(serverName: string): void;
 }
 
 export interface MCPServer {
