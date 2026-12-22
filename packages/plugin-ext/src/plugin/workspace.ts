@@ -80,6 +80,8 @@ export class WorkspaceExtImpl implements WorkspaceExt {
     public readonly onDidGrantWorkspaceTrust: Event<void> = this.didGrantWorkspaceTrustEmitter.event;
     private didChangeWorkspaceTrustEmitter = new Emitter<boolean>();
     public readonly onDidChangeWorkspaceTrust: Event<boolean> = this.didChangeWorkspaceTrustEmitter.event;
+    private didChangeWorkspaceTrustedFoldersEmitter = new Emitter<void>();
+    public readonly onDidChangeWorkspaceTrustedFolders: Event<void> = this.didChangeWorkspaceTrustedFoldersEmitter.event;
 
     private canonicalUriProviders = new Map<string, theia.CanonicalUriProvider>();
 
@@ -495,6 +497,18 @@ export class WorkspaceExtImpl implements WorkspaceExt {
         return this.proxy.$requestWorkspaceTrust(options);
     }
 
+    isResourceTrusted(resource: theia.Uri): Promise<boolean> {
+        return this.proxy.$isResourceTrusted(resource);
+    }
+
+    requestResourceTrust(options: theia.ResourceTrustRequestOptions): Promise<boolean | undefined> {
+        return this.proxy.$requestResourceTrust(options.uri, options.message);
+    }
+
+    $onDidChangeWorkspaceTrustedFolders(): void {
+        this.didChangeWorkspaceTrustedFoldersEmitter.fire();
+    }
+
     $onWorkspaceTrustChanged(trust: boolean | undefined): void {
         const wasTrusted = this._trusted;
         this._trusted = trust;
@@ -502,6 +516,8 @@ export class WorkspaceExtImpl implements WorkspaceExt {
         // Fire onDidChangeWorkspaceTrust if value actually changed
         if (wasTrusted !== trust && trust !== undefined) {
             this.didChangeWorkspaceTrustEmitter.fire(trust);
+            // the trust of the resources in the workspace depends on the workspace trust
+            this.didChangeWorkspaceTrustedFoldersEmitter.fire();
         }
 
         // Fire onDidGrantWorkspaceTrust when transitioning from untrusted to trusted

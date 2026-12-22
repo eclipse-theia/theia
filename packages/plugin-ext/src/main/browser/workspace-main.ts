@@ -113,6 +113,9 @@ export class WorkspaceMainImpl implements WorkspaceMain, Disposable {
                 this.proxy.$onWorkspaceTrustChanged(trust);
             })
         );
+        this.toDispose.push(
+            this.workspaceTrustService.onDidChangeTrustedFolders(() => this.proxy.$onDidChangeWorkspaceTrustedFolders())
+        );
     }
 
     dispose(): void {
@@ -338,6 +341,14 @@ export class WorkspaceMainImpl implements WorkspaceMain, Disposable {
 
     async $requestWorkspaceTrust(_options?: theia.WorkspaceTrustRequestOptions): Promise<boolean | undefined> {
         return this.workspaceTrustService.requestWorkspaceTrust();
+    }
+
+    $isResourceTrusted(resource: UriComponents): Promise<boolean> {
+        return this.workspaceTrustService.isResourceTrusted(URI.fromComponents(resource));
+    }
+
+    $requestResourceTrust(resource: UriComponents, message?: string): Promise<boolean> {
+        return this.workspaceTrustService.requestResourceTrust(URI.fromComponents(resource), message);
     }
 
     async $registerCanonicalUriProvider(scheme: string): Promise<void | undefined> {

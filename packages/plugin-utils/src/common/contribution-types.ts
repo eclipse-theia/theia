@@ -188,7 +188,18 @@ export interface PluginPackageCustomEditor {
     viewType: string;
     displayName: string;
     selector?: CustomEditorSelector[];
-    priority?: CustomEditorPriority;
+    /**
+     * Either the priority for all editors, or separate priorities for text and diff editors.
+     */
+    priority?: CustomEditorPriority | PluginPackageCustomEditorPriorities;
+}
+
+/**
+ * The priorities of a custom editor for text and diff editors, e.g. `{ "textEditor": "option", "diffEditor": "explicit" }`.
+ */
+export interface PluginPackageCustomEditorPriorities {
+    textEditor?: string;
+    diffEditor?: string;
 }
 
 export interface CustomEditorSelector {
@@ -199,6 +210,10 @@ export enum CustomEditorPriority {
     default = 'default',
     builtin = 'builtin',
     option = 'option',
+    /**
+     * The editor is only opened if the user chooses it explicitly, e.g. with `Open With`.
+     */
+    explicit = 'explicit',
 }
 
 export interface PluginPackageViewContainer {
@@ -558,7 +573,15 @@ export interface NormalizedCustomEditor {
     viewType: string;
     displayName: string;
     selector: CustomEditorSelector[];
+    /**
+     * The priority of the editor for opening a resource.
+     */
     priority: CustomEditorPriority;
+    /**
+     * The priority of the editor for opening a diff. Unless the plugin sets it explicitly, it is `explicit`,
+     * so the custom editor is not used for diffs by default, like in VS Code.
+     */
+    diffPriority: CustomEditorPriority;
 }
 
 export interface NormalizedLocalization {

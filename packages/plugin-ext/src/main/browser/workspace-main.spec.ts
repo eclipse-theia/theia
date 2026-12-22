@@ -100,7 +100,8 @@ describe('WorkspaceMainImpl', () => {
                 }],
                 [WorkspaceTrustService, {
                     getWorkspaceTrust: () => new Promise(() => { }),
-                    onDidChangeWorkspaceTrust: new Emitter().event
+                    onDidChangeWorkspaceTrust: new Emitter().event,
+                    onDidChangeTrustedFolders: new Emitter().event
                 }],
                 [PluginServer, { getAllStorageValues: async () => ({}) }]
             ]);
