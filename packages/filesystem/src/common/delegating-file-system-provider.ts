@@ -153,7 +153,7 @@ export class DelegatingFileSystemProvider implements Required<FileSystemProvider
 
     updateFile(resource: URI, changes: TextDocumentContentChangeEvent[], opts: FileUpdateOptions): Promise<FileUpdateResult> {
         if (hasUpdateCapability(this.delegate)) {
-            return this.delegate.updateFile(resource, changes, opts);
+            return this.delegate.updateFile(this.toUnderlyingResource(resource), changes, opts);
         }
         throw new Error('not supported');
     }
