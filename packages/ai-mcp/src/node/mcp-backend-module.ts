@@ -38,7 +38,6 @@ import { MCPOAuthCredentialStore } from './mcp-oauth-credential-store.js';
 // We use a connection module to handle AI services separately for each frontend.
 const mcpConnectionModule = ConnectionContainerModule.create(({ bind, bindBackendService, bindFrontendService }) => {
     bind(MCPOAuthClientProviderFactory).toSelf().inSingletonScope();
-    bind(MCPOAuthCredentialStore).toSelf().inSingletonScope();
     bind(MCPOAuthFrontendDelegateImpl).toSelf().inSingletonScope();
     bind(MCPOAuthFrontendDelegate).toService(MCPOAuthFrontendDelegateImpl);
     bind(MCPServerManager).to(MCPServerManagerImpl).inSingletonScope();
@@ -71,6 +70,7 @@ const mcpConnectionModule = ConnectionContainerModule.create(({ bind, bindBacken
 
 export default new ContainerModule(bind => {
     bind(PreferenceContribution).toConstantValue({ schema: McpServersPreferenceSchema });
+    bind(MCPOAuthCredentialStore).toSelf().inSingletonScope();
     bind(MCPOAuthCallbackService).toSelf().inSingletonScope();
     bind(MCPOAuthCallbackResponder).toSelf().inSingletonScope();
     bind(MCPOAuthCallbackBackendContribution).toSelf().inSingletonScope();

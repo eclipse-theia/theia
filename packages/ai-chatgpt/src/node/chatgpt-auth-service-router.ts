@@ -15,6 +15,7 @@
 // *****************************************************************************
 
 import { Disposable, Emitter } from '@theia/core';
+import { Deferred } from '@theia/core/lib/common/promise-util';
 import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
 import { ChatGptAuthenticationMode, ChatGptAuthServiceClient, ChatGptAuthState, ChatGptCredentials, ChatGptLoginSession } from '../common/index.js';
 import { ChatGptBackendAuthService } from './chatgpt-auth-service.js';
@@ -31,7 +32,9 @@ export class ChatGptAuthServiceRouter implements ChatGptBackendAuthService {
     @inject(ChatGptCodexAuthService)
     protected readonly codex: ChatGptCodexAuthService;
 
-    protected mode: ChatGptAuthenticationMode = 'codex';
+    /** Commands and the status bar request state before the frontend has loaded the user's preference. */
+    protected readonly modeSelected = new Deferred<void>();
+    protected mode: ChatGptAuthenticationMode | undefined;
     protected generation = 0;
     protected transition: Promise<void> = Promise.resolve();
     /** Failed clearing stays pending, so a later explicit login or mode change can safely retry it. */
@@ -40,6 +43,9 @@ export class ChatGptAuthServiceRouter implements ChatGptBackendAuthService {
     readonly onAuthStateChanged = this.emitter.event;
 
     protected get active(): ChatGptAuthServiceImpl {
+        if (!this.mode) {
+            throw new Error('ChatGPT authentication mode has not been selected.');
+        }
         return this.mode === 'codex' ? this.codex : this.oss;
     }
 
@@ -47,7 +53,7 @@ export class ChatGptAuthServiceRouter implements ChatGptBackendAuthService {
     protected init(): void {
         for (const service of [this.codex, this.oss]) {
             service.onAuthStateChanged(state => {
-                if (service === this.active) {
+                if (this.mode && service === this.active) {
                     this.emitter.fire(state);
                 }
             });
@@ -62,24 +68,28 @@ export class ChatGptAuthServiceRouter implements ChatGptBackendAuthService {
         if (mode !== 'codex' && mode !== 'oss') {
             throw new Error('Unknown ChatGPT authentication mode.');
         }
-        if (mode === this.mode) {
-            this.suspendInactiveSession();
-            await this.finishSignOuts();
-            return;
+        const previous = this.mode;
+        if (previous === mode) {
+            return this.pendingSignOuts.size ? this.finishSignOuts() : this.transition;
         }
-        const previous = this.active;
-        previous.suspend();
-        this.pendingSignOuts.add(previous);
         this.mode = mode;
-        ++this.generation;
+        this.suspendInactiveSession();
         const transition = this.finishSignOuts();
-        this.emitter.fire({ isAuthenticated: false });
+        if (previous === undefined) {
+            this.modeSelected.resolve();
+        } else {
+            ++this.generation;
+            this.emitter.fire({ isAuthenticated: false });
+        }
         await transition;
     }
 
     async startLogin(): Promise<ChatGptLoginSession> {
-        const service = this.active;
         const generation = this.generation;
+        if (!this.mode) {
+            await this.modeSelected.promise;
+        }
+        const service = this.active;
         this.suspendInactiveSession();
         await this.finishSignOuts();
         if (generation !== this.generation) {
@@ -94,25 +104,31 @@ export class ChatGptAuthServiceRouter implements ChatGptBackendAuthService {
     }
 
     waitForLogin(loginId: string): Promise<boolean> {
-        return this.active.waitForLogin(loginId);
+        return this.mode ? this.active.waitForLogin(loginId) : Promise.resolve(false);
     }
 
     completeLogin(input: string, loginId: string): Promise<boolean> {
-        return this.active.completeLogin(input, loginId);
+        return this.mode ? this.active.completeLogin(input, loginId) : Promise.resolve(false);
     }
 
     cancelLogin(loginId: string): Promise<void> {
-        return this.active.cancelLogin(loginId);
+        return this.mode ? this.active.cancelLogin(loginId) : Promise.resolve();
     }
 
     async getAuthState(): Promise<ChatGptAuthState> {
         const generation = this.generation;
+        if (!this.mode) {
+            await this.modeSelected.promise;
+        }
         await this.transition;
         const state = await this.active.getAuthState();
         return generation === this.generation ? state : { isAuthenticated: false };
     }
 
-    signOut(): Promise<void> {
+    async signOut(): Promise<void> {
+        if (!this.mode) {
+            await this.modeSelected.promise;
+        }
         const service = this.active;
         service.suspend();
         this.pendingSignOuts.add(service);
@@ -142,6 +158,9 @@ export class ChatGptAuthServiceRouter implements ChatGptBackendAuthService {
 
     async getCredentials(clientId?: string, sessionId?: string): Promise<ChatGptCredentials | undefined> {
         const generation = this.generation;
+        if (!this.mode) {
+            await this.modeSelected.promise;
+        }
         const prefix = `${generation}:`;
         if (sessionId !== undefined && !sessionId.startsWith(prefix)) {
             return undefined;

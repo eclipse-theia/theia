@@ -19,7 +19,7 @@ import {
 } from '@theia/ai-core/lib/common/ai-core-preferences';
 import { resolveCompactionDefault, resolveCompactionTokenThresholdDefault, ServerSideCompactionSetting } from '@theia/ai-core';
 import { ModelDiscoveryStatusService } from '@theia/ai-core/lib/browser';
-import { nls, PreferenceService } from '@theia/core';
+import { nls, PreferenceService, RpcProxy } from '@theia/core';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import {
@@ -42,7 +42,7 @@ export class ChatGptFrontendApplicationContribution implements FrontendApplicati
     protected preferenceService: PreferenceService;
 
     @inject(ChatGptLanguageModelsManager)
-    protected manager: ChatGptLanguageModelsManager;
+    protected manager: RpcProxy<ChatGptLanguageModelsManager>;
 
     @inject(AICorePreferences)
     protected aiCorePreferences: AICorePreferences;
@@ -67,9 +67,13 @@ export class ChatGptFrontendApplicationContribution implements FrontendApplicati
                 modelIdPrefix: CHATGPT_PROVIDER_ID,
                 refresh: () => this.refreshModels()
             });
-            this.updateAuthenticationMode();
-            this.manager.setProxyUrl(this.preferenceService.get<string>('http.proxy', undefined));
-            this.refreshModels();
+            const configureBackend = (): void => {
+                this.updateAuthenticationMode();
+                this.manager.setProxyUrl(this.preferenceService.get<string>('http.proxy', undefined));
+                this.refreshModels();
+            };
+            configureBackend();
+            this.manager.onDidOpenConnection(configureBackend);
 
             this.preferenceService.onPreferenceChanged(event => {
                 if (event.preferenceName === CHATGPT_AUTHENTICATION_MODE_PREF) {
