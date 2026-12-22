@@ -25,7 +25,6 @@ import { getPluginId, DeployedPlugin, PluginDeployer } from '@theia/plugin-ext/l
 import { setUpPluginApi } from '../../main/node/main-context.js';
 import { RPCProtocol, RPCProtocolImpl } from '@theia/plugin-ext/lib/common/rpc-protocol';
 import { ContributionProvider, Disposable, DisposableCollection, ILogger, nls } from '@theia/core';
-import { Deferred } from '@theia/core/lib/common/promise-util';
 import { environment } from '@theia/core/shared/@theia/application-package/lib/environment';
 import { IPCChannel } from '@theia/core/lib/node';
 import { BackendApplicationConfigProvider } from '@theia/core/lib/node/backend-application-config-provider';
@@ -70,11 +69,6 @@ export class HeadlessHostedPluginSupport extends AbstractHostedPluginSupport<Hea
     @named(SupportedHeadlessActivationEvents)
     protected readonly supportedActivationEventsContributions: ContributionProvider<string[]>;
 
-    /** Resolves when the deployer has finished its first deployment, the one at start-up. */
-    protected readonly initialDeployment = new Deferred<void>();
-    // Not the deferred's state, which changes only once its promise settles
-    protected initiallyDeployed = false;
-
     protected readonly toDispose = new DisposableCollection();
 
     constructor() {
@@ -85,16 +79,9 @@ export class HeadlessHostedPluginSupport extends AbstractHostedPluginSupport<Hea
     protected override init(): void {
         super.init();
 
-        // The first deployment is the one that loading waits for. Each later one, such as the
-        // installation of a plugin, is loaded when it's done, as the frontend's hosts do.
-        this.toDispose.push(this.pluginDeployer.onDidDeploy(() => {
-            if (this.initiallyDeployed) {
-                this.load();
-            } else {
-                this.initiallyDeployed = true;
-                this.initialDeployment.resolve();
-            }
-        }));
+        // Load the plugins of each deployment, such as the installation of a plugin, as the frontend's hosts do.
+        // Syncing waits for the start-up deployment, so loading for it again only finds nothing new.
+        this.toDispose.push(this.pluginDeployer.onDidDeploy(() => this.load()));
     }
 
     shutDown(): void {
@@ -124,16 +111,6 @@ export class HeadlessHostedPluginSupport extends AbstractHostedPluginSupport<Hea
     protected handleContributions(_plugin: DeployedPlugin): Disposable {
         // We have no contribution points, yet, for headless plugins
         return Disposable.NULL;
-    }
-
-    protected override async beforeSyncPlugins(toDisconnect: DisposableCollection): Promise<void> {
-        await super.beforeSyncPlugins(toDisconnect);
-
-        // Plugin deployment is asynchronous, so wait until the start-up deployment is finished.
-        return new Promise<void>((resolve, reject) => {
-            this.initialDeployment.promise.then(resolve);
-            toDisconnect.push(Disposable.create(reject));
-        });
     }
 
     protected async obtainManager(host: string, hostContributions: PluginContributions[], toDisconnect: DisposableCollection): Promise<HeadlessPluginManagerExt | undefined> {
