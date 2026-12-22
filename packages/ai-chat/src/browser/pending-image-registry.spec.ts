@@ -49,4 +49,14 @@ describe('DefaultPendingImageRegistry', () => {
 
         expect(registry.getByShortId('photo.png')).to.equal(undefined);
     });
+
+    it('keeps the editor mapping when a superseded registration is disposed', () => {
+        const registry = new DefaultPendingImageRegistry();
+        const first = registry.registerEditorMapping('file:///project/a.ts', 'model-1');
+        registry.registerEditorMapping('file:///project/a.ts', 'model-2');
+
+        first.dispose();
+
+        expect(registry.getModelIdForEditor('file:///project/a.ts')).to.equal('model-2');
+    });
 });

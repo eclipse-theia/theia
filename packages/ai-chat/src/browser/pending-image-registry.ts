@@ -233,7 +233,11 @@ export class DefaultPendingImageRegistry implements PendingImageRegistry {
     registerEditorMapping(editorUri: string, modelId: string): Disposable {
         this.editorToModelMap.set(editorUri, modelId);
         return Disposable.create(() => {
-            this.editorToModelMap.delete(editorUri);
+            // Only drop the mapping when it still points at this registration;
+            // a newer registration for the same editor may have replaced it.
+            if (this.editorToModelMap.get(editorUri) === modelId) {
+                this.editorToModelMap.delete(editorUri);
+            }
         });
     }
 
