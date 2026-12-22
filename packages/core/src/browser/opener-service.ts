@@ -131,7 +131,10 @@ export class DefaultOpenerService implements OpenerService {
     }
 
     removeHandler(openHandler: OpenHandler): void {
-        this.customEditorOpenHandlers.splice(this.customEditorOpenHandlers.indexOf(openHandler), 1);
+        const index = this.customEditorOpenHandlers.indexOf(openHandler);
+        if (index !== -1) {
+            this.customEditorOpenHandlers.splice(index, 1);
+        }
         this.onDidChangeOpenersEmitter.fire();
     }
 

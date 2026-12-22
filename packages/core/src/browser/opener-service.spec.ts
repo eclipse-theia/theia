@@ -46,4 +46,16 @@ describe('opener-service', () => {
             expect(openers.length).is.equal(2);
         });
     });
+    it('disposing the same addHandler disposable twice keeps other handlers', async () => {
+        const service = new DefaultOpenerService({ getContributions: () => [] });
+        const first: OpenHandler = { ...openHandler, id: 'first' };
+        const second: OpenHandler = { ...openHandler, id: 'second' };
+        const disposable = service.addHandler(first);
+        service.addHandler(second);
+        disposable.dispose();
+        // Disposable.create has no double-dispose guard, so a second dispose
+        // must not splice(-1, 1) and drop the last handler.
+        disposable.dispose();
+        expect((await service.getOpeners()).map(h => h.id)).to.deep.equal(['second']);
+    });
 });
