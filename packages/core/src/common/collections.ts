@@ -92,7 +92,7 @@ export class MultiKeyMap<K, V> {
             throw new Error(`inappropriate key length: ${key.length}, should <= ${this.keyLength}`);
         }
         let map = this.rootMap;
-        for (let i = 0; i < this.keyLength - 1; i++) {
+        for (let i = 0; i < key.length - 1; i++) {
             map = map.get(key[i]);
             if (!map) {
                 return false;
