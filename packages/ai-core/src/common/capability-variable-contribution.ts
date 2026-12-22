@@ -134,7 +134,7 @@ export class CapabilityVariableContribution implements AIVariableContribution, A
         const lineContent = model.getLineContent(position.lineNumber);
 
         // Only provide completions once the variable argument separator is typed
-        const triggerCharIndex = lineContent.lastIndexOf(PromptText.VARIABLE_SEPARATOR_CHAR, position.column - 1);
+        const triggerCharIndex = lineContent.lastIndexOf(PromptText.VARIABLE_SEPARATOR_CHAR, position.column - 2);
         if (triggerCharIndex === -1) {
             return undefined;
         }

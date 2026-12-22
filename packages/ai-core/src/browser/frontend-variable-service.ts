@@ -61,7 +61,10 @@ export namespace AIVariableCompletionContext {
         matchString?: string
     ): AIVariableCompletionContext | undefined {
         const lineContent = model.getLineContent(position.lineNumber);
-        const indexOfVariableTrigger = lineContent.lastIndexOf(matchString ?? PromptText.VARIABLE_CHAR, position.column - 1);
+        if (position.column <= 1) {
+            return undefined;
+        }
+        const indexOfVariableTrigger = lineContent.lastIndexOf(matchString ?? PromptText.VARIABLE_CHAR, position.column - 2);
 
         // check if there is a variable trigger and no space typed between the variable trigger and the cursor
         if (indexOfVariableTrigger === -1 || lineContent.substring(indexOfVariableTrigger).includes(' ')) {
@@ -69,7 +72,7 @@ export namespace AIVariableCompletionContext {
         }
 
         // determine whether we are providing completions before or after the variable argument separator
-        const indexOfVariableArgSeparator = lineContent.lastIndexOf(PromptText.VARIABLE_SEPARATOR_CHAR, position.column - 1);
+        const indexOfVariableArgSeparator = lineContent.lastIndexOf(PromptText.VARIABLE_SEPARATOR_CHAR, position.column - 2);
         const triggerCharIndex = Math.max(indexOfVariableTrigger, indexOfVariableArgSeparator);
 
         const userInput = lineContent.substring(triggerCharIndex + 1, position.column - 1);
