@@ -122,8 +122,10 @@ export namespace Keybinding {
             const indexNew = keybindings.findIndex(keybinding => Keybinding.equals(keybinding, newKeybinding, false, true));
             if (indexNew >= 0 && indexNew !== indexOld) {
                 // if keybindings already contain the new keybinding, remove the old keybinding and update the new one
+                // Removing first shifts the new binding down by one when it
+                // sits after the old one, so adjust the target index.
                 keybindings.splice(indexOld, 1);
-                keybindings[indexNew] = newKeybinding;
+                keybindings[indexNew > indexOld ? indexNew - 1 : indexNew] = newKeybinding;
             } else {
                 keybindings[indexOld] = newKeybinding;
             }
