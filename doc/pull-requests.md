@@ -17,7 +17,7 @@ If a rule causes distress during discussions itself, it has to be reviewed on [t
 
 <a name="prior-discussion"></a>
 
-- [1.](#prior-discussion) For [substantial changes](../CONTRIBUTING.md#discussing-changes-before-implementation), discuss the proposal in a GitHub issue and wait for the project team to agree on the general direction before starting implementation or opening a PR, including a draft. Link the issue in the PR description.
+- [1.](#prior-discussion) For [substantial changes](../CONTRIBUTING.md#discussing-changes-before-implementation), discuss the proposal in a GitHub issue and wait for the project team to agree on the general direction before starting implementation or opening a PR, including a draft. This applies to everyone, including committers. Link the issue in the PR description.
 
 <a name="pr-limits"></a>
 
@@ -159,7 +159,7 @@ sequenceDiagram
 
 <a name="flow-external-welcome"></a>
 
-- [1.](#flow-external-welcome) A GitHub Action welcomes the author with a summary of this flow. If the author has at least 3 open PRs (including drafts) at submission, the welcome comment also shows that count and links to the [default PR limit](../CONTRIBUTING.md#pull-request-limits). On drafts, it notes that the review starts once the PR is marked as ready for review. For first-time contributors, a second comment lists failed basic checks: a missing [ECA](https://github.com/eclipse-theia/theia/blob/master/CONTRIBUTING.md#eclipse-contributor-agreement), lint errors, more than one failed CI job or an incomplete [PR template](#pr-template). The comment is removed once they pass.
+- [1.](#flow-external-welcome) A GitHub Action welcomes the author with a summary of this flow. If the author has at least 3 open PRs (including drafts) at submission, the welcome comment also shows that count and links to the [PR limit](../CONTRIBUTING.md#pull-request-limits). On drafts, it notes that the review starts once the PR is marked as ready for review. For first-time contributors, a second comment lists failed basic checks: a missing [ECA](https://github.com/eclipse-theia/theia/blob/master/CONTRIBUTING.md#eclipse-contributor-agreement), lint errors, more than one failed CI job or an incomplete [PR template](#pr-template). The comment is removed once they pass.
 <a name="flow-external-classification"></a>
 - [2.](#flow-external-classification) The PR steward approves pending CI runs before or with the high level classification. The classification is one comment on the approach, no line comments:
   - Go: The steward requests the AI review or, if it is skipped, a review from a maintainer

@@ -39,7 +39,8 @@ If you plan to implement it, [discuss the change first](#discussing-changes-befo
 
 For substantial changes, **discuss your proposal in a GitHub issue and wait
 for the project team to agree on the general direction before starting
-implementation or opening a pull request (PR), including a draft**. This helps
+implementation or opening a pull request (PR), including a draft**. This
+applies to everyone, including committers. It helps
 avoid duplicate work and gives the team a chance to flag design or maintenance
 concerns early.
 
@@ -59,11 +60,12 @@ When in doubt, ask in an issue first.
 
 #### Pull Request Limits
 
-To keep the review workload manageable, the default limit for contributors
-without write access is **5 open PRs at a time**, including drafts.
+To keep the review workload manageable, contributors without write access can
+have at most **5 open PRs at a time**, including drafts.
 
 If you reach the limit, please focus on addressing feedback and completing
-your open PRs. Keep unrelated changes in separate PRs.
+your open PRs. Do not combine unrelated changes in one PR to get around the
+limit.
 
 #### Opening a Pull Request
 

@@ -14,7 +14,7 @@
 
 # Welcomes external contributors with the review flow. If the author has at least
 # 3 open PRs (including drafts) at submission, the welcome comment also shows
-# that count and links to the default PR limit. On drafts, the welcome
+# that count and links to the PR limit. On drafts, the welcome
 # comment notes that the review starts once the PR is ready for review and is
 # updated when the draft state changes. For first-time contributors, a second
 # comment lists failed basic checks (ECA, lint errors, several CI failures, PR
@@ -76,6 +76,7 @@ jobs:
             const bot = 'github-actions[bot]';
             const welcomeMarker = '<!-- pr-welcome -->';
             const checksMarker = '<!-- pr-basic-checks -->';
+            const quotaPrefix = '<sub>At submission:';
 
             async function pullRequestOfEvent() {
               if (context.eventName === 'pull_request_target') {
@@ -122,7 +123,7 @@ jobs:
                   return;
                 }
                 const guide = `https://github.com/${owner}/${repo}/blob/master/CONTRIBUTING.md#pull-request-limits`;
-                return `<sub>At submission: ${count} open PRs including drafts · [Default limit: 5](${guide})</sub>`;
+                return `${quotaPrefix} ${count} open PRs including drafts · [Limit: 5](${guide})</sub>`;
               } catch (error) {
                 core.warning(`Could not count open PRs: ${error.message}`);
               }
@@ -261,7 +262,7 @@ jobs:
               return;
             }
             // Preserve the opening snapshot when updating the draft note or processing CI events.
-            const note = welcome ? welcome.body.split('\n').find(line => line.startsWith('<sub>At submission:')) : await quotaNote(pr);
+            const note = welcome ? welcome.body.split('\n').find(line => line.startsWith(quotaPrefix)) : await quotaNote(pr);
             const body = welcomeMessage(pr, note);
             if (!welcome) {
               await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body });
