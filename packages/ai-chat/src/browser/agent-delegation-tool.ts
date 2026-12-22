@@ -149,6 +149,7 @@ export class AgentDelegationTool implements ToolProvider {
 
             let session: ChatSession;
             let childModelDisposable: Disposable | undefined;
+            let cancellationListener: Disposable | undefined;
             if (sessionId) {
                 const chatService = this.getChatService();
                 // Restore from storage if necessary: delegated sessions are auto-saved, so after a reload the
@@ -263,7 +264,7 @@ export class AgentDelegationTool implements ToolProvider {
                     );
 
                     if (ctx.cancellationToken) {
-                        ctx.cancellationToken.onCancellationRequested(
+                        cancellationListener = ctx.cancellationToken.onCancellationRequested(
                             async () => {
                                 if (response) {
                                     ((await response?.requestCompleted) as MutableChatRequestModel).cancel();
@@ -326,6 +327,7 @@ export class AgentDelegationTool implements ToolProvider {
                 }
             } finally {
                 childModelDisposable?.dispose();
+                cancellationListener?.dispose();
             }
         } catch (error) {
             this.logger.error('Failed to delegate to agent', error);

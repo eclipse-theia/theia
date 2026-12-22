@@ -291,6 +291,27 @@ describe('AgentDelegationTool', () => {
 
             expect(result).to.equal('[delegation sessionId: new-session-id]');
         });
+        it('disposes the cancellation listener when delegation completes', async () => {
+            const dispose = sinon.spy();
+            const token = {
+                isCancellationRequested: false,
+                onCancellationRequested: sinon.stub().returns({ dispose })
+            };
+
+            const newSession = makeNewSession();
+            const agentService = makeChatAgentService();
+            const chatService = makeChatService(newSession);
+            const tool = makeAgentDelegationTool(agentService, chatService);
+            const ctx = makeChatContext();
+            (ctx as { cancellationToken: unknown }).cancellationToken = token;
+
+            const argString = JSON.stringify({ agentId: 'test-agent', prompt: 'do something' });
+            const result = await tool.getTool().handler(argString, ctx);
+
+            expect(result).to.include('agent response');
+            expect((token.onCancellationRequested as sinon.SinonStub).calledOnce).to.be.true;
+            expect(dispose.calledOnce).to.be.true;
+        });
     });
 
     describe('delegateToAgent() — delegation session id in result', () => {
