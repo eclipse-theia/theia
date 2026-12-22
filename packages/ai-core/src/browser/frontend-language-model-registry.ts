@@ -13,7 +13,7 @@
 //
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
-import { CancellationToken, ILogger } from '@theia/core';
+import { CancellationToken, Disposable, ILogger } from '@theia/core';
 import {
     inject,
     injectable,
@@ -237,9 +237,12 @@ export class FrontendLanguageModelRegistryImpl
             request: async (request: LanguageModelRequest, cancellationToken?: CancellationToken) => {
                 const requestId = `${FrontendLanguageModelRegistryImpl.requestCounter++}`;
                 this.requests.set(requestId, request);
-                cancellationToken?.onCancellationRequested(() => {
+                const cancellationListener = cancellationToken?.onCancellationRequested(() => {
                     this.providerDelegate.cancel(requestId);
                 });
+                if (cancellationListener) {
+                    this.cancellationListeners.set(requestId, cancellationListener);
+                }
                 let response: LanguageModelResponseDelegate;
                 try {
                     response = await this.providerDelegate.request(
@@ -250,10 +253,12 @@ export class FrontendLanguageModelRegistryImpl
                     );
                 } catch (error) {
                     this.requests.delete(requestId);
+                    this.releaseCancellationListener(requestId);
                     throw error;
                 }
                 if (isLanguageModelTextResponse(response) || isLanguageModelParsedResponse(response)) {
                     this.requests.delete(requestId);
+                    this.releaseCancellationListener(requestId);
                     return response;
                 }
                 if (isLanguageModelStreamResponseDelegate(response)) {
@@ -264,12 +269,14 @@ export class FrontendLanguageModelRegistryImpl
                         };
                         this.streams.set(response.streamId, newStreamState);
                     }
+                    this.streamRequestIds.set(response.streamId, requestId);
                     const streamState = this.streams.get(response.streamId)!;
                     return {
                         stream: this.getIterable(streamState),
                     };
                 }
                 this.requests.delete(requestId);
+                this.releaseCancellationListener(requestId);
                 this.logger.error(
                     `Received unknown response in frontend for request to language model ${description.id}. Trying to continue without touching the response.`,
                     response
@@ -281,6 +288,13 @@ export class FrontendLanguageModelRegistryImpl
 
     protected streams = new Map<string, StreamState>();
     protected requests = new Map<string, LanguageModelRequest>();
+    protected cancellationListeners = new Map<string, Disposable>();
+    protected streamRequestIds = new Map<string, string>();
+
+    protected releaseCancellationListener(requestId: string): void {
+        this.cancellationListeners.get(requestId)?.dispose();
+        this.cancellationListeners.delete(requestId);
+    }
 
     async *getIterable(
         state: StreamState
@@ -322,7 +336,16 @@ export class FrontendLanguageModelRegistryImpl
             // the request is no longer needed once the end marker arrives.
             // Without this, `requests` retains every prompt (and its tool
             // handlers) for the lifetime of the window.
-            this.requests.delete(id);
+            // `send()` receives the streamId, not the requestId, so look the
+            // request up via the streamId -> requestId mapping. Deleting by
+            // streamId directly (as the previous code did) never matched
+            // an entry in `requests`.
+            const requestId = this.streamRequestIds.get(id);
+            if (requestId !== undefined) {
+                this.streamRequestIds.delete(id);
+                this.requests.delete(requestId);
+                this.releaseCancellationListener(requestId);
+            }
         }
         streamState.tokens.push(token);
         if (streamState.resolve) {
