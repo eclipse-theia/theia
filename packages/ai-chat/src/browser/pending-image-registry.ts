@@ -188,7 +188,12 @@ export class DefaultPendingImageRegistry implements PendingImageRegistry {
                     this.registry.delete(scopeUri);
                 }
             }
-            this.globalShortIdMap.delete(shortId);
+            // Only drop the global fallback entry when it still points at
+            // this registration — another scope may have re-registered the
+            // same shortId in the meantime.
+            if (this.globalShortIdMap.get(shortId) === data) {
+                this.globalShortIdMap.delete(shortId);
+            }
         });
     }
 
@@ -208,8 +213,13 @@ export class DefaultPendingImageRegistry implements PendingImageRegistry {
         // Also clear from global map
         const scopeMap = this.registry.get(scopeUri);
         if (scopeMap) {
-            for (const shortId of scopeMap.keys()) {
-                this.globalShortIdMap.delete(shortId);
+            for (const [shortId, data] of scopeMap) {
+                // Only drop the global fallback entry when it still points
+                // at this scope's registration (another scope may share
+                // the shortId).
+                if (this.globalShortIdMap.get(shortId) === data) {
+                    this.globalShortIdMap.delete(shortId);
+                }
             }
         }
         this.registry.delete(scopeUri);
