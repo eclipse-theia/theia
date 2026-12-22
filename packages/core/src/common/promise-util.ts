@@ -79,13 +79,18 @@ export function timeoutReject<T>(ms: number, message?: string): Promise<T> {
 export async function retry<T>(task: () => Promise<T>, retryDelay: number, retries: number): Promise<T> {
     let lastError: Error | undefined;
 
-    for (let i = 0; i < retries; i++) {
+    // One initial attempt plus `retries` retries; always attempt at least once.
+    const attempts = Math.max(retries, 0) + 1;
+    for (let i = 0; i < attempts; i++) {
         try {
             return await task();
         } catch (error) {
             lastError = error;
 
-            await timeout(retryDelay);
+            // Only wait between attempts, not after the final failure.
+            if (i < attempts - 1) {
+                await timeout(retryDelay);
+            }
         }
     }
 

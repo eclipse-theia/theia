@@ -14,7 +14,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 import * as assert from 'assert/strict';
-import { Deferred, firstTrue, timeout, waitForEvent } from './promise-util.js';
+import { Deferred, firstTrue, retry, timeout, waitForEvent } from './promise-util.js';
 import { Emitter } from './event.js';
 import { CancellationError, CancellationToken } from './cancellation.js';
 
@@ -50,6 +50,43 @@ describe('promise-util', () => {
             await timeout(1, token);
             await timeout(1, token);
             assert.equal(listeners, 0);
+        });
+    });
+    describe('retry', () => {
+        it('runs the task once when retries is 0', async () => {
+            let calls = 0;
+            const result = await retry(async () => {
+                calls++;
+                return 'ok';
+            }, 1, 0);
+            assert.equal(result, 'ok');
+            assert.equal(calls, 1);
+        });
+
+        it('makes one initial attempt plus the requested retries', async () => {
+            let calls = 0;
+            const error = new Error('boom');
+            await assert.rejects(
+                retry(async () => {
+                    calls++;
+                    throw error;
+                }, 1, 3),
+                error
+            );
+            assert.equal(calls, 4);
+        });
+
+        it('returns the first success without exhausting retries', async () => {
+            let calls = 0;
+            const result = await retry(async () => {
+                calls++;
+                if (calls < 3) {
+                    throw new Error('not yet');
+                }
+                return 'done';
+            }, 1, 5);
+            assert.equal(result, 'done');
+            assert.equal(calls, 3);
         });
     });
 
