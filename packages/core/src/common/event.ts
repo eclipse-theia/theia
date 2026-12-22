@@ -237,6 +237,7 @@ export class Emitter<T = any> {
     private static LEAK_WARNING_THRESHHOLD = 175;
 
     private static _noop = function (): void { };
+    private static _noopDisposable: Disposable = { dispose: () => undefined };
 
     private _event: Event<T>;
     protected _callbacks: CallbackList | undefined;
@@ -256,6 +257,12 @@ export class Emitter<T = any> {
     get event(): Event<T> {
         if (!this._event) {
             this._event = Object.assign((listener: (e: T) => any, thisArgs?: any, disposables?: DisposableGroup) => {
+                if (this._disposed) {
+                    // A disposed emitter must not accept new listeners;
+                    // otherwise subscribing resurrects the callback list
+                    // and fire() invokes listeners on a dead emitter.
+                    return Emitter._noopDisposable;
+                }
                 if (!this._callbacks) {
                     this._callbacks = new CallbackList(this._options?.errorHandling);
                 }

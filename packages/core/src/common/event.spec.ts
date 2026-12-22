@@ -109,4 +109,28 @@ describe('Event Objects', () => {
         });
     });
 
+    describe('dispose', () => {
+        it('should not invoke listeners subscribed after dispose', () => {
+            const emitter = new Emitter<number>();
+            emitter.dispose();
+
+            let called = false;
+            const disposable = emitter.event(() => { called = true; });
+            emitter.fire(42);
+
+            expect(called).to.be.false;
+            expect(() => disposable.dispose()).to.not.throw();
+        });
+
+        it('should stop invoking listeners subscribed before dispose', () => {
+            const emitter = new Emitter<number>();
+            let called = false;
+            emitter.event(() => { called = true; });
+            emitter.dispose();
+            emitter.fire(42);
+
+            expect(called).to.be.false;
+        });
+    });
+
 });
