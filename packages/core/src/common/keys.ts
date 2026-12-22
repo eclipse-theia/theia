@@ -549,6 +549,14 @@ export class KeyCode {
                         schema.shift = true;
                     } else if (key.code === Key.ALT_LEFT.code || key.code === Key.ALT_RIGHT.code) {
                         schema.alt = true;
+                    } else if (key.code === Key.OS_LEFT.code || key.code === Key.OS_RIGHT.code) {
+                        /* The 'super' spelling is the easyString of the OS keys, so it
+                           must behave like 'meta' instead of being silently dropped. */
+                        if (isOSX) {
+                            schema.meta = true;
+                        } else {
+                            throw new Error(nls.localize('theia/core/keybinding/metaError', "Can't parse keybinding {0} meta is for OSX only", keybinding));
+                        }
                     }
                 } else {
                     schema.key = key;

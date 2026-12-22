@@ -90,6 +90,20 @@ describe('keys api', () => {
         stub.restore();
     });
 
+    it('should not silently drop the super modifier when parsing', () => {
+        KeyCode.resetKeyBindings();
+        const nonMac = stubOS('isOSX', false);
+        expect(() => KeyCode.parse('super+b')).to.throw(/OSX only/);
+        nonMac.restore();
+
+        KeyCode.resetKeyBindings();
+        const mac = stubOS('isOSX', true);
+        const keycode = KeyCode.parse('super+b');
+        expect(keycode.meta).to.be.true;
+        expect(keycode.key).is.equal(Key.KEY_B);
+        mac.restore();
+    });
+
     it('should serialize a keycode properly with BACKQUOTE + M1', () => {
         const stub = stubOS('isOSX', true);
         let keyCode = KeyCode.createKeyCode({ first: Key.BACKQUOTE, modifiers: [KeyModifier.CtrlCmd] });
