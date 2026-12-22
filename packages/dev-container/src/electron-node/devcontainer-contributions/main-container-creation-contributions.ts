@@ -190,8 +190,10 @@ export class MountsContribution implements ContainerCreationContribution {
 @injectable()
 export class RemoteUserContribution implements ContainerCreationContribution {
     async handleContainerCreation(createOptions: Docker.ContainerCreateOptions, containerConfig: DevContainerConfiguration, api: Docker): Promise<void> {
-        if (containerConfig.remoteUser) {
-            createOptions.User = containerConfig.remoteUser;
+        // remoteUser defaults to containerUser, so with only containerUser set, it runs both the container and the remote connection.
+        const user = containerConfig.remoteUser ?? (containerConfig as NonComposeContainerBase).containerUser;
+        if (user) {
+            createOptions.User = user;
         }
     }
 }
