@@ -154,9 +154,10 @@ export class ChangeSetImpl implements ChangeSet {
         for (const element of elements) {
             toHandle.delete(element.uri.toString());
             if (this.doAdd(element)) {
-                added.push(element.uri);
-            } else {
+                // doAdd returns true when it replaced an existing element.
                 modified.push(element.uri);
+            } else {
+                added.push(element.uri);
             }
         }
         for (const toDelete of toHandle) {
