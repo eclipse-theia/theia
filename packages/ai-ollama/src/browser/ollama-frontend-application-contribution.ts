@@ -38,7 +38,8 @@ export class OllamaFrontendApplicationContribution implements FrontendApplicatio
             this.manager.setHost(host || undefined);
 
             const proxyUri = this.preferenceService.get<string>('http.proxy', undefined);
-            this.manager.setProxyUrl(proxyUri);
+            const noProxy = this.preferenceService.get<string[]>('http.noProxy', undefined);
+            this.manager.setProxyUrl(proxyUri, noProxy);
 
             const requestTimeout = this.preferenceService.get<number>(REQUEST_TIMEOUT_PREF);
             this.manager.setRequestTimeout(requestTimeout);
@@ -53,8 +54,11 @@ export class OllamaFrontendApplicationContribution implements FrontendApplicatio
                     this.updateAllModels();
                 } else if (event.preferenceName === MODELS_PREF) {
                     this.handleModelChanges(this.preferenceService.get<string[]>(MODELS_PREF, []));
-                } else if (event.preferenceName === 'http.proxy') {
-                    this.manager.setProxyUrl(this.preferenceService.get<string>('http.proxy', undefined));
+                } else if (event.preferenceName === 'http.proxy' || event.preferenceName === 'http.noProxy') {
+                    this.manager.setProxyUrl(
+                        this.preferenceService.get<string>('http.proxy', undefined),
+                        this.preferenceService.get<string[]>('http.noProxy', undefined)
+                    );
                     this.updateAllModels();
                 } else if (event.preferenceName === REQUEST_TIMEOUT_PREF) {
                     this.manager.setRequestTimeout(this.preferenceService.get<number>(REQUEST_TIMEOUT_PREF));
