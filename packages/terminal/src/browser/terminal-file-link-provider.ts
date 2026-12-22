@@ -216,7 +216,9 @@ export class LocalFileLinkProvider extends FileLinkProvider {
             limit: 1
         }));
         // checks if the string ends in a separator + searchTerm
-        const regex = new RegExp(`[\\\\|\\/]${searchTerm}$`);
+        // searchTerm may contain regex metacharacters (e.g. 'a+b.ts'); escape
+        // it so the check is a literal suffix match, not a pattern match.
+        const regex = new RegExp(`[\\\\|\\/]${searchTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
         if (files.length && regex.test(files[0])) {
             const fileUri = new URI(files[0]);
             const valid = await this.isValidFileURI(fileUri);

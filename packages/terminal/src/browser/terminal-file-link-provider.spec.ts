@@ -27,7 +27,10 @@ import * as chai from 'chai';
 import { ILogger } from '@theia/core';
 import URI from '@theia/core/lib/common/uri';
 import { TerminalWidget } from './base/terminal-widget.js';
-import { FileLinkProvider } from './terminal-file-link-provider.js';
+import { FileLinkProvider, LocalFileLinkProvider } from './terminal-file-link-provider.js';
+import { FileSearchService } from '@theia/file-search/lib/common/file-search-service';
+import { WorkspaceService } from '@theia/workspace/lib/browser';
+import { FileService } from '@theia/filesystem/lib/browser/file-service';
 
 disableJSDOM();
 
@@ -90,6 +93,39 @@ describe('FileLinkProvider', () => {
             const links = await provider.provideLinks('open file:///home/user/project/file.ts now', terminalWithCwd(cwd));
             expect(links).to.deep.equal([]);
             expect(provider.loggedErrors).to.deep.equal([]);
+        });
+    });
+
+    describe('#isValidWorkspaceFile', () => {
+
+        function localProvider(searchResults: string[]): LocalFileLinkProvider {
+            const provider = new LocalFileLinkProvider();
+            const internals = provider as unknown as {
+                searchService: FileSearchService;
+                workspaceService: WorkspaceService;
+                fileService: FileService;
+                logger: ILogger;
+            };
+            internals.logger = { error: () => undefined } as unknown as ILogger;
+            internals.searchService = { find: async () => searchResults } as unknown as FileSearchService;
+            internals.workspaceService = { tryGetRoots: () => [] } as unknown as WorkspaceService;
+            internals.fileService = { resolve: async () => ({ isDirectory: false }) } as unknown as FileService;
+            return provider;
+        }
+        const expose = (provider: LocalFileLinkProvider, term: string): Promise<URI | undefined> =>
+            (provider as unknown as { isValidWorkspaceFile(term: string, terminal: TerminalWidget): Promise<URI | undefined> }).isValidWorkspaceFile(term, terminalWithCwd(cwd));
+
+        it('does not accept a search result that only matches the unescaped search term', async () => {
+            // 'a+b.ts' as a regex means 'a', one or more 'b', any char, 'ts' —
+            // it must not validate a different file such as 'abbXts'.
+            const provider = localProvider(['file:///home/user/project/abbXts']);
+            expect(await expose(provider, 'a+b.ts')).to.equal(undefined);
+        });
+
+        it('still accepts an exact separator-prefixed match', async () => {
+            const provider = localProvider(['file:///home/user/project/a+b.ts']);
+            const uri = await expose(provider, 'a+b.ts');
+            expect(uri?.path.toString()).to.equal('/home/user/project/a+b.ts');
         });
     });
 });
