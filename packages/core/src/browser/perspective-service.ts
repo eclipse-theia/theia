@@ -176,6 +176,9 @@ export class WidgetAreaResolverImpl implements WidgetAreaResolver {
     }
 
     resolveMainAreaSection(widget: Widget | undefined): number | undefined {
+        if (this.mainAreaSections.length === 0) {
+            return undefined;
+        }
         const factoryId = widget && this.widgetManager.getDescription(widget)?.factoryId;
         let index = widget ? this.mainAreaSections.findIndex(section =>
             (factoryId !== undefined && section.factories?.includes(factoryId)) || section.matches?.(widget)) : -1;
