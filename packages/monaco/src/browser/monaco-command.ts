@@ -317,14 +317,20 @@ export class MonacoEditorCommandHandlers implements CommandContribution {
 
     protected newRevertActiveEditorHandler(): MonacoEditorCommandHandler {
         return {
+            isEnabled: () => this.isEditorWidgetCurrent(),
             execute: () => this.revertEditor(this.getActiveEditor().editor),
         };
     }
 
     protected newRevertAndCloseActiveEditorHandler(): MonacoEditorCommandHandler {
         return {
+            isEnabled: () => this.isEditorWidgetCurrent(),
             execute: async () => this.revertAndCloseActiveEditor(this.getActiveEditor())
         };
+    }
+
+    protected isEditorWidgetCurrent(): boolean {
+        return this.shell.currentWidget instanceof EditorWidget && !!this.getActiveEditor().editor;
     }
 
     protected getActiveEditor(): { widget?: EditorWidget, editor?: MonacoEditor } {

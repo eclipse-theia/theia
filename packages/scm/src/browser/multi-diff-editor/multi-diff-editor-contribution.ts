@@ -19,6 +19,9 @@ import { Command, CommandContribution, CommandHandler, CommandRegistry, Emitter,
 import { ApplicationShell, codicon, KeybindingContribution, KeybindingRegistry, Widget, WidgetManager } from '@theia/core/lib/browser';
 import { ContextKey, ContextKeyService } from '@theia/core/lib/browser/context-key-service';
 import { TabBarToolbarContribution, TabBarToolbarRegistry } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
+import { EditorCommands } from '@theia/editor/lib/browser';
+import { ICodeEditor } from '@theia/monaco-editor-core/esm/vs/editor/browser/editorBrowser.js';
+import { ActiveMonacoEditorContribution } from '@theia/monaco/lib/browser/monaco-editor-service';
 import { MultiDiffEditor } from './multi-diff-editor.js';
 
 export namespace MultiDiffEditorCommands {
@@ -70,7 +73,7 @@ export namespace MultiDiffEditorCommands {
 export const MULTI_DIFF_EDITOR_FOCUS = 'multiDiffEditorFocus';
 
 @injectable()
-export class MultiDiffEditorContribution implements CommandContribution, KeybindingContribution, TabBarToolbarContribution {
+export class MultiDiffEditorContribution implements CommandContribution, KeybindingContribution, TabBarToolbarContribution, ActiveMonacoEditorContribution {
 
     @inject(ApplicationShell)
     protected readonly shell: ApplicationShell;
@@ -96,7 +99,23 @@ export class MultiDiffEditorContribution implements CommandContribution, Keybind
         });
     }
 
+    getActiveEditor(): ICodeEditor | undefined {
+        const active = this.findMultiDiffEditor(this.shell.activeWidget ?? this.shell.currentWidget);
+        return active?.getActiveModifiedEditor() as ICodeEditor | undefined;
+    }
+
     registerCommands(commands: CommandRegistry): void {
+        commands.registerHandler(EditorCommands.REVERT_EDITOR.id, this.newCommandHandler(
+            editor => editor.saveable.revert?.(),
+            editor => Boolean(editor.saveable.revert)
+        ));
+        commands.registerHandler(EditorCommands.REVERT_AND_CLOSE.id, this.newCommandHandler(
+            async editor => {
+                await editor.saveable.revert?.();
+                await this.shell.closeWidget(editor.id, { save: false });
+            },
+            editor => Boolean(editor.saveable.revert)
+        ));
         commands.registerCommand(MultiDiffEditorCommands.GO_TO_PREVIOUS_FILE, this.newCommandHandler(
             editor => editor.goToPreviousEntry(),
             editor => editor.hasPreviousEntry()
@@ -115,12 +134,12 @@ export class MultiDiffEditorContribution implements CommandContribution, Keybind
         ));
         commands.registerCommand(MultiDiffEditorCommands.COLLAPSE_ALL, this.newCommandHandler(
             editor => editor.collapseAll(),
-            editor => editor.entries.length > 0,
+            editor => editor.entryCount > 0,
             editor => !editor.areAllEntriesCollapsed()
         ));
         commands.registerCommand(MultiDiffEditorCommands.EXPAND_ALL, this.newCommandHandler(
             editor => editor.expandAll(),
-            editor => editor.entries.length > 0,
+            editor => editor.entryCount > 0,
             editor => editor.areAllEntriesCollapsed()
         ));
     }
@@ -183,8 +202,7 @@ export class MultiDiffEditorContribution implements CommandContribution, Keybind
     }
 
     /**
-     * Find the multi-diff editor that is or contains the widget. The shell tracks the embedded editors too,
-     * so the current or active widget can be inside a multi-diff editor.
+     * Find the multi-diff editor that is or contains the widget.
      */
     protected findMultiDiffEditor(widget: Widget | undefined): MultiDiffEditor | undefined {
         for (let current = widget; current; current = current.parent ?? undefined) {

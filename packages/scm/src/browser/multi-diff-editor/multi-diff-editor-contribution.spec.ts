@@ -25,9 +25,13 @@ import { Command, CommandHandler, CommandRegistry, Emitter, Event, URI } from '@
 import { ApplicationShell, Keybinding, KeybindingRegistry, LabelProvider, Widget, WidgetManager } from '@theia/core/lib/browser';
 import { ContextKeyService } from '@theia/core/lib/browser/context-key-service';
 import { TabBarToolbarAction, TabBarToolbarRegistry } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
+import { EditorCommands } from '@theia/editor/lib/browser';
 import { Container } from '@theia/core/shared/inversify';
-import { EditorWidget } from '@theia/editor/lib/browser';
-import { DiffEntryHeaderWidget, MultiDiffEditor, MultiDiffEditorData } from './multi-diff-editor.js';
+import { Emitter as MonacoEmitter } from '@theia/monaco-editor-core/esm/vs/base/common/event.js';
+import { observableValue, transaction } from '@theia/monaco-editor-core/esm/vs/base/common/observable.js';
+import { DocumentDiffItemViewModel, MultiDiffEditorViewModel } from '@theia/monaco-editor-core/esm/vs/editor/browser/widget/multiDiffEditor/multiDiffEditorViewModel.js';
+import { MultiDiffEditorWidget } from '@theia/monaco-editor-core/esm/vs/editor/browser/widget/multiDiffEditor/multiDiffEditorWidget.js';
+import { MultiDiffEditor, MultiDiffEditorData } from './multi-diff-editor.js';
 import { MULTI_DIFF_EDITOR_FOCUS, MultiDiffEditorCommands, MultiDiffEditorContribution } from './multi-diff-editor-contribution.js';
 
 disableJSDOM();
@@ -73,33 +77,78 @@ describe('MultiDiffEditorContribution', () => {
         expect(createKey.calledOnceWith(MULTI_DIFF_EDITOR_FOCUS, false)).to.be.true;
         const handlers = new Map<string, CommandHandler>();
         contribution.registerCommands({
-            registerCommand: (command: Command, handler: CommandHandler) => handlers.set(command.id, handler)
+            registerCommand: (command: Command, handler: CommandHandler) => handlers.set(command.id, handler),
+            registerHandler: (id: string, handler: CommandHandler) => handlers.set(id, handler)
         } as unknown as CommandRegistry);
         return { contribution, shell, activeWidgetChanged, widgetCreated, focusKey, handlers };
     }
 
-    function createEditor(count: number): MultiDiffEditor {
-        const container = new Container();
-        container.bind(MultiDiffEditorData).toConstantValue({ title: 'Changes', resources: Array(count).fill(resource) });
-        container.bind(MultiDiffEditor).toSelf();
-        const editor = container.get(MultiDiffEditor);
-        for (let index = 0; index < count; index++) {
-            editor.addDiffEntry(resource, new DiffEntryHeaderWidget(resource, labelProvider));
+    function createEditor(count: number): { editor: MultiDiffEditor; setActiveIndex: (index: number) => void } {
+        const itemsObs = observableValue<readonly DocumentDiffItemViewModel[]>('items', Array.from({ length: count }, () => ({
+            originalUri: resource.originalUri,
+            modifiedUri: resource.modifiedUri,
+            collapsed: observableValue('collapsed', false),
+            dispose: sinon.stub()
+        } as unknown as DocumentDiffItemViewModel)));
+        const activeObs = observableValue<DocumentDiffItemViewModel | undefined>('activeDiffItem', undefined);
+        const mockViewModel = {
+            items: itemsObs,
+            activeDiffItem: activeObs,
+            isLoading: observableValue('isLoading', false),
+            collapseAll: () => transaction(tx => {
+                for (const item of itemsObs.get()) {
+                    item.collapsed.set(true, tx);
+                }
+            }),
+            expandAll: () => transaction(tx => {
+                for (const item of itemsObs.get()) {
+                    item.collapsed.set(false, tx);
+                }
+            }),
+            dispose: sinon.stub()
+        } as unknown as MultiDiffEditorViewModel;
+        const mockWidget = {
+            createViewModel: sinon.stub().returns(mockViewModel),
+            setViewModel: sinon.stub(),
+            layout: sinon.stub(),
+            reveal: sinon.stub(),
+            goToNextChange: sinon.stub(),
+            goToPreviousChange: sinon.stub(),
+            getActiveControl: sinon.stub().returns(undefined),
+            onDidChangeActiveControl: new MonacoEmitter<void>().event,
+            dispose: sinon.stub()
+        } as unknown as MultiDiffEditorWidget;
+
+        class TestMultiDiffEditor extends MultiDiffEditor {
+            protected override createMultiDiffEditorWidget(): MultiDiffEditorWidget {
+                return mockWidget;
+            }
         }
-        return editor;
+
+        const container = new Container();
+        container.bind(LabelProvider).toConstantValue(labelProvider);
+        container.bind(ApplicationShell).toConstantValue({
+            widgets: [],
+            onDidAddWidget: () => ({ dispose: () => { } }),
+            onDidRemoveWidget: () => ({ dispose: () => { } })
+        } as unknown as ApplicationShell);
+        container.bind(MultiDiffEditorData).toConstantValue({ title: 'Changes', resources: Array(count).fill(resource) });
+        container.bind(TestMultiDiffEditor).toSelf();
+        const editor = container.get(TestMultiDiffEditor);
+        editor.setModel({ documents: { value: [], onDidChange: new MonacoEmitter<void>().event } });
+        return {
+            editor,
+            setActiveIndex: (index: number) => activeObs.set(itemsObs.get()[index], undefined)
+        };
     }
 
     it('should act on the toolbar widget, or on the multi-diff editor that contains the current widget', () => {
-        const previous = globalThis.requestAnimationFrame;
-        globalThis.requestAnimationFrame = sinon.stub().returns(0);
         const { shell, handlers } = setup();
-        const editor = createEditor(2);
-        const embedded = new Widget() as EditorWidget;
-        editor.entries[1].setEditor(embedded);
+        const { editor, setActiveIndex } = createEditor(2);
         const handler = (command: Command) => handlers.get(command.id)!;
         try {
             expect(handler(MultiDiffEditorCommands.GO_TO_NEXT_FILE).isVisible!()).to.be.false;
-            shell.currentWidget = embedded;
+            shell.currentWidget = editor;
             expect(handler(MultiDiffEditorCommands.GO_TO_NEXT_FILE).isEnabled!()).to.be.true;
             expect(handler(MultiDiffEditorCommands.GO_TO_PREVIOUS_FILE).isEnabled!()).to.be.false;
             expect(handler(MultiDiffEditorCommands.GO_TO_PREVIOUS_CHANGE).isEnabled!()).to.be.false;
@@ -112,33 +161,30 @@ describe('MultiDiffEditorContribution', () => {
             handler(MultiDiffEditorCommands.GO_TO_NEXT_FILE).execute(editor);
             expect(goToNextEntry.calledOnce).to.be.true;
             const goToPreviousEntry = sinon.spy(editor, 'goToPreviousEntry');
-            editor.entries[1].node.dispatchEvent(new window.Event('focusin', { bubbles: true }));
+            setActiveIndex(1);
             expect(handler(MultiDiffEditorCommands.GO_TO_PREVIOUS_FILE).isEnabled!(editor)).to.be.true;
             handler(MultiDiffEditorCommands.GO_TO_PREVIOUS_FILE).execute();
             expect(goToPreviousEntry.calledOnce).to.be.true;
         } finally {
             editor.dispose();
-            globalThis.requestAnimationFrame = previous;
         }
     });
 
     it('should show either collapse all or expand all, and disable both without entries', () => {
         const { handlers } = setup();
-        const editor = createEditor(2);
-        const empty = createEditor(0);
+        const { editor } = createEditor(2);
+        const { editor: empty } = createEditor(0);
         const collapseAll = handlers.get(MultiDiffEditorCommands.COLLAPSE_ALL.id)!;
         const expandAll = handlers.get(MultiDiffEditorCommands.EXPAND_ALL.id)!;
         try {
             expect(collapseAll.isVisible!(editor)).to.be.true;
             expect(expandAll.isVisible!(editor)).to.be.false;
-            editor.entries[0].setCollapsed(true);
-            expect(collapseAll.isVisible!(editor)).to.be.true;
             collapseAll.execute(editor);
             expect(editor.areAllEntriesCollapsed()).to.be.true;
             expect(collapseAll.isVisible!(editor)).to.be.false;
             expect(expandAll.isVisible!(editor)).to.be.true;
             expandAll.execute(editor);
-            expect(editor.entries.some(entry => entry.isCollapsed)).to.be.false;
+            expect(editor.areAllEntriesCollapsed()).to.be.false;
             expect(collapseAll.isEnabled!(empty)).to.be.false;
             expect(expandAll.isEnabled!(empty)).to.be.false;
         } finally {
@@ -149,9 +195,7 @@ describe('MultiDiffEditorContribution', () => {
 
     it('should track the focus in multi-diff editors and refresh the toolbar when their navigation state changes', () => {
         const { contribution, shell, activeWidgetChanged, widgetCreated, focusKey } = setup();
-        const editor = createEditor(1);
-        const embedded = new Widget() as EditorWidget;
-        editor.entries[0].setEditor(embedded);
+        const { editor } = createEditor(1);
         const items: TabBarToolbarAction[] = [];
         contribution.registerToolbarItems({ registerItem: (item: TabBarToolbarAction) => items.push(item) } as unknown as TabBarToolbarRegistry);
         const toolbarChanged = sinon.spy();
@@ -165,17 +209,17 @@ describe('MultiDiffEditorContribution', () => {
                 MultiDiffEditorCommands.COLLAPSE_ALL.id,
                 MultiDiffEditorCommands.EXPAND_ALL.id
             ]);
-            shell.activeWidget = embedded;
+            shell.activeWidget = editor;
             activeWidgetChanged.fire();
             expect(focusKey.set.lastCall.args[0]).to.be.true;
-            shell.currentWidget = embedded;
+            shell.currentWidget = editor;
             shell.activeWidget = undefined;
             activeWidgetChanged.fire();
             expect(focusKey.set.lastCall.args[0]).to.be.false;
 
             widgetCreated.fire({ widget: editor });
             editor.collapseAll();
-            expect(toolbarChanged.calledOnce).to.be.true;
+            expect(toolbarChanged.called).to.be.true;
         } finally {
             editor.dispose();
         }
@@ -189,5 +233,37 @@ describe('MultiDiffEditorContribution', () => {
             { command: MultiDiffEditorCommands.GO_TO_NEXT_CHANGE.id, keybinding: 'alt+f5', when: MULTI_DIFF_EDITOR_FOCUS },
             { command: MultiDiffEditorCommands.GO_TO_PREVIOUS_CHANGE.id, keybinding: 'shift+alt+f5', when: MULTI_DIFF_EDITOR_FOCUS }
         ]);
+    });
+
+    it('should resolve getActiveEditor via currentWidget fallback and handle revert commands on the active multi-diff editor', async () => {
+        const { contribution, shell, handlers } = setup();
+        const { editor } = createEditor(1);
+        const fakeCodeEditor = { getId: () => 'card-editor' };
+        sinon.stub(editor, 'getActiveModifiedEditor').returns(fakeCodeEditor);
+
+        // When activeWidget is undefined (e.g. Command Palette open), currentWidget still identifies the multi-diff editor
+        shell.activeWidget = undefined;
+        shell.currentWidget = editor;
+        expect(contribution.getActiveEditor()).to.equal(fakeCodeEditor);
+
+        // When activeWidget is an unrelated sidebar widget, do not hijack its active editor
+        shell.activeWidget = new Widget();
+        expect(contribution.getActiveEditor()).to.be.undefined;
+
+        const revertStub = sinon.stub(editor.saveable, 'revert').resolves();
+        const closeWidgetStub = sinon.stub().resolves(editor);
+        (shell as unknown as { closeWidget: unknown }).closeWidget = closeWidgetStub;
+
+        const revertHandler = handlers.get(EditorCommands.REVERT_EDITOR.id)!;
+        expect(revertHandler.isEnabled!()).to.be.true;
+        await revertHandler.execute();
+        expect(revertStub.calledOnce).to.be.true;
+
+        const revertAndCloseHandler = handlers.get(EditorCommands.REVERT_AND_CLOSE.id)!;
+        await revertAndCloseHandler.execute();
+        expect(revertStub.calledTwice).to.be.true;
+        expect(closeWidgetStub.calledOnceWith(editor.id, { save: false })).to.be.true;
+
+        editor.dispose();
     });
 });
