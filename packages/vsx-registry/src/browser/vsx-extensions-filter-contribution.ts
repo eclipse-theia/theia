@@ -18,14 +18,14 @@ import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { CommandContribution, CommandRegistry, MenuContribution, MenuModelRegistry, MenuPath, nls } from '@theia/core/lib/common';
 import { ContributionProvider } from '@theia/core/lib/common/contribution-provider';
 import { ExtensionsSourceContribution } from './extensions-source-contribution.js';
-import { BUILTIN_QUERY, INSTALLED_QUERY, MODE_QUERIES, RECOMMENDED_QUERY, VSXExtensionsSearchModel } from './vsx-extensions-search-model.js';
+import { BUILTIN_QUERY, INSTALLED_QUERY, MODE_QUERIES, OUTDATED_QUERY, RECOMMENDED_QUERY, VSXExtensionsSearchModel } from './vsx-extensions-search-model.js';
 
 /** Menu path of the anchored "Filter" popup opened from the Extensions search bar. */
 export const EXTENSIONS_FILTER_BY_TYPE_MENU: MenuPath = ['vsx-extensions-filter-by-type-context-menu'];
 
 /** Menu group for the per-contribution-type toggles (Extensions, MCP Servers, Skills, ...). */
 const FILTER_BY_TYPE_GROUP: MenuPath = [...EXTENSIONS_FILTER_BY_TYPE_MENU, '1_types'];
-/** Menu group for the existing search-mode queries (`@installed`, `@builtin`, `@recommended`). */
+/** Menu group for the existing search-mode queries (`@installed`, `@builtin`, `@recommended`, `@outdated`). */
 const FILTER_BY_MODE_GROUP: MenuPath = [...EXTENSIONS_FILTER_BY_TYPE_MENU, '2_modes'];
 
 /** Command id prefix for the per-contribution-type toggle commands. */
@@ -47,7 +47,7 @@ interface ModeFilterEntry {
  *   The popup behaves as an "include this type" filter: with nothing ticked no type token is
  *   present and every contribution is shown; ticking a type narrows the results to it. Multiple
  *   types compose (`@mcp @skills`).
- * - Mode shortcuts insert/remove the existing `@installed` / `@builtin` / `@recommended` token,
+ * - Mode shortcuts insert/remove the existing `@installed` / `@builtin` / `@recommended` / `@outdated` token,
  *   which the view container interprets to switch widgets. Modes are mutually exclusive: clicking
  *   one replaces any previously selected mode.
  *
@@ -66,7 +66,8 @@ export class VSXExtensionsFilterContribution implements CommandContribution, Men
     protected readonly modeEntries: readonly ModeFilterEntry[] = [
         { id: 'installed', query: INSTALLED_QUERY, label: nls.localize('theia/vsx-registry/filter/showInstalled', 'Show Installed') },
         { id: 'builtin', query: BUILTIN_QUERY, label: nls.localize('theia/vsx-registry/filter/showBuiltin', 'Show Built-in') },
-        { id: 'recommended', query: RECOMMENDED_QUERY, label: nls.localize('theia/vsx-registry/filter/showRecommended', 'Show Recommended') }
+        { id: 'recommended', query: RECOMMENDED_QUERY, label: nls.localize('theia/vsx-registry/filter/showRecommended', 'Show Recommended') },
+        { id: 'outdated', query: OUTDATED_QUERY, label: nls.localize('theia/vsx-registry/filter/showOutdated', 'Show Outdated') }
     ];
 
     registerCommands(commands: CommandRegistry): void {

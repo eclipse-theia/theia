@@ -26,18 +26,21 @@ export enum VSXSearchMode {
     Installed,
     Builtin,
     Recommended,
+    // Must stay last: the numeric values are persisted in the saved layout of the Extensions view.
+    Outdated,
 }
 
 export const BUILTIN_QUERY = '@builtin';
 export const INSTALLED_QUERY = '@installed';
 export const RECOMMENDED_QUERY = '@recommended';
+export const OUTDATED_QUERY = '@outdated';
 
 /** Mutually-exclusive mode tokens, in the order they are checked when parsing the query. */
-export const MODE_QUERIES: readonly string[] = [INSTALLED_QUERY, BUILTIN_QUERY, RECOMMENDED_QUERY];
+export const MODE_QUERIES: readonly string[] = [INSTALLED_QUERY, BUILTIN_QUERY, RECOMMENDED_QUERY, OUTDATED_QUERY];
 
 /**
  * Outcome of {@link VSXExtensionsSearchModel.parseQuery}: the query, decomposed into the (single)
- * search mode driven by `@installed`/`@builtin`/`@recommended`, the per-contribution type tokens
+ * search mode driven by `@installed`/`@builtin`/`@recommended`/`@outdated`, the per-contribution type tokens
  * (e.g. `@mcp`), and the free-text remainder used as the actual search term.
  */
 export interface ParsedQuery {
@@ -62,6 +65,7 @@ export class VSXExtensionsSearchModel {
         [BUILTIN_QUERY, VSXSearchMode.Builtin],
         [INSTALLED_QUERY, VSXSearchMode.Installed],
         [RECOMMENDED_QUERY, VSXSearchMode.Recommended],
+        [OUTDATED_QUERY, VSXSearchMode.Outdated],
     ]);
 
     protected _query = '';

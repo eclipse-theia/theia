@@ -81,6 +81,11 @@ export class VSXExtensionsViewContainer extends ViewContainer {
         const lastState = this.lastModeState.get(currentMode);
         if (lastState) {
             super.doRestoreState(lastState);
+            // A restored state can predate the available updates section or have it visible from
+            // another mode, so the mode decides its visibility again.
+            this.getParts()
+                .filter(part => part.wrapped.id === generateExtensionWidgetId(VSXExtensionsSourceOptions.OUTDATED))
+                .forEach(part => this.applyModeToPart(part));
         } else {
             for (const part of this.getParts()) {
                 this.applyModeToPart(part);
@@ -116,7 +121,9 @@ export class VSXExtensionsViewContainer extends ViewContainer {
         if (widgetsToShow.length) {
             return widgetsToShow.includes(part.wrapped.id);
         }
-        return part.wrapped.id !== generateExtensionWidgetId(VSXExtensionsSourceOptions.SEARCH_RESULT);
+        // The search result and the available updates sections only show up in their own modes.
+        return part.wrapped.id !== generateExtensionWidgetId(VSXExtensionsSourceOptions.SEARCH_RESULT)
+            && part.wrapped.id !== generateExtensionWidgetId(VSXExtensionsSourceOptions.OUTDATED);
     }
 
     protected getWidgetsForMode(): string[] {
@@ -127,6 +134,8 @@ export class VSXExtensionsViewContainer extends ViewContainer {
                 return [generateExtensionWidgetId(VSXExtensionsSourceOptions.INSTALLED)];
             case VSXSearchMode.Recommended:
                 return [generateExtensionWidgetId(VSXExtensionsSourceOptions.RECOMMENDED)];
+            case VSXSearchMode.Outdated:
+                return [generateExtensionWidgetId(VSXExtensionsSourceOptions.OUTDATED)];
             case VSXSearchMode.Search:
                 return [generateExtensionWidgetId(VSXExtensionsSourceOptions.SEARCH_RESULT)];
             default:

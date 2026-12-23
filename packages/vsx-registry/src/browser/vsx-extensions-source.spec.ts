@@ -254,4 +254,38 @@ describe('VSXExtensionsSource section entries', () => {
 
         expect(elements.map(e => e.id)).to.deep.equal(['first', 'second']);
     });
+
+    it('resolves the outdated section from resolveOutdated', async () => {
+        const outdated: ExtensionsSourceContribution = {
+            type: 'extension',
+            displayName: 'Extensions',
+            searchToken: '@extensions',
+            onDidChange: new Emitter<void>().event,
+            resolveOutdated: () => [makeElement('a.b')]
+        };
+
+        const source = buildSource([outdated], '', VSXExtensionsSourceOptions.OUTDATED);
+
+        const elements = [...(await source.getElements())] as TaggedElement[];
+
+        expect(VSXExtensionsSourceOptions.OUTDATED).to.equal('outdated');
+        expect(elements.map(e => e.id)).to.deep.equal(['a.b']);
+    });
+
+    it('skips contributions without resolveOutdated', async () => {
+        const withoutOutdated = new StubSectionContribution('mcp-server', 'MCP Servers', '@mcp', async () => [makeElement('installed-only')]);
+        const outdated: ExtensionsSourceContribution = {
+            type: 'extension',
+            displayName: 'Extensions',
+            searchToken: '@extensions',
+            onDidChange: new Emitter<void>().event,
+            resolveOutdated: () => [makeElement('a.b')]
+        };
+
+        const source = buildSource([withoutOutdated, outdated], '', VSXExtensionsSourceOptions.OUTDATED);
+
+        const elements = [...(await source.getElements())] as TaggedElement[];
+
+        expect(elements.map(e => e.id)).to.deep.equal(['a.b']);
+    });
 });
