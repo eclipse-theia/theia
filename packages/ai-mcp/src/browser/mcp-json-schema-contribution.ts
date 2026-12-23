@@ -19,6 +19,7 @@ import { JsonSchemaContribution, JsonSchemaDataStore, JsonSchemaRegisterContext 
 import { IJSONSchema } from '@theia/core/lib/common/json-schema';
 import URI from '@theia/core/lib/common/uri';
 import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
+import { UserStorageUri } from '@theia/userstorage/lib/browser/user-storage-uri';
 import { inputsSchema } from '@theia/variable-resolver/lib/browser/variable-input-schema';
 import { MCP_JSON_SECTION, mcpJsonSchemaId } from '../common/mcp-json-preferences.js';
 
@@ -40,7 +41,10 @@ export class McpJsonSchemaContribution implements JsonSchemaContribution {
     registerSchemas(context: JsonSchemaRegisterContext): void {
         context.registerSchema({
             // Other tools use files of the same name with a different format, e.g. `.cursor/mcp.json`.
-            fileMatch: this.preferenceConfigurations.getPaths().map(path => `/${path}/${MCP_JSON_SECTION}.json`),
+            fileMatch: [
+                ...this.preferenceConfigurations.getPaths().map(path => `/${path}/${MCP_JSON_SECTION}.json`),
+                UserStorageUri.resolve(`${MCP_JSON_SECTION}.json`).toString()
+            ],
             url: mcpJsonSchemaId
         });
     }

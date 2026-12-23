@@ -97,13 +97,7 @@ export class MCPServerConfigurationProviderImpl implements MCPServerConfiguratio
 
     /** Collects the servers from the least to the most specific source, so that later entries replace earlier ones. */
     protected collectServers(): Map<string, MCPServerConfiguration> {
-        const servers = this.collectPreferenceServers();
-        for (const root of this.workspaceService.tryGetRoots().toReversed()) {
-            for (const [name, configuration] of this.collectFolderServers(root.resource)) {
-                servers.set(name, configuration);
-            }
-        }
-        return servers;
+        return new Map([...this.collectPreferenceServers(), ...this.collectUserServers(), ...this.collectWorkspaceServers()]);
     }
 
     protected collectPreferenceServers(): Map<string, MCPServerConfiguration> {
@@ -111,12 +105,38 @@ export class MCPServerConfigurationProviderImpl implements MCPServerConfiguratio
         return new Map(Object.entries(servers).map(([name, value]) => [name, { value, origin: { kind: 'preference' } }]));
     }
 
-    protected collectFolderServers(workspaceFolder: URI): Map<string, MCPServerConfiguration> {
-        const resource = workspaceFolder.toString();
-        // Reads the folder only: the effective value of the section is merged with the user-level file.
-        const content = this.preferenceService.inspectInScope<JSONValue>(MCP_JSON_SECTION, PreferenceScope.Folder, resource);
-        const uri = this.preferenceService.getConfigUri(PreferenceScope.Folder, resource, MCP_JSON_SECTION);
-        return content !== undefined && uri ? this.parseServers(content, { kind: 'file', uri, workspaceFolder }) : new Map();
+    protected collectUserServers(): Map<string, MCPServerConfiguration> {
+        return this.collectFileServers(PreferenceScope.User);
+    }
+
+    /** Collects the servers of all workspace folders. The first folder that defines a name wins. */
+    protected collectWorkspaceServers(): Map<string, MCPServerConfiguration> {
+        const servers = new Map<string, MCPServerConfiguration>();
+        const definedIn = new Map<string, URI>();
+        for (const { resource } of this.workspaceService.tryGetRoots()) {
+            for (const [name, configuration] of this.collectFileServers(PreferenceScope.Folder, resource)) {
+                const usedFolder = definedIn.get(name);
+                if (usedFolder) {
+                    this.logger.warn(`MCP server "${name}" is defined in several workspace folders. Using the definition of ${usedFolder}, ignoring the one of ${resource}.`);
+                } else {
+                    definedIn.set(name, resource);
+                    servers.set(name, configuration);
+                }
+            }
+        }
+        return servers;
+    }
+
+    /** Reads a single scope: the effective value of the section is a merge of all scopes and would mix the fields of several definitions. */
+    protected collectFileServers(scope: PreferenceScope, workspaceFolder?: URI): Map<string, MCPServerConfiguration> {
+        const resource = workspaceFolder?.toString();
+        const content = this.preferenceService.inspectInScope<JSONValue>(MCP_JSON_SECTION, scope, resource);
+        const uri = this.preferenceService.getConfigUri(scope, resource, MCP_JSON_SECTION);
+        // Until the files of a nested workspace folder that was just added are read, the preferences of the enclosing folder are returned for it.
+        if (content === undefined || !uri || workspaceFolder && !workspaceFolder.isEqualOrParent(uri)) {
+            return new Map();
+        }
+        return this.parseServers(content, { kind: 'file', uri, workspaceFolder });
     }
 
     protected parseServers(content: JSONValue, origin: MCPServerFileOrigin): Map<string, MCPServerConfiguration> {

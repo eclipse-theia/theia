@@ -90,7 +90,7 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
         this.aiConfigurationService.ready.then(async () => {
             // Autostart can take long. A change that arrives in the meantime waits in the queue instead of being lost.
             this.serverChangeQueue = this.initializeServers().catch(error => this.logger.error('Failed to initialize the MCP servers', error));
-            this.serverConfigurationProvider.onDidChange(() => this.enqueueServerChanges(this.getConfiguredServers()));
+            this.serverConfigurationProvider.onDidChange(() => this.enqueueServerChanges(() => this.getConfiguredServers()));
             await this.serverChangeQueue;
 
             this.preferenceService.onPreferenceChanged(async event => {
@@ -293,9 +293,13 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
         }
     }
 
-    protected enqueueServerChanges(newServers: MCPServersPreference): void {
+    /**
+     * @param newServers a function is called when the change is processed. This skips intermediate states: when a workspace gets a second folder,
+     * the preferences of the first one are reported as removed and added again, which must not stop its servers.
+     */
+    protected enqueueServerChanges(newServers: MCPServersPreference | (() => MCPServersPreference)): void {
         this.serverChangeQueue = this.serverChangeQueue
-            .then(() => this.handleServerChanges(newServers))
+            .then(() => this.handleServerChanges(typeof newServers === 'function' ? newServers() : newServers))
             .catch(error => {
                 // Catch here (instead of propagating) so a single failed change does not poison the queue.
                 this.logger.error('Failed to handle MCP server configuration changes', error);

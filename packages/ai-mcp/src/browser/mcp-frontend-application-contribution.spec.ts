@@ -131,6 +131,8 @@ describe('McpFrontendApplicationContribution', () => {
         const mockPreferenceService = {
             ready: Promise.resolve(),
             get: sinon.stub().returns({ 'test-server': { command: 'node', args: ['server.js'], autostart: false } }),
+            inspectInScope: sinon.stub().returns(undefined),
+            getConfigUri: sinon.stub().returns(undefined),
             onPreferenceChanged: sinon.stub().returns({ dispose: () => { } }),
         };
 
@@ -722,31 +724,54 @@ describe('McpFrontendApplicationContribution with mcp.json', () => {
 
     const FOLDER = 'file:///workspace';
     const FILE = `${FOLDER}/.vscode/mcp.json`;
+    const OTHER_FOLDER = 'file:///other';
+    const USER_FILE = 'user-storage:/user/mcp.json';
 
-    /** Holds the preference and the content of the file as the preference providers report them: without the file while the workspace is untrusted. */
+    /** Holds the preference and the content of the files as the preference providers report them: without the folder files while the workspace is untrusted. */
     class TestPreferences {
         protected readonly onPreferenceChangedEmitter = new Emitter<PreferenceChange>();
         readonly onPreferenceChanged = this.onPreferenceChangedEmitter.event;
         readonly set = sinon.stub().rejects(new Error('must not write'));
         readonly updateValue = this.set;
 
-        constructor(protected preferenceServers: object, protected file: unknown) { }
+        /** @param folderFiles the content of the file by workspace folder */
+        constructor(protected preferenceServers: object, protected readonly folderFiles: Map<string, unknown>, protected userFile: unknown) { }
 
         get(name: string, options: unknown): unknown {
             return name === MCP_SERVERS_PREF ? this.preferenceServers : options;
         }
-        inspectInScope(name: string, scope: PreferenceScope, resource: string): unknown {
-            return name === MCP_JSON_SECTION && scope === PreferenceScope.Folder && resource === FOLDER ? this.file : undefined;
+        inspectInScope(name: string, scope: PreferenceScope, resource?: string): unknown {
+            if (name !== MCP_JSON_SECTION) {
+                return undefined;
+            }
+            if (scope === PreferenceScope.User) {
+                return this.userFile;
+            }
+            return scope === PreferenceScope.Folder && resource ? this.folderFiles.get(this.findFolder(resource) ?? '') : undefined;
         }
-        getConfigUri(): URI {
-            return new URI(FILE);
+        getConfigUri(scope: PreferenceScope, resource?: string): URI | undefined {
+            if (scope === PreferenceScope.User) {
+                return new URI(USER_FILE);
+            }
+            const folder = resource && this.findFolder(resource);
+            return folder ? new URI(`${folder}/.vscode/mcp.json`) : undefined;
+        }
+        /** Like the preference providers, falls back to the innermost enclosing folder. */
+        protected findFolder(resource: string): string | undefined {
+            return Array.from(this.folderFiles.keys())
+                .filter(folder => new URI(folder).isEqualOrParent(new URI(resource)))
+                .sort((left, right) => right.length - left.length)[0];
         }
         changePreference(servers: object): void {
             this.preferenceServers = servers;
             this.fire(MCP_SERVERS_PREF);
         }
-        changeFile(content: unknown): void {
-            this.file = content;
+        changeFile(content: unknown, folder: string = FOLDER): void {
+            this.folderFiles.set(folder, content);
+            this.fire(MCP_JSON_SECTION);
+        }
+        changeUserFile(content: unknown): void {
+            this.userFile = content;
             this.fire(MCP_JSON_SECTION);
         }
         protected fire(preferenceName: string): void {
@@ -760,15 +785,36 @@ describe('McpFrontendApplicationContribution with mcp.json', () => {
         /** The servers that the manager knows, by name. */
         servers: Map<string, MCPServerDescription>;
         started: string[];
+        /** The names of the servers that were removed from the manager, which stops them. */
+        removed: string[];
         warnings: string[];
+        changeFolders(folders: string[]): void;
     }
 
     const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve));
 
-    async function start(options: { preference?: object, file?: unknown, onStart?: (name: string) => Promise<void> }): Promise<Setup> {
-        const preferences = new TestPreferences(options.preference ?? {}, options.file);
+    interface SetupOptions {
+        preference?: object;
+        userFile?: unknown;
+        /** The content of the file in {@link FOLDER}. */
+        file?: unknown;
+        /** The content of the files by workspace folder, instead of `file`. */
+        files?: Record<string, unknown>;
+        /** The workspace folders, by default those of `files`. */
+        folders?: string[];
+        /** Whether the workspace is trusted, by default `true`. */
+        trusted?: boolean;
+        onStart?: (name: string) => Promise<void>;
+    }
+
+    async function start(options: SetupOptions): Promise<Setup> {
+        const files = options.files ?? { [FOLDER]: options.file };
+        let folders = options.folders ?? Object.keys(files);
+        const onWorkspaceChangedEmitter = new Emitter<void>();
+        const preferences = new TestPreferences(options.preference ?? {}, new Map(Object.entries(files)), options.userFile);
         const servers = new Map<string, MCPServerDescription>();
         const started: string[] = [];
+        const removed: string[] = [];
         const warnings: string[] = [];
         const logger = new MockLogger();
         logger.warn = async message => { warnings.push(String(message)); };
@@ -780,7 +826,7 @@ describe('McpFrontendApplicationContribution with mcp.json', () => {
         container.bind(ILogger).toConstantValue(logger);
         container.bind<Partial<MCPServerManager>>(MCPServerManager).toConstantValue({
             addOrUpdateServer: async description => { servers.set(description.name, description); },
-            removeServer: async name => { servers.delete(name); },
+            removeServer: async name => { servers.delete(name); removed.push(name); },
             setWorkspaceRoots: () => { }
         });
         container.bind<Partial<MCPFrontendService>>(MCPFrontendService).toConstantValue({
@@ -791,13 +837,13 @@ describe('McpFrontendApplicationContribution with mcp.json', () => {
             }
         });
         container.bind(WorkspaceTrustService).toConstantValue({
-            getWorkspaceTrust: async () => true,
+            getWorkspaceTrust: async () => options.trusted ?? true,
             onDidChangeWorkspaceTrust: () => ({ dispose: () => { } }),
             refreshRestrictedModeIndicator: () => { }
         } as unknown as WorkspaceTrustService);
         container.bind(WorkspaceService).toConstantValue({
-            tryGetRoots: () => [{ resource: new URI(FOLDER) }],
-            onWorkspaceChanged: () => ({ dispose: () => { } })
+            tryGetRoots: () => folders.map(folder => ({ resource: new URI(folder) })),
+            onWorkspaceChanged: onWorkspaceChangedEmitter.event
         } as unknown as WorkspaceService);
         container.bind<Pick<AiConfigurationService, 'ready'>>(AiConfigurationService).toConstantValue({ ready: Promise.resolve() });
         container.bind(MessageService).toConstantValue({ warn: async () => undefined } as unknown as MessageService);
@@ -809,7 +855,13 @@ describe('McpFrontendApplicationContribution with mcp.json', () => {
 
         container.get(McpFrontendApplicationContribution).onStart();
         await settle();
-        return { preferences, provider: container.get(MCPServerConfigurationProvider), servers, started, warnings };
+        return {
+            preferences, provider: container.get(MCPServerConfigurationProvider), servers, started, removed, warnings,
+            changeFolders: newFolders => {
+                folders = newFolders;
+                onWorkspaceChangedEmitter.fire();
+            }
+        };
     }
 
     it('maps local and remote servers', async () => {
@@ -985,6 +1037,128 @@ describe('McpFrontendApplicationContribution with mcp.json', () => {
         await settle();
 
         expect(servers.has('late')).to.be.true;
+    });
+
+    function describeOrigin(provider: MCPServerConfigurationProvider, name: string): (string | undefined)[] | undefined {
+        const origin = provider.getServers().get(name)?.origin;
+        return origin?.kind === 'file' ? [origin.uri.toString(), origin.workspaceFolder?.toString()] : undefined;
+    }
+
+    it('provides the servers of the user-level file with and without a workspace', async () => {
+        const userFile = { servers: { user: { command: 'node' }, automatic: { command: 'node', autostart: true } } };
+        for (const files of [{}, { [FOLDER]: undefined }]) {
+            const { provider, servers, started } = await start({ userFile, files });
+
+            expect(servers.get('user')).to.deep.equal({ name: 'user', command: 'node', autostart: false });
+            expect(describeOrigin(provider, 'user')).to.deep.equal([USER_FILE, undefined]);
+            expect(started).to.deep.equal(['automatic']);
+        }
+    });
+
+    it('provides the servers of the user-level file in an untrusted workspace, but does not autostart them', async () => {
+        const { servers, started } = await start({
+            userFile: { servers: { manual: { command: 'node' }, automatic: { command: 'node', autostart: true } } },
+            trusted: false
+        });
+
+        expect(Array.from(servers.keys())).to.deep.equal(['manual', 'automatic']);
+        expect(started).to.deep.equal([]);
+    });
+
+    it('provides the servers of all workspace folders with their folder as origin', async () => {
+        const { provider, warnings } = await start({
+            files: { [FOLDER]: { servers: { first: { command: 'a' } } }, [OTHER_FOLDER]: { servers: { second: { command: 'b' } } } }
+        });
+
+        expect(describeOrigin(provider, 'first')).to.deep.equal([FILE, FOLDER]);
+        expect(describeOrigin(provider, 'second')).to.deep.equal([`${OTHER_FOLDER}/.vscode/mcp.json`, OTHER_FOLDER]);
+        expect(warnings).to.deep.equal([]);
+    });
+
+    it('prefers the folder file over the user-level file over the preference, without mixing fields', async () => {
+        const { servers, warnings } = await start({
+            preference: { all: { command: 'preference', deferLoading: true }, both: { command: 'preference', deferLoading: true } },
+            userFile: { servers: { all: { command: 'user', args: ['--user'], env: { USER: '1' } }, both: { command: 'user', args: ['--user'] } } },
+            file: { servers: { all: { command: 'folder', cwd: '/folder' } } }
+        });
+
+        expect(servers.get('all')).to.deep.equal({ name: 'all', command: 'folder', cwd: '/folder', autostart: false });
+        expect(servers.get('both')).to.deep.equal({ name: 'both', command: 'user', args: ['--user'], autostart: false });
+        expect(warnings).to.deep.equal([]);
+    });
+
+    it('uses the first folder that defines a name and logs one warning', async () => {
+        const { provider, servers, warnings } = await start({
+            files: {
+                [FOLDER]: { servers: { shared: { command: 'first' } } },
+                [OTHER_FOLDER]: { servers: { shared: { command: 'second', args: ['--second'] } } }
+            }
+        });
+        provider.getServers();
+
+        expect(servers.get('shared')).to.deep.equal({ name: 'shared', command: 'first', autostart: false });
+        expect(warnings).to.have.length(1);
+        expect(warnings[0]).to.contain('"shared"').and.to.contain(`Using the definition of ${FOLDER}, ignoring the one of ${OTHER_FOLDER}`);
+    });
+
+    it('activates the next definition when the winning one is removed', async () => {
+        const { preferences, servers, removed } = await start({
+            preference: { shared: { command: 'preference' } },
+            userFile: { servers: { shared: { command: 'user' } } },
+            files: { [FOLDER]: { servers: { shared: { command: 'first' } } }, [OTHER_FOLDER]: { servers: { shared: { command: 'second' } } } }
+        });
+        const commands: unknown[] = [];
+        for (const remove of [
+            () => preferences.changeFile({ servers: {} }),
+            () => preferences.changeFile(undefined, OTHER_FOLDER),
+            () => preferences.changeUserFile(undefined)
+        ]) {
+            remove();
+            await settle();
+            const shared = servers.get('shared');
+            commands.push(shared && 'command' in shared && shared.command);
+        }
+
+        expect(commands).to.deep.equal(['second', 'user', 'preference']);
+        expect(removed).to.deep.equal([]);
+    });
+
+    it('updates the servers when workspace folders are added and removed', async () => {
+        const { servers, changeFolders } = await start({
+            files: { [FOLDER]: { servers: { first: { command: 'a' } } }, [OTHER_FOLDER]: { servers: { second: { command: 'b' } } } },
+            folders: [FOLDER]
+        });
+        expect(Array.from(servers.keys())).to.deep.equal(['first']);
+
+        changeFolders([FOLDER, OTHER_FOLDER]);
+        await settle();
+        expect(Array.from(servers.keys())).to.have.members(['first', 'second']);
+
+        changeFolders([OTHER_FOLDER]);
+        await settle();
+        expect(Array.from(servers.keys())).to.deep.equal(['second']);
+    });
+
+    it('does not attribute the file of an enclosing folder to a nested folder whose own files are not read yet', async () => {
+        const { provider, warnings } = await start({
+            files: { [FOLDER]: { servers: { outer: { command: 'node' } } } },
+            folders: [`${FOLDER}/nested`, FOLDER]
+        });
+
+        expect(describeOrigin(provider, 'outer')).to.deep.equal([FILE, FOLDER]);
+        expect(warnings).to.deep.equal([]);
+    });
+
+    it('keeps a server whose definition is only reported as removed temporarily, as when a second folder is added', async () => {
+        const file = { servers: { first: { command: 'node' } } };
+        const { preferences, servers, removed } = await start({ file });
+
+        preferences.changeFile(undefined);
+        preferences.changeFile(file);
+        await settle();
+
+        expect(servers.has('first')).to.be.true;
+        expect(removed).to.deep.equal([]);
     });
 
     it('declares the section as restricted and folder-scoped, so that an untrusted workspace cannot provide servers', () => {

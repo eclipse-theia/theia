@@ -36,11 +36,11 @@ describe('McpJsonSchemaContribution', () => {
         store = container.get(JsonSchemaDataStore);
     });
 
-    it('applies to the workspace files that Theia reads', () => {
+    it('applies to the workspace files and the user-level file that Theia reads', () => {
         const schemas: JsonSchemaConfiguration[] = [];
         contribution.registerSchemas({ registerSchema: schema => schemas.push(schema) });
 
-        expect(schemas).to.deep.equal([{ fileMatch: ['/.theia/mcp.json', '/.vscode/mcp.json'], url: mcpJsonSchemaId }]);
+        expect(schemas).to.deep.equal([{ fileMatch: ['/.theia/mcp.json', '/.vscode/mcp.json', 'user-storage:/user/mcp.json'], url: mcpJsonSchemaId }]);
     });
 
     it('accepts and rejects the same combinations of type, command and url as the configuration provider', () => {
