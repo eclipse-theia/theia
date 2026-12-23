@@ -27,12 +27,12 @@ import { TypeHierarchyTreeModel } from './typehierarchy-tree-model.js';
 import { TypeHierarchyTree } from './typehierarchy-tree.js';
 import { codicon } from '@theia/core/lib/browser';
 import { nls } from '@theia/core/lib/common/nls';
+import { symbolIconName } from '@theia/core/lib/common/symbol-icon-name';
 
 @injectable()
 export class TypeHierarchyTreeWidget extends TreeWidget {
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    protected readonly icons = new Map(Array.from(Object.keys(SymbolKind)).map(key => [(SymbolKind as any)[key], key.toLocaleLowerCase()] as [number, string]));
+    protected readonly icons = new Map<number, string>(Object.entries(SymbolKind).map(([name, kind]) => [kind, symbolIconName(name)]));
 
     @inject(EditorManager) readonly editorManager: EditorManager;
 
@@ -69,7 +69,7 @@ export class TypeHierarchyTreeWidget extends TreeWidget {
      */
     protected override renderIcon(node: TreeNode): React.ReactNode {
         if (TypeHierarchyTree.Node.is(node)) {
-            return <div className={'symbol-icon-center codicon codicon-symbol-' + this.icons.get(node.item.kind) || 'unknown'}></div>;
+            return <div className={'symbol-icon-center codicon codicon-symbol-' + (this.icons.get(node.item.kind) ?? 'unknown')}></div>;
         }
         return undefined;
     }
