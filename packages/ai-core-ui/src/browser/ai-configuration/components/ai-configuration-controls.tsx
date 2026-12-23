@@ -103,8 +103,9 @@ export function clampNumber(value: number, min: number | undefined, max: number 
 
 /** A `− value +` numeric stepper. Commits on blur/Enter (typing) and immediately on the buttons. */
 export const AiNumberStepper: React.FC<{
-    value: number;
+    value: number | undefined;
     ariaLabel: string;
+    placeholder?: string;
     /**
      * Whole numbers only, i.e. the preference is declared `integer`. A `number` preference keeps what the
      * user typed: rounding it would turn a delay of `1.5` seconds into `2` on commit.
@@ -113,20 +114,38 @@ export const AiNumberStepper: React.FC<{
     min?: number;
     max?: number;
     disabled?: boolean;
-    onCommit: (value: number) => void;
-}> = ({ value, ariaLabel, integer, min, max, disabled, onCommit }) => {
-    const [draft, setDraft] = React.useState(String(value));
-    React.useEffect(() => setDraft(String(value)), [value]);
+    onCommit: (value: number | undefined) => void;
+}> = ({ value, ariaLabel, placeholder, integer, min, max, disabled, onCommit }) => {
+    const [draft, setDraft] = React.useState(value === undefined ? '' : String(value));
+    React.useEffect(() => setDraft(value === undefined ? '' : String(value)), [value]);
     const commitDraft = (): void => {
-        const parsed = Number(draft);
+        const trimmed = draft.trim();
+        if (trimmed === '') {
+            setDraft('');
+            if (value !== undefined) {
+                onCommit(undefined);
+            }
+            return;
+        }
+        const parsed = Number(trimmed);
+        if (Number.isNaN(parsed)) {
+            setDraft(value === undefined ? '' : String(value));
+            return;
+        }
         const rounded = integer ? Math.round(parsed) : parsed;
-        const next = clampNumber(Number.isNaN(parsed) ? value : rounded, min, max);
+        const next = clampNumber(rounded, min, max);
         setDraft(String(next));
         if (next !== value) {
             onCommit(next);
         }
     };
     const step = (delta: number): void => {
+        if (value === undefined) {
+            if (delta > 0) {
+                onCommit(clampNumber(min ?? 0, min, max));
+            }
+            return;
+        }
         const next = clampNumber(value + delta, min, max);
         if (next !== value) {
             onCommit(next);
@@ -138,13 +157,14 @@ export const AiNumberStepper: React.FC<{
                 type='button'
                 className='ai-config-stepper-button'
                 aria-label={nls.localize('theia/ai/core/aiConfiguration/decrease', 'Decrease')}
-                disabled={disabled || (min !== undefined && value <= min)}
+                disabled={disabled || value === undefined || (min !== undefined && value <= min)}
                 onClick={() => step(-1)}
             >−</button>
             <input
                 className='ai-config-stepper-input'
                 inputMode='numeric'
                 aria-label={ariaLabel}
+                placeholder={placeholder}
                 value={draft}
                 disabled={disabled}
                 onChange={e => setDraft(e.target.value)}
@@ -155,13 +175,12 @@ export const AiNumberStepper: React.FC<{
                 type='button'
                 className='ai-config-stepper-button'
                 aria-label={nls.localize('theia/ai/core/aiConfiguration/increase', 'Increase')}
-                disabled={disabled || (max !== undefined && value >= max)}
+                disabled={disabled || (value !== undefined && max !== undefined && value >= max)}
                 onClick={() => step(1)}
             >+</button>
         </span>
     </span>;
 };
-
 /**
  * A `string[]` editor mirroring the Settings UI array input: each value is a list row with a hover-revealed
  * remove button, and a final "Add Value…" input (Enter or the + button appends). It reuses the Settings UI's

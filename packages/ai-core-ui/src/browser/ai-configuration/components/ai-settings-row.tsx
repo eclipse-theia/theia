@@ -140,8 +140,9 @@ export const AiSettingsRowControl: React.FC<{
             />;
         case 'number':
             return <AiNumberStepper
-                value={typeof value === 'number' ? value : (control.min ?? 0)}
+                value={typeof value === 'number' ? value : undefined}
                 ariaLabel={label}
+                placeholder={nls.localize('theia/ai/core/aiConfiguration/notSet', 'Not set')}
                 integer={control.integer}
                 min={control.min}
                 max={control.max}
