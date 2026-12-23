@@ -181,7 +181,8 @@ export class MCPServer {
                 console.log(`Connecting to server "${this.description.name}" via MCP Server Communication with URL: ${this.description.serverUrl}`);
 
                 if (this.description.headers) {
-                    descHeaders = this.description.headers;
+                    descHeaders = Object.fromEntries(Object.entries(this.description.headers)
+                        .map(([name, value]) => [name, this.resolveEnvironmentVariables(value)]));
                 }
 
                 if (this.description.serverAuthToken) {
@@ -189,10 +190,11 @@ export class MCPServer {
                         descHeaders = {};
                     }
 
+                    const token = this.resolveEnvironmentVariables(this.description.serverAuthToken);
                     if (this.description.serverAuthTokenHeader) {
-                        descHeaders = { ...descHeaders, [this.description.serverAuthTokenHeader]: this.description.serverAuthToken };
+                        descHeaders = { ...descHeaders, [this.description.serverAuthTokenHeader]: token };
                     } else {
-                        descHeaders = { ...descHeaders, Authorization: `Bearer ${this.description.serverAuthToken}` };
+                        descHeaders = { ...descHeaders, Authorization: `Bearer ${token}` };
                     }
                 }
 
@@ -257,6 +259,10 @@ export class MCPServer {
         }
     }
 
+    protected resolveEnvironmentVariables(value: string): string {
+        return value.replace(/\$\{env[.:]([^}]+)\}/g, (match, name: string) => process.env[name] ?? '');
+    }
+
     /**
      * The configured `env` overlays the base environment, then PLUGIN_ROOT and PLUGIN_DATA are set
      * last, replacing any same-named entries. That order is what the Agent Plugins specification
@@ -274,7 +280,8 @@ export class MCPServer {
 
         const mergedEnv: Record<string, string> = {
             ...sanitizedEnv,
-            ...(description.env || {})
+            ...Object.fromEntries(Object.entries(description.env || {})
+                .map(([name, value]) => [name, this.resolveEnvironmentVariables(value)]))
         };
         if (description.pluginRoot) {
             mergedEnv.PLUGIN_ROOT = description.pluginRoot;
