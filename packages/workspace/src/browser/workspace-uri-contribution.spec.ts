@@ -193,6 +193,137 @@ describe('WorkspaceUriLabelProviderContribution class', () => {
             expect(events.some(event => event.affects(new URI('file:///home/alice/app/src/index.ts')))).to.be.true;
             expect(events.some(event => event.affects(new URI('file:///home/bob/lib')))).to.be.false;
         });
+
+        it('should append workspaceSuffix when a matching formatter defines one', () => {
+            const disposable = labelProvider.registerFormatter({
+                scheme: 'file',
+                formatting: {
+                    label: '${path}',
+                    separator: '/',
+                    workspaceSuffix: 'SSH: remote'
+                }
+            });
+            try {
+                expect(labelProvider.getName(new URI('file:///workspace'))).eq('workspace [SSH: remote]');
+                expect(labelProvider.getName(FileStat.dir('file:///workspace'))).eq('workspace [SSH: remote]');
+
+                setRoots([FileStat.dir('file:///home/alice/app'), FileStat.dir('file:///home/bob/app')]);
+                expect(labelProvider.getName(new URI('file:///home/alice/app'))).eq('alice/app [SSH: remote]');
+            } finally {
+                disposable.dispose();
+            }
+            expect(labelProvider.getName(new URI('file:///home/alice/app'))).eq('alice/app');
+        });
+
+        it('should not append workspaceSuffix when a matching formatter omits or empties it', () => {
+            const withoutSuffix = labelProvider.registerFormatter({
+                scheme: 'file',
+                formatting: {
+                    label: '${path}',
+                    separator: '/'
+                }
+            });
+            try {
+                expect(labelProvider.getName(new URI('file:///workspace'))).eq('workspace');
+            } finally {
+                withoutSuffix.dispose();
+            }
+
+            const emptySuffix = labelProvider.registerFormatter({
+                scheme: 'file',
+                formatting: {
+                    label: '${path}',
+                    separator: '/',
+                    workspaceSuffix: ''
+                }
+            });
+            try {
+                expect(labelProvider.getName(new URI('file:///workspace'))).eq('workspace');
+            } finally {
+                emptySuffix.dispose();
+            }
+        });
+
+        it('should not append workspaceSuffix when no formatter matches the workspace URI', () => {
+            setRoots([FileStat.dir('file://local-host/workspace')]);
+            const otherAuthority = labelProvider.registerFormatter({
+                scheme: 'file',
+                authority: 'remote-host',
+                formatting: {
+                    label: '${path}',
+                    separator: '/',
+                    workspaceSuffix: 'Remote'
+                }
+            });
+            const otherScheme = labelProvider.registerFormatter({
+                scheme: 'ssh',
+                formatting: {
+                    label: '${path}',
+                    separator: '/',
+                    workspaceSuffix: 'SSH'
+                }
+            });
+            try {
+                expect(labelProvider.getName(new URI('file://local-host/workspace'))).eq('workspace');
+            } finally {
+                otherAuthority.dispose();
+                otherScheme.dispose();
+            }
+        });
+
+        it('should not append workspaceSuffix to ordinary files or non-root folders', () => {
+            const disposable = labelProvider.registerFormatter({
+                scheme: 'file',
+                formatting: {
+                    label: '${path}',
+                    separator: '/',
+                    workspaceSuffix: 'SSH: remote'
+                }
+            });
+            try {
+                expect(labelProvider.getName(new URI('file:///workspace/jacques.doc'))).eq('jacques.doc');
+                expect(labelProvider.getName(FileStat.file('file:///workspace/jacques.doc'))).eq('jacques.doc');
+                expect(labelProvider.getName(FileStat.dir('file:///workspace/subfolder'))).eq('subfolder');
+            } finally {
+                disposable.dispose();
+            }
+        });
+
+        it('should still ignore configured workspace root names while applying workspaceSuffix', () => {
+            setRoots([FileStat.dir('file:///home/alice/app'), FileStat.dir('file:///home/bob/lib')]);
+            stubs.push(sinon.stub(workspaceService, 'getConfiguredRootName').callsFake(uri => uri.isEqual(new URI('file:///home/alice/app')) ? 'My App' : undefined));
+            const disposable = labelProvider.registerFormatter({
+                scheme: 'file',
+                formatting: {
+                    label: '${path}',
+                    separator: '/',
+                    workspaceSuffix: 'Remote'
+                }
+            });
+            try {
+                expect(labelProvider.getName(new URI('file:///home/alice/app'))).eq('app [Remote]');
+                expect(labelProvider.getDetails(new URI('file:///home/alice/app/src/index.ts'))).eq('My App • src');
+            } finally {
+                disposable.dispose();
+            }
+        });
+
+        it('should append workspaceSuffix on the fallback path when getRootName returns undefined for a workspace root', () => {
+            stubs.push(sinon.stub(workspaceService, 'getRootName').returns(undefined));
+            const disposable = labelProvider.registerFormatter({
+                scheme: 'file',
+                formatting: {
+                    label: '${path}',
+                    separator: '/',
+                    workspaceSuffix: 'SSH: remote'
+                }
+            });
+            try {
+                expect(labelProvider.getName(new URI('file:///workspace'))).eq('workspace [SSH: remote]');
+            } finally {
+                disposable.dispose();
+            }
+        });
     });
 
     describe('getDetails()', () => {
