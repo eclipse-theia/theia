@@ -25,10 +25,11 @@ FrontendApplicationConfigProvider.set({});
 
 import { expect } from 'chai';
 import URI from '@theia/core/lib/common/uri';
+import { Disposable } from '@theia/core/lib/common';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { FileSystemProvider, FileSystemProviderCapabilities } from '@theia/filesystem/lib/common/files';
 import { PLUGINS_SCHEME } from '@theia/plugin-utils/lib/common/constants';
-import { DeployedPlugin, GrammarsContribution } from '../../common/index.js';
+import { DeployedPlugin, GrammarsContribution, PluginContribution } from '../../common/index.js';
 import { PluginContributionHandler } from './plugin-contribution-handler.js';
 
 disableJSDOM();
@@ -107,6 +108,49 @@ describe('PluginContributionHandler', () => {
 
             await load().then(() => expect.fail('expected the load to fail'), error => expect(String(error)).to.contain('source.acme'));
             expect(handler.reads).to.be.empty;
+        });
+    });
+
+    describe('view order', () => {
+
+        let handler: PluginContributionHandler;
+        let orders: Map<string, number | undefined>;
+
+        function handle(contributes: PluginContribution): void {
+            handler.handleContributions('client', { metadata: { model: { id: 'sample.plugin' } }, contributes } as unknown as DeployedPlugin);
+        }
+
+        beforeEach(() => {
+            handler = new PluginContributionHandler();
+            orders = new Map();
+            Object.assign(handler, {
+                registerCommands: () => Disposable.NULL,
+                menusContributionHandler: { handle: () => Disposable.NULL },
+                keybindingsContributionHandler: { handle: () => Disposable.NULL },
+                viewRegistry: {
+                    registerViewContainer: () => Disposable.NULL,
+                    registerView: (_location: string, view: { id: string }, order?: number) => {
+                        orders.set(view.id, order);
+                        return Disposable.NULL;
+                    }
+                }
+            });
+        });
+
+        it('orders a plugin\'s views by manifest position in the containers it declares, and leaves its views elsewhere unordered', () => {
+            handle({
+                viewsContainers: { activitybar: [{ id: 'sidebar', title: 'Sidebar', iconUrl: '' }] },
+                views: {
+                    sidebar: [{ id: 'sidebar.first', name: 'First' }, { id: 'sidebar.second', name: 'Second' }],
+                    explorer: [{ id: 'explorer.view', name: 'Explorer View' }]
+                }
+            });
+
+            expect([...orders]).to.deep.equal([
+                ['sidebar.first', 1],
+                ['sidebar.second', 2],
+                ['explorer.view', undefined]
+            ]);
         });
     });
 });
