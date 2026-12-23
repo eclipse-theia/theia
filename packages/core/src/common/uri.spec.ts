@@ -273,6 +273,11 @@ describe('uri', () => {
         }
         checkResolution('file:///home/hello/', ['some-segment'], 'file:///home/hello/some-segment');
         checkResolution('file:///home/hello', ['/this/is-already/absolute'], 'file:///this/is-already/absolute');
+        checkResolution('file:///foo', ['..'], 'file:///');
+
+        it('should normalize file:///foo/.. to file:///', () => {
+            expect(URI.fromFilePath('/foo/..').normalizePath().toString()).equals('file:///');
+        });
     });
 
 });
