@@ -21,6 +21,7 @@ export * from './chat-model-serialization.js';
 export * from './chat-content-deserializer.js';
 export * from './chat-model-util.js';
 export * from './chat-request-parser.js';
+export * from './chat-request-queue.js';
 export * from './chat-service.js';
 export * from './chat-session-compaction.js';
 export * from './chat-session-store.js';

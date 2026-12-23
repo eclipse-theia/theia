@@ -184,6 +184,8 @@ function makeChatService(newSession: ReturnType<typeof makeNewSession>, response
         deleteChangeSet: sinon.stub(),
         deleteChangeSetElement: sinon.stub(),
         cancelRequest: sinon.stub().resolves(),
+        enqueueRequest: sinon.stub().resolves(undefined),
+        getRequestQueue: sinon.stub(),
         getOrRestoreSession: sinon.stub().resolves(undefined),
         getPersistedSessions: sinon.stub().resolves({}),
         hasPersistedSessions: sinon.stub().resolves(false),

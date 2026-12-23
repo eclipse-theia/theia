@@ -607,6 +607,115 @@ div:last-child>.theia-ChatNode {
   background-color: var(--theia-toolbar-hoverBackground);
 }
 
+.theia-ChatInput-Queue {
+  margin: 0 16px -5px 16px;
+  padding: 2px 2px 9px 2px;
+  border: var(--theia-border-width) solid var(--theia-dropdown-border);
+  border-radius: 4px 4px 0 0;
+  background-color: var(--theia-activityBar-background);
+  display: flex;
+  flex-direction: column;
+}
+
+.theia-ChatInput-Queue-Header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px;
+  font-size: 12px;
+}
+
+.theia-ChatInput-Queue-Title {
+  color: var(--theia-disabledForeground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.theia-ChatInput-Queue-Paused {
+  padding: 0 6px;
+  border-radius: 8px;
+  background-color: var(--theia-badge-background);
+  color: var(--theia-badge-foreground);
+  font-size: 11px;
+}
+
+.theia-ChatInput-Queue-Actions {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.theia-ChatInput-Queue-Action,
+.theia-ChatInput-Queue-Item-Remove {
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--theia-foreground);
+  cursor: pointer;
+}
+
+.theia-ChatInput-Queue-Action {
+  padding: 1px 6px;
+  font-size: 12px;
+}
+
+.theia-ChatInput-Queue-Action:hover,
+.theia-ChatInput-Queue-Item-Remove:hover {
+  background-color: var(--theia-toolbar-hoverBackground);
+}
+
+.theia-ChatInput-Queue-Action:focus-visible,
+.theia-ChatInput-Queue-Item-Remove:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: -1px;
+}
+
+.theia-ChatInput-Queue-List {
+  list-style: none;
+  margin: 0;
+  padding: 0 4px;
+  /* about four messages, then scroll */
+  max-height: calc(4 * 22px);
+  overflow-y: auto;
+}
+
+.theia-ChatInput-Queue-Item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+}
+
+.theia-ChatInput-Queue-Item-Position {
+  flex: none;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-ChatInput-Queue-Item-Text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.theia-ChatInput-Queue-Item-Attachment {
+  flex: none;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-ChatInput-Queue-Item-Remove {
+  flex: none;
+  padding: 2px;
+  visibility: hidden;
+}
+
+.theia-ChatInput-Queue-Item:hover .theia-ChatInput-Queue-Item-Remove,
+.theia-ChatInput-Queue-Item-Remove:focus-visible {
+  visibility: visible;
+}
+
 .theia-ChatInput-ChangeSet-title.rejected {
   text-decoration: line-through;
 }
