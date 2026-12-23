@@ -24,9 +24,10 @@ import { ItemNode, CallerNode } from './callhierarchy-tree.js';
 import { CallHierarchyTreeModel } from './callhierarchy-tree-model.js';
 import { CALLHIERARCHY_ID, CallHierarchyItem, CallHierarchyIncomingCall, CALL_HIERARCHY_LABEL } from '../callhierarchy.js';
 import URI from '@theia/core/lib/common/uri';
-import { Location, Range, SymbolKind, DocumentUri, SymbolTag } from '@theia/core/shared/vscode-languageserver-protocol';
+import { Location, Range, DocumentUri, SymbolTag } from '@theia/core/shared/vscode-languageserver-protocol';
 import { EditorManager } from '@theia/editor/lib/browser';
 import { nls } from '@theia/core/lib/common/nls';
+import { lspSymbolIconName } from '@theia/core/lib/common/symbol-icon-name';
 import * as React from '@theia/core/shared/react';
 
 export const HIERARCHY_TREE_CLASS = 'theia-CallHierarchyTree';
@@ -151,27 +152,7 @@ export class CallHierarchyTreeWidget extends TreeWidget {
     }
 
     protected toIconClass(symbolKind: number): string {
-        switch (symbolKind) {
-            case SymbolKind.File: return 'file';
-            case SymbolKind.Module: return 'module';
-            case SymbolKind.Namespace: return 'namespace';
-            case SymbolKind.Package: return 'package';
-            case SymbolKind.Class: return 'class';
-            case SymbolKind.Method: return 'method';
-            case SymbolKind.Property: return 'property';
-            case SymbolKind.Field: return 'field';
-            case SymbolKind.Constructor: return 'constructor';
-            case SymbolKind.Enum: return 'enum';
-            case SymbolKind.Interface: return 'interface';
-            case SymbolKind.Function: return 'function';
-            case SymbolKind.Variable: return 'variable';
-            case SymbolKind.Constant: return 'constant';
-            case SymbolKind.String: return 'string';
-            case SymbolKind.Number: return 'number';
-            case SymbolKind.Boolean: return 'boolean';
-            case SymbolKind.Array: return 'array';
-            default: return 'unknown';
-        }
+        return lspSymbolIconName(symbolKind) ?? 'unknown';
     }
 
     private openEditor(node: TreeNode, keepFocus: boolean): void {
