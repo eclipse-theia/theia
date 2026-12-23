@@ -25,6 +25,8 @@ import { PluginDirectoryNamingImpl } from '../common/plugin/plugin-directory-nam
 import { ResolvedPluginEntry } from '../common/plugin/plugin-registry-types.js';
 import { ExtractedPluginTree, GitHubTarballSource, PluginTarballRequest } from './github-tarball-source.js';
 import { PluginInstallBackendServiceImpl } from './plugin-install-backend-service.js';
+import { AsyncSubscription, SubscribeCallback } from '@theia/core/shared/@parcel/watcher';
+import { FakeDirectorySubscriptions } from './test/fake-directory-subscriptions.js';
 
 const REGISTRY_METADATA_FILE = '.registry.json';
 const DIRECTORY_NAME = 'io.github.example_demo-plugin';
@@ -125,6 +127,21 @@ class TestPluginInstallBackendService extends PluginInstallBackendServiceImpl {
     /** Exposes the startup staging sweep so it can be asserted without going through @postConstruct. */
     sweepStaging(): Promise<void> {
         return this.sweepStagingFolders();
+    }
+}
+
+/** Replaces the `@parcel/watcher` subscription with a fake, so watcher errors can be delivered on demand. */
+class FakeWatcherPluginInstallBackendService extends TestPluginInstallBackendService {
+    constructor(pluginsDirectory: string, dataDirectory: string, readonly subscriptions: FakeDirectorySubscriptions, restartDelays: number[], stablePeriod: number) {
+        super(pluginsDirectory, dataDirectory, new FakeTarballSource(PLUGIN_FILES));
+        Object.assign(this, { watcherRestartDelays: restartDelays, watcherStablePeriod: stablePeriod });
+    }
+    protected override subscribeToDirectory(_directory: string, callback: SubscribeCallback): Promise<AsyncSubscription> {
+        return this.subscriptions.subscribe(callback);
+    }
+    /** Pretends that the current watcher was started `ms` ago. */
+    ageWatcher(ms: number): void {
+        this.watcherStartedAt = Date.now() - ms;
     }
 }
 
@@ -655,5 +672,157 @@ describe('PluginInstallBackendService', () => {
 
     it('exposes the plugins root so the frontend can contribute skill roots beneath it', async () => {
         expect(await service().getPluginsRoot()).to.equal(root);
+    });
+
+    describe('after a watcher error', () => {
+
+        /** Longer than the 300 ms debounce of change notifications. */
+        const SETTLE_MS = 400;
+
+        let subscriptions: FakeDirectorySubscriptions;
+        let changes: number;
+        let stopped: number;
+
+        beforeEach(() => {
+            subscriptions = new FakeDirectorySubscriptions();
+            changes = 0;
+            stopped = 0;
+        });
+
+        function watchedService(restartDelays = [10, 10, 10], stablePeriod = 60_000): FakeWatcherPluginInstallBackendService {
+            const instance = new FakeWatcherPluginInstallBackendService(root, dataRoot, subscriptions, restartDelays, stablePeriod);
+            created.push(instance);
+            instance.setClient({ notifyDidChangeInstalledPlugins: () => { changes += 1; }, notifyWatcherStopped: () => { stopped += 1; } });
+            return instance;
+        }
+
+        function settle(ms = SETTLE_MS): Promise<void> {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        }
+
+        it('subscribes again and tells clients to re-read the folder, without reporting the stop', async () => {
+            watchedService();
+            await subscriptions.waitForCount(1);
+
+            subscriptions.fail();
+            await subscriptions.waitForCount(2);
+            await settle();
+
+            expect(subscriptions.unsubscribed).to.equal(1);
+            expect(changes).to.equal(1);
+            expect(stopped).to.equal(0);
+        });
+
+        it('reports the stop once all restart attempts have failed', async () => {
+            watchedService([10, 10]);
+            await subscriptions.waitForCount(1);
+
+            subscriptions.fail();
+            await subscriptions.waitForCount(2);
+            subscriptions.fail();
+            await subscriptions.waitForCount(3);
+            subscriptions.fail();
+            await settle();
+
+            expect(subscriptions.count).to.equal(3);
+            expect(stopped).to.equal(1);
+        });
+
+        it('counts a failed subscribe as a failed restart attempt', async () => {
+            watchedService([10, 10]);
+            await subscriptions.waitForCount(1);
+
+            subscriptions.failingSubscribes = 1;
+            subscriptions.fail();
+            await subscriptions.waitForCount(3);
+            await settle();
+
+            expect(stopped).to.equal(0);
+            expect(changes).to.equal(1);
+        });
+
+        it('starts counting restart attempts again once the watcher has been stable', async () => {
+            watchedService([10], 0);
+            await subscriptions.waitForCount(1);
+
+            subscriptions.fail();
+            await subscriptions.waitForCount(2);
+            await settle(20);
+            subscriptions.fail();
+            await subscriptions.waitForCount(3);
+
+            expect(stopped).to.equal(0);
+        });
+
+        it('does not subscribe again once the last client has disconnected', async () => {
+            const instance = new FakeWatcherPluginInstallBackendService(root, dataRoot, subscriptions, [50], 60_000);
+            created.push(instance);
+            const client = { notifyDidChangeInstalledPlugins: () => { }, notifyWatcherStopped: () => { stopped += 1; } };
+            instance.setClient(client);
+            await subscriptions.waitForCount(1);
+
+            subscriptions.fail();
+            instance.disconnectClient(client);
+            await settle(100);
+
+            expect(subscriptions.count).to.equal(1);
+            expect(stopped).to.equal(0);
+        });
+
+        it('reports the stop when restarts keep failing after a long-running watcher', async () => {
+            const instance = watchedService([10, 10]);
+            await subscriptions.waitForCount(1);
+            instance.ageWatcher(120_000);
+
+            subscriptions.failingSubscribes = 10;
+            subscriptions.fail();
+            await settle();
+
+            expect(subscriptions.count).to.equal(3);
+            expect(stopped).to.equal(1);
+        });
+
+        it('ignores a restart that fails after the client reconnected', async () => {
+            const instance = new FakeWatcherPluginInstallBackendService(root, dataRoot, subscriptions, [10], 60_000);
+            created.push(instance);
+            const client = { notifyDidChangeInstalledPlugins: () => { }, notifyWatcherStopped: () => { stopped += 1; } };
+            instance.setClient(client);
+            await subscriptions.waitForCount(1);
+
+            subscriptions.hold = true;
+            subscriptions.fail();
+            await subscriptions.waitForCount(2);
+            instance.disconnectClient(client);
+            subscriptions.hold = false;
+            instance.setClient(client);
+            await subscriptions.waitForCount(3);
+            subscriptions.pending[0].reject(new Error('inotify_add_watch failed'));
+            await settle(100);
+
+            expect(subscriptions.count).to.equal(3);
+            expect(stopped).to.equal(0);
+        });
+
+        it('keeps watching when the first subscribe fails after the client reconnected', async () => {
+            const instance = new FakeWatcherPluginInstallBackendService(root, dataRoot, subscriptions, [10], 60_000);
+            created.push(instance);
+            const client = { notifyDidChangeInstalledPlugins: () => { }, notifyWatcherStopped: () => { stopped += 1; } };
+            subscriptions.hold = true;
+            instance.setClient(client);
+            await subscriptions.waitForCount(1);
+            instance.disconnectClient(client);
+            instance.setClient(client);
+            await subscriptions.waitForCount(2);
+
+            subscriptions.pending[0].reject(new Error('inotify_add_watch failed'));
+            await settle(20);
+            subscriptions.pending[1].resolve();
+            await settle(20);
+
+            expect(subscriptions.unsubscribed).to.equal(0);
+            subscriptions.hold = false;
+            subscriptions.fail();
+            await subscriptions.waitForCount(3);
+        });
     });
 });

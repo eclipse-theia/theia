@@ -17,7 +17,7 @@
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
-import { AsyncSubscription, subscribe } from '@theia/core/shared/@parcel/watcher';
+import { AsyncSubscription, subscribe, SubscribeCallback } from '@theia/core/shared/@parcel/watcher';
 import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
 import { Disposable, ILogger, PreferenceService } from '@theia/core';
 import { Headers, RequestContext, RequestService } from '@theia/core/shared/@theia/request';
@@ -79,6 +79,16 @@ export class SkillInstallBackendServiceImpl implements SkillInstallBackendServic
     protected subscription: AsyncSubscription | undefined;
     protected watching = false;
     protected notifyTimeout: ReturnType<typeof setTimeout> | undefined;
+
+    /** Delays (ms) before subscribing again after consecutive watcher errors. Clients are told the watcher stopped once they are used up. */
+    protected readonly watcherRestartDelays: readonly number[] = [1000, 5000, 30000];
+    /** Time (ms) after which a watcher counts as stable, so that a later error starts with the first restart delay again. */
+    protected readonly watcherStablePeriod = 60000;
+    protected watcherRestartAttempts = 0;
+    protected watcherRestartTimeout: ReturnType<typeof setTimeout> | undefined;
+    protected watcherStartedAt: number | undefined;
+    /** Increases with every start and stop of the watcher, so that results of a superseded start are ignored. */
+    protected watcherGeneration = 0;
 
     /** Caches each skill folder's content hash keyed on a cheap stat signature, so drift detection avoids re-reading unchanged files. */
     protected readonly hashCache = new Map<string, { signature: string; contentHash: string }>();
@@ -464,17 +474,24 @@ export class SkillInstallBackendServiceImpl implements SkillInstallBackendServic
      * across platforms.
      */
     protected ensureWatching(): void {
-        if (this.watching) {
+        // A pending restart starts the watcher by itself.
+        if (this.watching || this.watcherRestartTimeout) {
             return;
         }
+        this.watcherRestartAttempts = 0;
+        this.startWatching(false);
+    }
+
+    protected startWatching(restart: boolean): void {
         this.watching = true;
+        const generation = ++this.watcherGeneration;
         const root = this.skillsRoot();
         fs.mkdir(root, { recursive: true })
-            .then(() => subscribe(root, (error, events) => {
+            .then(() => this.subscribeToDirectory(root, (error, events) => {
                 if (error) {
-                    this.logger.warn('Stopped watching the skills directory after a watcher error.', error);
-                    this.stopWatching();
-                    this.notifyWatcherStopped();
+                    if (generation === this.watcherGeneration) {
+                        this.handleWatcherError(error);
+                    }
                     return;
                 }
                 if (events.length > 0) {
@@ -482,23 +499,76 @@ export class SkillInstallBackendServiceImpl implements SkillInstallBackendServic
                 }
             }))
             .then(subscription => {
-                // A disconnect (stopWatching) or a concurrent ensureWatching may have run
-                // while the subscription was pending; tear it down if we were superseded so
-                // we never leak an orphaned watcher.
-                if (!this.watching || this.subscription) {
+                // A disconnect (stopWatching) or a restart may have run while the subscription
+                // was pending; tear it down if we were superseded so we never leak an orphaned watcher.
+                if (generation !== this.watcherGeneration) {
                     subscription.unsubscribe();
                     return;
                 }
                 this.subscription = subscription;
+                this.watcherStartedAt = Date.now();
+                if (restart) {
+                    // Changes made while the watcher was down were not reported.
+                    this.scheduleNotify();
+                }
             })
             .catch(error => {
+                if (generation !== this.watcherGeneration) {
+                    // Superseded: a newer start or a stop owns the watcher state now.
+                    return;
+                }
+                if (restart) {
+                    this.handleWatcherError(error);
+                    return;
+                }
                 this.watching = false;
                 this.logger.warn('Could not watch the skills directory for changes.', error);
             });
     }
 
+    /**
+     * Subscribes again after a watcher error, with a back-off of {@link watcherRestartDelays}. A new
+     * subscription recovers from errors such as `Unable to poll: Interrupted system call`, which
+     * `@parcel/watcher` reports on Linux when a signal interrupts its inotify thread. Clients are
+     * told that the watcher stopped only once all restart attempts have failed.
+     */
+    protected handleWatcherError(error: unknown): void {
+        if (!this.watching) {
+            // Already handled, or stopped because the last client disconnected.
+            return;
+        }
+        const stable = this.watcherStartedAt !== undefined && Date.now() - this.watcherStartedAt >= this.watcherStablePeriod;
+        this.stopWatching();
+        if (stable) {
+            this.watcherRestartAttempts = 0;
+        }
+        const delay = this.watcherRestartDelays[this.watcherRestartAttempts];
+        if (delay === undefined) {
+            this.logger.warn('Stopped watching the skills directory after repeated watcher errors.', error);
+            this.notifyWatcherStopped();
+            return;
+        }
+        this.watcherRestartAttempts += 1;
+        this.logger.warn(`Restarting the watcher of the skills directory in ${delay} ms after a watcher error.`, error);
+        this.watcherRestartTimeout = setTimeout(() => {
+            this.watcherRestartTimeout = undefined;
+            this.startWatching(true);
+        }, delay);
+    }
+
+    /** Subscribes to changes below `directory`. `protected` so that tests can replace `@parcel/watcher`. */
+    protected subscribeToDirectory(directory: string, callback: SubscribeCallback): Promise<AsyncSubscription> {
+        return subscribe(directory, callback);
+    }
+
     protected stopWatching(): void {
         this.watching = false;
+        this.watcherGeneration += 1;
+        this.watcherStartedAt = undefined;
+        if (this.watcherRestartTimeout) {
+            clearTimeout(this.watcherRestartTimeout);
+            this.watcherRestartTimeout = undefined;
+        }
         if (this.notifyTimeout) {
             clearTimeout(this.notifyTimeout);
             this.notifyTimeout = undefined;
