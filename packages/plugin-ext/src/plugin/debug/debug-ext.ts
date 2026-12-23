@@ -375,7 +375,8 @@ export class DebugExtImpl implements DebugExt {
         }
         for (const b of changed) {
             const bExt = this._breakpoints.get(b.id);
-            if (bExt) {
+            // The frontend also reports breakpoints that did not change, e.g. the other breakpoints of a file when one is added.
+            if (bExt && !this.hasSameValues(bExt, b)) {
                 const { functionName, location, enabled, condition, hitCondition, logMessage } = b;
                 if (bExt instanceof FunctionBreakpoint && functionName) {
                     Object.assign(bExt, { enabled, condition, hitCondition, logMessage, functionName });
@@ -389,6 +390,27 @@ export class DebugExtImpl implements DebugExt {
         if (a.length || r.length || c.length) {
             this.onDidChangeBreakpointsEmitter.fire({ added: a, removed: r, changed: c });
         }
+    }
+
+    /**
+     * Whether a breakpoint of the plugin API has the values that the frontend reports for it.
+     *
+     * Only the start of the range of a source breakpoint is compared, as the frontend knows no end position.
+     */
+    protected hasSameValues(bExt: theia.Breakpoint, { functionName, location, enabled, condition, hitCondition, logMessage }: Breakpoint): boolean {
+        if (bExt.enabled !== enabled || bExt.condition !== condition || bExt.hitCondition !== hitCondition || bExt.logMessage !== logMessage) {
+            return false;
+        }
+        if (bExt instanceof FunctionBreakpoint && functionName) {
+            return bExt.functionName === functionName;
+        }
+        if (bExt instanceof SourceBreakpoint && location) {
+            const { uri, range: { start } } = bExt.location;
+            return uri.toString() === URI.revive(location.uri).toString()
+                && start.line === location.range.startLineNumber
+                && start.character === location.range.startColumn;
+        }
+        return true;
     }
 
     protected toBreakpointExt({ functionName, location, enabled, condition, hitCondition, logMessage, id }: Breakpoint): BreakpointExt | undefined {
