@@ -135,9 +135,16 @@ export class DocumentsMainImpl implements DocumentsMain, Disposable {
             }
             if (editOperations.length) {
                 const textModel = e.model.textEditorModel;
-                textModel.pushStackElement();
-                textModel.pushEditOperations([], editOperations, () => []);
-                textModel.pushStackElement();
+                // Unlike `applyEdits`, `pushEditOperations` trims the indentation that Enter just added, so turn that off for these edits.
+                const { trimAutoWhitespace } = textModel.getOptions();
+                textModel.updateOptions({ trimAutoWhitespace: false });
+                try {
+                    textModel.pushStackElement();
+                    textModel.pushEditOperations([], editOperations, () => []);
+                    textModel.pushStackElement();
+                } finally {
+                    textModel.updateOptions({ trimAutoWhitespace });
+                }
             }
         }));
         this.toDispose.push(modelService.onModelDirtyChanged(m => {
