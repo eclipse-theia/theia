@@ -15,8 +15,11 @@
 // *****************************************************************************
 
 import { AbstractStreamParsingChatAgent } from '@theia/ai-chat/lib/common/chat-agents';
+import { ChatRequestModel, ChatSession, MutableChatModel, MutableChatRequestModel } from '@theia/ai-chat/lib/common';
+import { AI_CHAT_HOME, ChatCommands } from '@theia/ai-chat-ui/lib/browser/chat-view-commands';
 import { LanguageModelRequirement } from '@theia/ai-core/lib/common';
 import { ILogger, nls } from '@theia/core';
+import { MarkdownStringImpl } from '@theia/core/lib/common/markdown-rendering';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { TheiaAgentId } from '../common/agent-ids.js';
 import { THEIA_SYSTEM_PROMPT_ID, theiaSystemPrompt } from './theia-prompt-template.js';
@@ -36,4 +39,18 @@ export class TheiaAgent extends AbstractStreamParsingChatAgent {
     protected readonly defaultLanguageModelPurpose = 'chat';
     override prompts = [{ id: THEIA_SYSTEM_PROMPT_ID, defaultVariant: theiaSystemPrompt }];
     protected override systemPromptId = THEIA_SYSTEM_PROMPT_ID;
+
+    override async invoke(request: MutableChatRequestModel): Promise<void> {
+        await super.invoke(request);
+        await this.suggest(request);
+    }
+
+    async suggest(context: ChatSession | ChatRequestModel): Promise<void> {
+        const model = ChatRequestModel.is(context) ? context.session : context.model;
+        if (model instanceof MutableChatModel && !model.isEmpty()) {
+            model.setSuggestions([new MarkdownStringImpl(nls.localize('theia/ai/ide/coderAgent/suggestion/startNewChat',
+                'Keep chats short and focused. [Start a new chat]({0}) for a new task or [start a new chat with a summary of this one]({1}).',
+                `command:${AI_CHAT_HOME.id}`, `command:${ChatCommands.AI_CHAT_NEW_WITH_TASK_CONTEXT.id}`))]);
+        }
+    }
 }

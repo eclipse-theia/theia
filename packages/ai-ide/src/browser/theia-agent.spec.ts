@@ -14,7 +14,9 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { ChatAgentLocation, ChatAgentServiceImpl, ChatRequestParserImpl } from '@theia/ai-chat/lib/common';
+import { ChatAgentLocation, ChatAgentServiceImpl, ChatRequestParserImpl, ChatSession, MutableChatModel } from '@theia/ai-chat/lib/common';
+import { AbstractStreamParsingChatAgent } from '@theia/ai-chat/lib/common/chat-agents';
+import { AI_CHAT_HOME, ChatCommands } from '@theia/ai-chat-ui/lib/browser/chat-view-commands';
 import {
     AGENTS_MD_PROMPT_FRAGMENT_ID, BasePromptFragment, DefaultAIVariableService, ToolInvocationRegistryImpl, parseCapabilitiesFromTemplate
 } from '@theia/ai-core/lib/common';
@@ -61,6 +63,41 @@ describe('TheiaAgent', () => {
 
     it('is tagged as Alpha', () => {
         expect(new TheiaAgent().tags).to.include('Alpha');
+    });
+
+    it('offers new chat actions after a response', async () => {
+        const model = new MutableChatModel(ChatAgentLocation.Panel);
+        try {
+            const request = model.addRequest({ request: { text: 'Hello' }, parts: [], toolRequests: new Map(), variables: [] });
+            const invoke = sinon.stub(AbstractStreamParsingChatAgent.prototype, 'invoke').resolves();
+            try {
+                await new TheiaAgent().invoke(request);
+                expect(invoke.calledOnceWithExactly(request)).to.be.true;
+                expect(model.suggestions).to.have.length(1);
+                const suggestion = model.suggestions[0];
+                expect(suggestion).to.have.property('value').that.includes(`command:${AI_CHAT_HOME.id}`)
+                    .and.includes(`command:${ChatCommands.AI_CHAT_NEW_WITH_TASK_CONTEXT.id}`);
+            } finally {
+                invoke.restore();
+            }
+        } finally {
+            model.dispose();
+        }
+    });
+
+    it('only offers follow-up suggestions for a non-empty chat session', async () => {
+        const model = new MutableChatModel(ChatAgentLocation.Panel);
+        try {
+            const session: ChatSession = { id: model.id, model, isActive: true };
+            const agent = new TheiaAgent();
+            await agent.suggest(session);
+            expect(model.suggestions).to.be.empty;
+            model.addRequest({ request: { text: 'Hello' }, parts: [], toolRequests: new Map(), variables: [] });
+            await agent.suggest(session);
+            expect(model.suggestions).to.have.length(1);
+        } finally {
+            model.dispose();
+        }
     });
 
     it('enables only shell execution and memory by default', () => {
