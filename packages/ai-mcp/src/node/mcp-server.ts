@@ -22,7 +22,10 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import {
     isLocalMCPServerDescription, isRemoteMCPServerDescription, LocalMCPServerDescription, MCPServerDescription, MCPServerStatus, ToolInformation
 } from '../common/index.js';
+import { inspect } from 'util';
 import { Emitter } from '@theia/core/lib/common/event.js';
+import { escapeRegExpCharacters } from '@theia/core/lib/common/strings';
+import { isObject } from '@theia/core/lib/common/types';
 import { nls } from '@theia/core/lib/common/nls';
 import { CallToolResult, CallToolResultSchema, ListResourcesResult, ListRootsRequestSchema, ListRootsResult, ReadResourceResult } from '@modelcontextprotocol/sdk/types.js';
 import { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
@@ -219,13 +222,14 @@ export class MCPServer {
                         await this.handleStartupError(e);
                         return;
                     }
-                    console.log(`MCP SSE fallback initiated: ${this.connectionLogLabel()}`, e);
+                    console.log(`MCP SSE fallback initiated: ${this.connectionLogLabel()}`, this.printError(e));
                     if (this.transport instanceof StreamableHTTPClientTransport) {
                         // Best-effort terminate of any session created during the failed connect, mirroring stop().
                         try {
                             await this.transport.terminateSession();
                         } catch (terminateError) {
-                            console.warn(`Failed to terminate Streamable HTTP session before SSE fallback for MCP server "${this.description.name}"`, terminateError);
+                            console.warn(`Failed to terminate Streamable HTTP session before SSE fallback for MCP server "${this.description.name}"`,
+                                this.printError(terminateError));
                         }
                     }
                     await this.client.close();
@@ -271,6 +275,50 @@ export class MCPServer {
             ? `URL: ${description.serverUrl}`
             : `command: ${description.command} and args: ${description.args?.join(' ')} and env: ${JSON.stringify(description.env)} ` +
             `and cwd: ${description.cwd ?? description.pluginRoot}`;
+    }
+
+    /**
+     * Errors may quote parts of the launch description, for example the command that was not found or an invalid header value.
+     * Replaces resolved values by the configured text, because they may be secrets and the text is logged or shown to the user.
+     */
+    protected withoutResolvedValues(text: string): string {
+        const replacements: [resolved: string, configured: string][] = [];
+        const collect = (configured: unknown, resolved: unknown): void => {
+            if (typeof resolved === 'string' && typeof configured === 'string') {
+                if (resolved !== configured) {
+                    replacements.push(this.differingPart(resolved, configured));
+                }
+            } else if (isObject<Record<string, unknown>>(resolved) && isObject<Record<string, unknown>>(configured)) {
+                Object.keys(resolved).forEach(key => collect(configured[key], resolved[key]));
+            }
+        };
+        collect(this.description, this.getLaunchDescription());
+        return replacements
+            .filter(([resolved]) => !!resolved)
+            .sort(([left], [right]) => right.length - left.length)
+            .reduce((result, [resolved, configured]) => {
+                const pattern = escapeRegExpCharacters(resolved);
+                // Short values are only replaced as whole words, otherwise they would garble the text.
+                return result.replace(new RegExp(resolved.length < 4 ? `(?<!\\w)${pattern}(?!\\w)` : pattern, 'g'), () => configured);
+            }, text);
+    }
+
+    protected printError(error: unknown): string {
+        return this.withoutResolvedValues(inspect(error));
+    }
+
+    /** Strips the common start and end, so that `Bearer ${input:key}` also hides a key that is quoted without `Bearer`. */
+    protected differingPart(resolved: string, configured: string): [resolved: string, configured: string] {
+        const maxLength = Math.min(resolved.length, configured.length);
+        let start = 0;
+        while (start < maxLength && resolved[start] === configured[start]) {
+            start++;
+        }
+        let end = 0;
+        while (end < maxLength - start && resolved[resolved.length - 1 - end] === configured[configured.length - 1 - end]) {
+            end++;
+        }
+        return [resolved.slice(start, resolved.length - end), configured.slice(start, configured.length - end)];
     }
 
     /**
@@ -349,7 +397,7 @@ export class MCPServer {
             this.setStatus(MCPServerStatus.AuthenticationRequired);
             return;
         }
-        this.error = 'Error on MCP startup: ' + error;
+        this.error = 'Error on MCP startup: ' + this.withoutResolvedValues(String(error));
         await this.client.close();
         this.setStatus(MCPServerStatus.Errored);
     }
@@ -397,12 +445,12 @@ export class MCPServer {
             this.setStatus(MCPServerStatus.AuthenticationRequired);
             // close() is async and this handler is sync, so fire-and-forget.
             this.client.close().catch(closeError =>
-                console.warn(`Failed to close MCP client after steady-state OAuth re-auth signal for "${this.description.name}"`, closeError));
+                console.warn(`Failed to close MCP client after steady-state OAuth re-auth signal for "${this.description.name}"`, this.printError(closeError)));
             return;
         }
         // Not the error object itself: a failed spawn attaches the resolved arguments to it, which may contain secrets.
-        console.error(errorPrefix, error.stack ?? error.message);
-        this.error = errorPrefix + error;
+        console.error(errorPrefix, this.withoutResolvedValues(error.stack ?? error.message));
+        this.error = errorPrefix + this.withoutResolvedValues(String(error));
         this.setStatus(MCPServerStatus.Errored);
     }
 
@@ -507,7 +555,7 @@ export class MCPServer {
                         try {
                             await this.transport.terminateSession();
                         } catch (terminateError) {
-                            console.warn(`Failed to terminate previous Streamable HTTP session for MCP server "${this.description.name}"`, terminateError);
+                            console.warn(`Failed to terminate previous Streamable HTTP session for MCP server "${this.description.name}"`, this.printError(terminateError));
                         }
                     }
                     await this.client.close();
@@ -617,7 +665,7 @@ export class MCPServer {
                 try {
                     await this.transport.terminateSession();
                 } catch (error) {
-                    console.warn(`Failed to terminate session for MCP server "${this.description.name}"`, error);
+                    console.warn(`Failed to terminate session for MCP server "${this.description.name}"`, this.printError(error));
                 }
             }
             await this.client.close();

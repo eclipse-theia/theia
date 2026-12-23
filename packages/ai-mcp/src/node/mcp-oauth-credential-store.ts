@@ -23,7 +23,8 @@ import { MCPOAuthConfig } from '../common/mcp-oauth.js';
 
 /** Normalize URLs the same way when comparing configuration changes and when keying credentials. */
 export function normalizeOAuthUrl(url: string): string {
-    return new URL(url).toString();
+    // A configured URL may contain variables that are only resolved when the server starts.
+    return URL.canParse(url) ? new URL(url).toString() : url;
 }
 
 export function deriveCredentialScope(serverUrl: string, config: MCPOAuthConfig): string {
@@ -36,9 +37,13 @@ interface StoredOAuthScope {
     tokens?: StoredOAuthTokens;
     client?: OAuthClientInformationMixed;
     discovery?: OAuthDiscoveryState;
+    launch?: { scopeHash: string };
 }
 
-/** One credential file per server, with separate records for each resource URL. */
+/** Key of the record about the last launch. Cannot clash with the other records, whose keys are URLs. */
+const LAST_LAUNCH = 'last-launch';
+
+/** One credential file per server, with separate records for each resource URL and one about the last launch. */
 @injectable()
 export class MCPOAuthCredentialStore {
 
@@ -69,6 +74,19 @@ export class MCPOAuthCredentialStore {
         }
         // Do not silently autostart with a near-expiry token. The runtime read omits this buffer.
         return Number.isFinite(tokens.expires_in) && Date.now() < tokens.saved_at! + tokens.expires_in * 1000 - 30_000;
+    }
+
+    /** The hash that was set by {@link setLaunchScopeHash} for the stored credentials, if any. */
+    async getLaunchScopeHash(serverName: string): Promise<string | undefined> {
+        return (await this.read(serverName, LAST_LAUNCH, 'launch'))?.scopeHash;
+    }
+
+    /**
+     * Remembers for which connection the credentials of a server are stored, until they are cleared.
+     * @param scopeHash a hash, because the connection may contain secrets
+     */
+    setLaunchScopeHash(serverName: string, scopeHash: string): Promise<void> {
+        return this.write(serverName, LAST_LAUNCH, 'launch', { scopeHash });
     }
 
     read<K extends keyof StoredOAuthScope>(server: string, scope: string, key: K): Promise<StoredOAuthScope[K]> {

@@ -38,13 +38,16 @@ export interface Variable {
      * Resolve to a string value of this variable or
      * `undefined` if variable cannot be resolved.
      * Never reject.
+     *
+     * @param inputs see `VariableResolveOptions.inputs`
      */
     resolve(
         context?: URI,
         argument?: string,
         configurationSection?: string,
         commandIdVariables?: CommandIdVariables,
-        configuration?: unknown
+        configuration?: unknown,
+        inputs?: readonly unknown[]
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ): MaybePromise<any>;
 }

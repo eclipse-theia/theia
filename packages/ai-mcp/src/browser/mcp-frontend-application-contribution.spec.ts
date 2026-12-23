@@ -43,6 +43,14 @@ import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { AiConfigurationService } from '@theia/ai-core/lib/common/ai-configuration-service';
+import { ResourceContextKey } from '@theia/core/lib/browser/resource-context-key';
+import { ApplicationServer } from '@theia/core/lib/common/application-protocol';
+import { isCancelled } from '@theia/core/lib/common/cancellation';
+import { CommandService } from '@theia/core/lib/common/command';
+import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
+import { InputOptions, QuickInputService } from '@theia/core/lib/common/quick-pick-service';
+import { VariableRegistry, VariableResolverService } from '@theia/variable-resolver/lib/browser';
+import { CommonVariableContribution } from '@theia/variable-resolver/lib/browser/common-variable-contribution';
 
 disableJSDOM();
 
@@ -155,6 +163,7 @@ describe('McpFrontendApplicationContribution', () => {
 
         container.bind(McpFrontendApplicationContribution).toSelf().inSingletonScope();
         container.bind(MCPServerConfigurationProvider).to(MCPServerConfigurationProviderImpl).inSingletonScope();
+        container.bind(VariableResolverService).toConstantValue({} as VariableResolverService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService as unknown as PreferenceService);
         container.bind(MCPServerManager).toConstantValue(mockManager as unknown as MCPServerManager);
         container.bind(MCPFrontendService).toConstantValue(mockFrontendMCPService as unknown as MCPFrontendService);
@@ -361,6 +370,7 @@ describe('McpFrontendApplicationContribution workspace-trust handlers', () => {
                 return { ...baseDescription, status: options.postStartStatus?.[name] };
             }
         };
+        (contribution as unknown as { serverConfigurationProvider: Partial<MCPServerConfigurationProvider> }).serverConfigurationProvider = { getServers: () => new Map() };
         (contribution as unknown as { workspaceTrustService: Partial<WorkspaceTrustService> }).workspaceTrustService = {
             refreshRestrictedModeIndicator: () => { /* tracked via override */ }
         };
@@ -459,6 +469,9 @@ describe('McpFrontendApplicationContribution workspace-trust handlers', () => {
 
             (contribution as unknown as { logger: MockLogger }).logger = new MockLogger();
 
+            (contribution as unknown as { serverConfigurationProvider: Partial<MCPServerConfigurationProvider> }).serverConfigurationProvider = {
+                getServers: () => new Map()
+            };
             const warnings: string[] = [];
             (contribution as unknown as { messageService: Partial<MessageService> }).messageService = {
                 warn: async (message: string) => { warnings.push(message); return undefined; }
@@ -782,8 +795,12 @@ describe('McpFrontendApplicationContribution with mcp.json', () => {
     interface Setup {
         preferences: TestPreferences;
         provider: MCPServerConfigurationProvider;
-        /** The servers that the manager knows, by name. */
+        /** The servers that the manager knows, by name and without their `resolve` hook. */
         servers: Map<string, MCPServerDescription>;
+        /** The names of the servers that were added or updated. */
+        updated: string[];
+        /** Calls the `resolve` hook of a server, as the manager does at every start. */
+        resolve(name: string): Promise<MCPServerDescription | undefined>;
         started: string[];
         /** The names of the servers that were removed from the manager, which stops them. */
         removed: string[];
@@ -805,6 +822,29 @@ describe('McpFrontendApplicationContribution with mcp.json', () => {
         /** Whether the workspace is trusted, by default `true`. */
         trusted?: boolean;
         onStart?: (name: string) => Promise<void>;
+        /** Answers a prompt, `undefined` cancels it. */
+        answer?: (prompt: InputOptions) => string | undefined;
+    }
+
+    /** Provides the variables of the running application, except that `workspaceFolder` only knows the context it is resolved for. */
+    function createVariableResolver(preferences: TestPreferences, answer: SetupOptions['answer']): VariableResolverService {
+        const container = new Container();
+        container.bind(ILogger).toConstantValue(new MockLogger());
+        container.bind(PreferenceService).toConstantValue(preferences as unknown as PreferenceService);
+        container.bind<Partial<EnvVariablesServer>>(EnvVariablesServer).toConstantValue({
+            getValue: async name => name === 'TOKEN' ? { name, value: 'token-from-env' } : undefined
+        });
+        container.bind(CommandService).toConstantValue({} as CommandService);
+        container.bind<Partial<ResourceContextKey>>(ResourceContextKey).toConstantValue({ get: () => undefined });
+        container.bind<Partial<QuickInputService>>(QuickInputService).toConstantValue({ input: async options => answer?.(options ?? {}) });
+        container.bind(ApplicationServer).toConstantValue({} as ApplicationServer);
+        container.bind(VariableRegistry).toSelf().inSingletonScope();
+        container.bind(CommonVariableContribution).toSelf();
+        container.bind(VariableResolverService).toSelf();
+        const variables = container.get(VariableRegistry);
+        container.get(CommonVariableContribution).registerVariables(variables);
+        variables.registerVariable({ name: 'workspaceFolder', resolve: context => context?.path.toString() });
+        return container.get(VariableResolverService);
     }
 
     async function start(options: SetupOptions): Promise<Setup> {
@@ -813,6 +853,8 @@ describe('McpFrontendApplicationContribution with mcp.json', () => {
         const onWorkspaceChangedEmitter = new Emitter<void>();
         const preferences = new TestPreferences(options.preference ?? {}, new Map(Object.entries(files)), options.userFile);
         const servers = new Map<string, MCPServerDescription>();
+        const resolveHooks = new Map<string, MCPServerDescription['resolve']>();
+        const updated: string[] = [];
         const started: string[] = [];
         const removed: string[] = [];
         const warnings: string[] = [];
@@ -824,8 +866,13 @@ describe('McpFrontendApplicationContribution with mcp.json', () => {
         container.bind(MCPServerConfigurationProvider).to(MCPServerConfigurationProviderImpl).inSingletonScope();
         container.bind(PreferenceService).toConstantValue(preferences as unknown as PreferenceService);
         container.bind(ILogger).toConstantValue(logger);
+        container.bind(VariableResolverService).toConstantValue(createVariableResolver(preferences, options.answer));
         container.bind<Partial<MCPServerManager>>(MCPServerManager).toConstantValue({
-            addOrUpdateServer: async description => { servers.set(description.name, description); },
+            addOrUpdateServer: async ({ resolve, ...description }) => {
+                servers.set(description.name, description as MCPServerDescription);
+                resolveHooks.set(description.name, resolve);
+                updated.push(description.name);
+            },
             removeServer: async name => { servers.delete(name); removed.push(name); },
             setWorkspaceRoots: () => { }
         });
@@ -856,7 +903,8 @@ describe('McpFrontendApplicationContribution with mcp.json', () => {
         container.get(McpFrontendApplicationContribution).onStart();
         await settle();
         return {
-            preferences, provider: container.get(MCPServerConfigurationProvider), servers, started, removed, warnings,
+            preferences, provider: container.get(MCPServerConfigurationProvider), servers, started, removed, warnings, updated,
+            resolve: async name => resolveHooks.get(name)?.(servers.get(name)!),
             changeFolders: newFolders => {
                 folders = newFolders;
                 onWorkspaceChangedEmitter.fire();
@@ -1159,6 +1207,171 @@ describe('McpFrontendApplicationContribution with mcp.json', () => {
 
         expect(servers.has('first')).to.be.true;
         expect(removed).to.deep.equal([]);
+    });
+
+    describe('variables', () => {
+        const input = (id: string, description: string = id): object => ({ id, type: 'promptString', description });
+
+        /** Answers every prompt with its description and records it. */
+        function recordPrompts(): { prompts: string[], answer: (prompt: InputOptions) => string } {
+            const prompts: string[] = [];
+            return { prompts, answer: ({ prompt = '' }) => `answer ${prompts.push(prompt)} to ${prompt}` };
+        }
+
+        async function errorOf(promise: Promise<unknown>): Promise<Error | undefined> {
+            return promise.then(() => undefined, error => error);
+        }
+
+        it('are resolved in all values of local and remote servers, but not in the description that is stored', async () => {
+            const local = {
+                command: '${workspaceFolder}/run', args: ['--root', '${workspaceFolder}'], env: { TOKEN: '${env:TOKEN}' }, cwd: '${workspaceFolder}/sub'
+            };
+            const { servers, resolve } = await start({
+                file: {
+                    servers: { local, remote: { url: 'https://example.com/${env:TOKEN}', headers: { Authorization: 'Bearer ${input:key}' } } },
+                    inputs: [input('key')]
+                },
+                answer: () => 'secret'
+            });
+
+            expect(await resolve('local')).to.deep.equal({
+                name: 'local', command: '/workspace/run', args: ['--root', '/workspace'], env: { TOKEN: 'token-from-env' }, cwd: '/workspace/sub', autostart: false
+            });
+            expect(await resolve('remote')).to.deep.equal({
+                name: 'remote', serverUrl: 'https://example.com/token-from-env', headers: { Authorization: 'Bearer secret' }, autostart: false
+            });
+            expect(servers.get('local')).to.deep.equal({ name: 'local', ...local, autostart: false });
+        });
+
+        it('use the folder that contains the file', async () => {
+            const { resolve } = await start({
+                files: {
+                    [FOLDER]: { servers: { first: { command: '${workspaceFolder}' } } },
+                    [OTHER_FOLDER]: { servers: { second: { command: '${workspaceFolder}' } } }
+                }
+            });
+
+            expect(await resolve('first')).to.deep.include({ command: '/workspace' });
+            expect(await resolve('second')).to.deep.include({ command: '/other' });
+        });
+
+        it('use the inputs of the file that defines the server', async () => {
+            const { answer } = recordPrompts();
+            const server = (name: string): object => ({ [name]: { command: 'node', args: ['${input:shared}'] } });
+            const { resolve } = await start({
+                userFile: { servers: server('user'), inputs: [input('shared', 'user')] },
+                files: {
+                    [FOLDER]: { servers: server('first'), inputs: [input('shared', 'first')] },
+                    [OTHER_FOLDER]: { servers: server('second'), inputs: [input('shared', 'second')] }
+                },
+                answer
+            });
+
+            expect(await resolve('user')).to.deep.include({ args: ['answer 1 to user'] });
+            expect(await resolve('first')).to.deep.include({ args: ['answer 2 to first'] });
+            expect(await resolve('second')).to.deep.include({ args: ['answer 3 to second'] });
+        });
+
+        it('warn about an input that only another file declares', async () => {
+            const { resolve, warnings } = await start({
+                userFile: { inputs: [input('key')] },
+                file: { servers: { local: { command: 'node', args: ['${input:key}'] } } },
+                answer: () => 'secret'
+            });
+
+            expect(await resolve('local')).to.deep.include({ args: ['${input:key}'] });
+            expect(warnings).to.have.length(1);
+            expect(warnings[0]).to.contain('"key"').and.to.contain(FILE);
+        });
+
+        it('prompt once per start for an input that is used several times, and again at the next start', async () => {
+            const { prompts, answer } = recordPrompts();
+            const { resolve } = await start({
+                file: { servers: { local: { command: 'node', args: ['${input:key}', '${input:key}'], env: { KEY: '${input:key}' } } }, inputs: [input('key')] },
+                answer
+            });
+            expect(prompts).to.deep.equal([]);
+
+            expect(await resolve('local')).to.deep.include({ args: ['answer 1 to key', 'answer 1 to key'], env: { KEY: 'answer 1 to key' } });
+            expect(await resolve('local')).to.deep.include({ args: ['answer 2 to key', 'answer 2 to key'], env: { KEY: 'answer 2 to key' } });
+        });
+
+        it('abort the start when a prompt is cancelled', async () => {
+            const { resolve } = await start({
+                file: { servers: { local: { command: 'node', args: ['${input:key}'] } }, inputs: [input('key')] },
+                answer: () => undefined
+            });
+
+            expect(isCancelled(await errorOf(resolve('local')))).to.be.true;
+        });
+
+        it('are not resolved for servers from the preference', async () => {
+            const { resolve } = await start({ preference: { local: { command: '${workspaceFolder}' } } });
+
+            expect(await resolve('local')).to.equal(undefined);
+        });
+
+        it('do not make an unchanged server look changed, but use inputs that changed', async () => {
+            const { prompts, answer } = recordPrompts();
+            const servers = { local: { command: '${input:key}' }, remote: { url: 'https://example.com' } };
+            const { preferences, resolve, updated } = await start({ file: { servers, inputs: [input('key', 'old')] }, answer });
+
+            preferences.changeFile({ servers, inputs: [input('key', 'new')] });
+            await settle();
+            await resolve('local');
+
+            expect(updated).to.deep.equal(['local', 'remote']);
+            expect(prompts).to.deep.equal(['new']);
+        });
+
+        it('are resolved once an identical definition moves from the preference to the file', async () => {
+            const server = { command: '${workspaceFolder}', autostart: false };
+            const { preferences, resolve } = await start({ preference: { local: server } });
+
+            preferences.changeFile({ servers: { local: server } });
+            await settle();
+
+            expect(await resolve('local')).to.deep.include({ command: '/workspace' });
+        });
+
+        it('abort the start when the server is removed or the workspace loses its trust while the user is prompted', async () => {
+            let answer = (): string => 'secret';
+            const { preferences, resolve } = await start({
+                file: { servers: { local: { command: '${input:key}' } }, inputs: [input('key')] },
+                answer: () => answer()
+            });
+            answer = () => {
+                preferences.changeFile(undefined);
+                return 'secret';
+            };
+
+            expect(isCancelled(await errorOf(resolve('local')))).to.be.true;
+        });
+
+        it('stop a server when an identical definition of another folder takes over, unless it uses no variables', async () => {
+            const file = { servers: { scoped: { command: '${workspaceFolder}' }, plain: { command: 'node' } } };
+            const { preferences, resolve, removed, servers } = await start({ files: { [FOLDER]: file, [OTHER_FOLDER]: file } });
+
+            preferences.changeFile(undefined);
+            await settle();
+
+            expect(removed).to.deep.equal(['scoped']);
+            expect(Array.from(servers.keys())).to.have.members(['scoped', 'plain']);
+            expect(await resolve('scoped')).to.deep.include({ command: '/other' });
+        });
+
+        it('keep autostarting the other servers when one fails to resolve', async () => {
+            const { started } = await start({
+                file: { servers: { broken: { command: 'node', autostart: true }, other: { command: 'node', autostart: true } } },
+                onStart: async name => {
+                    if (name === 'broken') {
+                        throw new Error('cannot resolve');
+                    }
+                }
+            });
+
+            expect(started).to.deep.equal(['broken', 'other']);
+        });
     });
 
     it('declares the section as restricted and folder-scoped, so that an untrusted workspace cannot provide servers', () => {

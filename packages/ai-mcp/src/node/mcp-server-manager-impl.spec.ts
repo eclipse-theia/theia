@@ -375,7 +375,9 @@ describe('MCPServerManagerImpl OAuth cleanup', () => {
             ['asana', server as unknown as MCPServer]
         ]);
         (manager as unknown as { credentialStore: Partial<MCPOAuthCredentialStore> }).credentialStore = {
-            clear: async () => { calls.push('clear'); }
+            clear: async () => { calls.push('clear'); },
+            getLaunchScopeHash: async () => undefined,
+            setLaunchScopeHash: async () => { }
         };
 
         await manager.startServer('asana');
@@ -412,7 +414,9 @@ describe('MCPServerManagerImpl OAuth cleanup', () => {
             ['asana', server as unknown as MCPServer]
         ]);
         (manager as unknown as { credentialStore: Partial<MCPOAuthCredentialStore> }).credentialStore = {
-            clear: async () => { calls.push('clear'); }
+            clear: async () => { calls.push('clear'); },
+            getLaunchScopeHash: async () => undefined,
+            setLaunchScopeHash: async () => { }
         };
 
         await manager.startServer('asana');
@@ -449,7 +453,9 @@ describe('MCPServerManagerImpl OAuth cleanup', () => {
             ['asana', server as unknown as MCPServer]
         ]);
         (manager as unknown as { credentialStore: Partial<MCPOAuthCredentialStore> }).credentialStore = {
-            clear: async () => { calls.push('clear'); }
+            clear: async () => { calls.push('clear'); },
+            getLaunchScopeHash: async () => undefined,
+            setLaunchScopeHash: async () => { }
         };
 
         await manager.startServer('asana');
@@ -659,6 +665,8 @@ describe('MCPServerManagerImpl resolve', () => {
     let manager: MCPServerManagerImpl;
     let calls: string[];
     let logged: string[];
+    /** Part of the stored credentials, which outlive a manager. */
+    let scopeHash: string | undefined;
     let originalConsole: Pick<Console, 'log' | 'error'>;
 
     beforeEach(() => {
@@ -666,11 +674,20 @@ describe('MCPServerManagerImpl resolve', () => {
         logged = [];
         originalConsole = { log: console.log, error: console.error };
         console.log = console.error = (...args: unknown[]) => { logged.push(format(...args)); };
-        manager = new MCPServerManagerImpl();
-        Object.assign(manager, {
+        scopeHash = undefined;
+        manager = createManager();
+    });
+
+    function createManager(): MCPServerManagerImpl {
+        return Object.assign(new MCPServerManagerImpl(), {
             logger: new MockLogger(),
             credentialStore: {
-                clear: async () => { calls.push('clear'); },
+                clear: async () => {
+                    calls.push('clear');
+                    scopeHash = undefined;
+                },
+                getLaunchScopeHash: async () => scopeHash,
+                setLaunchScopeHash: async (_name, hash) => { scopeHash = hash; },
                 hasTokens: async (_name: string, serverUrl: string) => serverUrl === 'http://127.0.0.1:1/resolved'
             } satisfies Partial<MCPOAuthCredentialStore>,
             oauthClientProviderFactory: {
@@ -680,7 +697,7 @@ describe('MCPServerManagerImpl resolve', () => {
                 }
             } satisfies Partial<MCPOAuthClientProviderFactory>
         });
-    });
+    }
 
     afterEach(async () => {
         try {
@@ -812,7 +829,7 @@ describe('MCPServerManagerImpl resolve', () => {
                 }
             });
 
-            expect(await errorOf(manager.startServer('local')) ?? '').to.contain('cancelled');
+            expect(await errorOf(manager.startServer('local'))).to.equal('Cancelled');
             expect(activeWhileResolving).to.deep.equal(['local']);
             expect(logged.join('\n')).to.not.contain('Starting server');
         });
@@ -831,7 +848,7 @@ describe('MCPServerManagerImpl resolve', () => {
         await manager.startServer('local');
         answerFirstPrompt(withValues('first', 'secret-1'));
 
-        expect(await cancelledStart).to.contain('cancelled');
+        expect(await cancelledStart).to.equal('Cancelled');
         expect(await launchedWith()).to.equal('second secret-2');
     });
 
@@ -858,6 +875,40 @@ describe('MCPServerManagerImpl resolve', () => {
 
         expect((await manager.getServerDescription('local'))?.error).to.contain('ENOENT');
         expect(logged.join('\n')).to.contain('ENOENT').and.not.contain('secret-1');
+    });
+
+    it('does not show or log a resolved command that cannot be spawned', async () => {
+        await manager.addOrUpdateServer({
+            name: 'local', command: '/does/not/exist/${input:key}', resolve: async () => ({ name: 'local', command: '/does/not/exist/secret-1' })
+        });
+
+        await manager.startServer('local');
+
+        expect((await manager.getServerDescription('local'))?.error).to.contain('spawn /does/not/exist/${input:key} ENOENT');
+        expect(logged.join('\n')).to.contain('ENOENT').and.not.contain('secret-1');
+    });
+
+    it('does not show a short resolved value, but keeps the rest of the message', async () => {
+        await manager.addOrUpdateServer({
+            name: 'local', command: '/none/${input:pin}', resolve: async () => ({ name: 'local', command: '/none/E1' })
+        });
+
+        await manager.startServer('local');
+
+        expect((await manager.getServerDescription('local'))?.error).to.equal('Error on MCP startup: Error: spawn /none/${input:pin} ENOENT');
+    });
+
+    it('does not show or log a resolved header that is invalid', async () => {
+        await manager.addOrUpdateServer({
+            name: 'remote', serverUrl: 'http://127.0.0.1:1/', headers: { 'x-key': 'Bearer ${input:key}' },
+            resolve: async () => ({ name: 'remote', serverUrl: 'http://127.0.0.1:1/', headers: { 'x-key': 'Bearer secret\n1' } })
+        });
+
+        await manager.startServer('remote');
+
+        const { error } = (await manager.getServerDescription('remote'))!;
+        expect(error).to.contain('Error on MCP startup').and.not.contain('secret');
+        expect(logged.join('\n')).to.contain('SSE fallback').and.not.contain('secret');
     });
 
     it('uses the resolved values for the Streamable HTTP connection and the SSE fallback', async () => {
@@ -910,6 +961,55 @@ describe('MCPServerManagerImpl resolve', () => {
             await startWith(remote('resolved'), remote('resolved'));
 
             expect(calls).to.deep.equal(['clear']);
+        });
+
+        for (const [change, oauth, cleared] of [
+            ['are kept when the first start of a new session resolves to the same scope', { clientId: 'a', scopes: ['y', 'x'] }, false],
+            ['are cleared when the first start of a new session resolves to another client', { clientId: 'b', scopes: ['x', 'y'] }, true],
+            ['are cleared when the first start of a new session resolves to other scopes', { clientId: 'a', scopes: ['x'] }, true],
+            ['are cleared when the first start of a new session resolves to another authorization server',
+                { clientId: 'a', scopes: ['x', 'y'], authorizationServer: 'https://other.example.com' }, true],
+            ['are cleared when the first start of a new session resolves to another resource',
+                { clientId: 'a', scopes: ['x', 'y'], resource: 'https://other.example.com' }, true],
+            ['are cleared when the first start of a new session disables OAuth', undefined, true]
+        ] as const) {
+            it(change, async () => {
+                const configured = { name: 'remote', serverUrl: '${input:url}', oauth: { clientId: '${input:client}' } };
+                const resolvedTo = (config: object | undefined): MCPServerDescription =>
+                    ({ name: 'remote', serverUrl: 'http://127.0.0.1:1/resolved', ...(config && { oauth: config }) });
+                await manager.addOrUpdateServer({ ...configured, resolve: async () => resolvedTo({ clientId: 'a', scopes: ['x', 'y'] }) });
+                await manager.startServer('remote');
+                expect(scopeHash).to.match(/^[0-9a-f]{64}$/);
+
+                calls = [];
+                manager = createManager();
+                await manager.addOrUpdateServer({ ...configured, resolve: async () => resolvedTo(oauth) });
+                await manager.startServer('remote');
+
+                expect(calls.includes('clear')).to.equal(cleared);
+            });
+        }
+
+        const session = async (description: MCPServerDescription, resolved?: MCPServerDescription): Promise<string[]> => {
+            calls = [];
+            manager = createManager();
+            await manager.addOrUpdateServer({ ...description, ...(resolved && { resolve: async () => resolved }) });
+            await manager.startServer('remote');
+            return calls.filter(call => call === 'clear');
+        };
+
+        it('are cleared in a new session when only the resolved values enabled OAuth before', async () => {
+            await session(remote('original'), remote('resolved', 'a'));
+            expect(scopeHash).to.not.equal(undefined);
+
+            expect(await session(remote('original'), remote('resolved'))).to.have.length(1);
+        });
+
+        it('are cleared in a new session when a server without resolve uses another scope', async () => {
+            await session(remote('resolved', 'a'), remote('resolved', 'a'));
+
+            expect(await session(remote('resolved', 'b'))).to.have.length(1);
+            expect(scopeHash).to.equal(undefined);
         });
 
         it('are looked up for the resolved server', async () => {

@@ -34,7 +34,7 @@ import { expect } from 'chai';
 import * as sinon from 'sinon';
 import URI from '@theia/core/lib/common/uri';
 import { CommonVariableContribution } from './common-variable-contribution.js';
-import { VariableInput } from './variable-input.js';
+import { VariableInput, VariablePromptStringInput } from './variable-input.js';
 import { VariableRegistry } from './variable.js';
 
 disableJSDOM();
@@ -50,7 +50,7 @@ describe('CommonVariableContribution', () => {
     });
 
     const workspace = new URI('file:///workspace');
-    const promptInput: VariableInput = {
+    const promptInput: VariablePromptStringInput = {
         id: 'task-argument',
         type: 'promptString',
         description: 'Enter a task argument',
@@ -68,6 +68,7 @@ describe('CommonVariableContribution', () => {
     let input: sinon.SinonStub;
     let showQuickPick: sinon.SinonStub;
     let getValue: sinon.SinonStub;
+    let executeCommand: sinon.SinonStub;
 
     /** Registers the variables, with the login shell environment service of an Electron frontend if given. */
     const setup = async (shellEnvironment?: Partial<ShellEnvironmentServer>): Promise<void> => {
@@ -75,6 +76,7 @@ describe('CommonVariableContribution', () => {
         container.bind(ILogger).to(MockLogger);
         input = sinon.stub().resolves('task-argument');
         showQuickPick = sinon.stub();
+        executeCommand = sinon.stub();
         getValue = sinon.stub().resolves({ name: 'PATH', value: '/usr/bin' });
         const inputs = [promptInput, pickInput];
 
@@ -85,7 +87,7 @@ describe('CommonVariableContribution', () => {
         if (shellEnvironment) {
             container.bind<Partial<ShellEnvironmentServer>>(ShellEnvironmentServer).toConstantValue(shellEnvironment);
         }
-        container.bind<Partial<CommandService>>(CommandService).toConstantValue({});
+        container.bind<Partial<CommandService>>(CommandService).toConstantValue({ executeCommand });
         container.bind<Partial<PreferenceService>>(PreferenceService).toConstantValue({
             get: sinon.stub().returns({ inputs })
         });
@@ -133,6 +135,43 @@ describe('CommonVariableContribution', () => {
             value: 'default-value',
             ignoreFocusLost: true
         });
+    });
+
+    it('masks promptString inputs that are marked as password', async () => {
+        promptInput.password = true;
+        try {
+            await variables.getVariable('input')?.resolve(workspace, 'task-argument', 'tasks');
+        } finally {
+            delete promptInput.password;
+        }
+
+        sinon.assert.calledOnceWithExactly(input, {
+            prompt: 'Enter a task argument',
+            value: 'default-value',
+            password: true,
+            ignoreFocusLost: true
+        });
+    });
+
+    it('uses the given inputs instead of those of the configuration section', async () => {
+        const inputs = [{ ...promptInput, description: 'Declared elsewhere' }];
+
+        await variables.getVariable('input')?.resolve(workspace, 'task-argument', 'tasks', undefined, undefined, inputs);
+        sinon.assert.calledOnceWithMatch(input, { prompt: 'Declared elsewhere' });
+
+        expect(await variables.getVariable('input')?.resolve(workspace, 'task-argument', 'tasks', undefined, undefined, [])).to.equal(undefined);
+        sinon.assert.calledOnce(input);
+    });
+
+    it('cancels command inputs when the command has no result, as when its prompt is dismissed', async () => {
+        const inputs = [{ id: 'pick', type: 'command', command: 'pick' }];
+        const resolve = async (): Promise<unknown> => variables.getVariable('input')?.resolve(workspace, 'pick', 'tasks', undefined, undefined, inputs);
+
+        executeCommand.resolves('picked');
+        expect(await resolve()).to.equal('picked');
+
+        executeCommand.resolves(undefined);
+        expect(isCancelled(await resolve().then(() => undefined, error => error))).to.equal(true);
     });
 
     it('accepts an empty promptString value', async () => {

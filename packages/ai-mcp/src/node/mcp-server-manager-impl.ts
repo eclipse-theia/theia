@@ -13,6 +13,7 @@
 //
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
+import { createHash } from 'crypto';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { isRemoteMCPServerDescription, MCPServerDescription, MCPServerManager, MCPFrontendNotificationService, RemoteMCPServerDescription } from '../common/mcp-server-manager.js';
 import { MCPServer } from './mcp-server.js';
@@ -21,6 +22,7 @@ import { CallToolResult, ListResourcesResult, ReadResourceResult } from '@modelc
 import { MCPOAuthClientProviderFactory } from './mcp-oauth-client-provider-factory.js';
 import { deriveCredentialScope, MCPOAuthCredentialStore, normalizeOAuthUrl } from './mcp-oauth-credential-store.js';
 import { PreferenceUtils, ILogger } from '@theia/core';
+import { cancelled } from '@theia/core/lib/common/cancellation';
 import { JSONObject } from '@theia/core/shared/@lumino/coreutils';
 
 export interface PendingStart {
@@ -174,25 +176,61 @@ export class MCPServerManagerImpl implements MCPServerManager {
         do {
             description = currentDescription;
             launchDescription = await description.resolve?.(description) ?? description;
-            this.checkNotCancelled(pendingStart, description.name);
+            this.checkNotCancelled(pendingStart);
             // The configuration may have changed in the meantime, which makes the resolved values obsolete.
             currentDescription = await server.getDescription();
         } while (this.shouldRestartServer(description, currentDescription));
 
-        await this.clearOutdatedOAuthCredentials(this.lastResolvedDescriptions.get(server) ?? description, launchDescription);
+        await this.clearOAuthCredentialsOfOtherLaunch(server, description, launchDescription);
         if (description.resolve) {
             this.lastResolvedDescriptions.set(server, launchDescription);
         } else {
             this.lastResolvedDescriptions.delete(server);
         }
-        this.checkNotCancelled(pendingStart, description.name);
+        this.checkNotCancelled(pendingStart);
         return launchDescription;
     }
 
-    protected checkNotCancelled(pendingStart: PendingStart, serverName: string): void {
+    protected checkNotCancelled(pendingStart: PendingStart): void {
         if (pendingStart.cancelled) {
-            throw new Error(`The start of MCP server "${serverName}" was cancelled.`);
+            throw cancelled();
         }
+    }
+
+    /**
+     * Clears the stored OAuth credentials if they belong to another connection than the one that is about to be launched,
+     * and remembers the new one.
+     * For a server with a `resolve` hook, a hash of the connection is stored with the credentials, so that this also works
+     * for the first launch of a session.
+     */
+    protected async clearOAuthCredentialsOfOtherLaunch(server: MCPServer, description: MCPServerDescription, launchDescription: MCPServerDescription): Promise<void> {
+        const scopeHash = this.connectionScopeHash(launchDescription);
+        const storedScopeHash = description.resolve || scopeHash ? await this.readLaunchScopeHash(description.name) : undefined;
+        if (storedScopeHash === undefined) {
+            await this.clearOutdatedOAuthCredentials(this.lastResolvedDescriptions.get(server) ?? description, launchDescription);
+        } else if (storedScopeHash !== scopeHash) {
+            await this.credentialStore.clear(description.name);
+        }
+        if (description.resolve && scopeHash !== undefined && scopeHash !== storedScopeHash) {
+            await this.credentialStore.setLaunchScopeHash(description.name, scopeHash);
+        }
+    }
+
+    protected async readLaunchScopeHash(serverName: string): Promise<string | undefined> {
+        try {
+            return await this.credentialStore.getLaunchScopeHash(serverName);
+        } catch (error) {
+            // Must not prevent the start of a server that does not need the credentials. Otherwise the problem is reported when they are used.
+            this.logger.warn(`Failed to read the stored OAuth credentials of MCP server "${serverName}"`, error);
+            return undefined;
+        }
+    }
+
+    /** Returns `undefined` if the server does not use OAuth. */
+    protected connectionScopeHash(description: MCPServerDescription): string | undefined {
+        return isRemoteMCPServerDescription(description) && description.oauth
+            ? createHash('sha256').update(this.connectionScopeKey(description)).digest('hex')
+            : undefined;
     }
 
     async getServerNames(): Promise<string[]> {
@@ -311,20 +349,17 @@ export class MCPServerManagerImpl implements MCPServerManager {
         oldDescription: RemoteMCPServerDescription,
         newDescription: RemoteMCPServerDescription
     ): boolean {
-        if (this.credentialScopeKey(oldDescription) !== this.credentialScopeKey(newDescription)) {
-            return true;
-        }
-        if (this.normalizedAuthorizationServer(oldDescription.oauth?.authorizationServer)
-            !== this.normalizedAuthorizationServer(newDescription.oauth?.authorizationServer)) {
-            return true;
-        }
-        if (oldDescription.oauth?.clientId !== newDescription.oauth?.clientId) {
-            return true;
-        }
-        if (this.normalizedScopes(oldDescription.oauth?.scopes) !== this.normalizedScopes(newDescription.oauth?.scopes)) {
-            return true;
-        }
-        return false;
+        return this.connectionScopeKey(oldDescription) !== this.connectionScopeKey(newDescription);
+    }
+
+    /** Everything that stored credentials depend on. */
+    protected connectionScopeKey(description: RemoteMCPServerDescription): string {
+        return JSON.stringify([
+            this.credentialScopeKey(description),
+            this.normalizedAuthorizationServer(description.oauth?.authorizationServer),
+            description.oauth?.clientId,
+            this.normalizedScopes(description.oauth?.scopes)
+        ]);
     }
 
     protected credentialScopeKey(description: RemoteMCPServerDescription): string {

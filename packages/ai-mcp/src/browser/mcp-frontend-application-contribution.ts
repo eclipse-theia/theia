@@ -17,11 +17,14 @@
 import { FrontendApplicationContribution } from '@theia/core/lib/browser';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { isRemoteMCPServerDescription, MCPOAuthFrontendDelegate, MCPServerDescription, MCPServerManager, MCPServerStatus } from '../common/index.js';
+import { MCP_JSON_SECTION } from '../common/mcp-json-preferences.js';
 import { MCP_USE_WORKSPACE_AS_ROOT_PREF } from '../common/mcp-preferences.js';
 import { MCPFrontendNotificationService, MCPFrontendService } from '../common/mcp-server-manager.js';
 import { JSONObject } from '@theia/core/shared/@lumino/coreutils';
-import { MessageService, PreferenceService, PreferenceUtils, Progress, ILogger } from '@theia/core';
+import { MessageService, PreferenceService, PreferenceUtils, Progress, ILogger, isObject, URI } from '@theia/core';
+import { cancelled } from '@theia/core/lib/common/cancellation';
 import { nls } from '@theia/core/lib/common/nls';
+import { VariableResolverService } from '@theia/variable-resolver/lib/browser';
 import { AiConfigurationService } from '@theia/ai-core/lib/common/ai-configuration-service';
 import {
     WorkspaceTrustService,
@@ -40,6 +43,9 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
 
     @inject(MCPServerConfigurationProvider)
     protected serverConfigurationProvider: MCPServerConfigurationProvider;
+
+    @inject(VariableResolverService)
+    protected variableResolverService: VariableResolverService;
 
     @inject(MCPServerManager)
     protected manager: MCPServerManager;
@@ -70,6 +76,9 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
 
     protected prevServers: Map<string, MCPServerDescription> = new Map();
 
+    /** The files that define the {@link prevServers}, by server name. */
+    protected prevServerFiles: Map<string, string> = new Map();
+
     protected blockedUntrustedServers: Set<string> = new Set();
 
     protected serverChangeQueue: Promise<void> = Promise.resolve();
@@ -91,14 +100,7 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
             // Autostart can take long. A change that arrives in the meantime waits in the queue instead of being lost.
             this.serverChangeQueue = this.initializeServers().catch(error => this.logger.error('Failed to initialize the MCP servers', error));
             this.serverConfigurationProvider.onDidChange(() => this.enqueueServerChanges(() => this.getConfiguredServers()));
-            await this.serverChangeQueue;
-
-            this.preferenceService.onPreferenceChanged(async event => {
-                if (event.preferenceName === MCP_USE_WORKSPACE_AS_ROOT_PREF) {
-                    await this.updateWorkspaceRoots(true);
-                }
-            });
-
+            // Registered before waiting, as the user may be prompted for the inputs of a server that is started automatically.
             this.workspaceTrustService.onDidChangeWorkspaceTrust(async trusted => {
                 try {
                     if (trusted) {
@@ -110,11 +112,19 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
                     this.logger.error('Failed to handle workspace trust change for MCP servers', error);
                 }
             });
+            await this.serverChangeQueue;
+
+            this.preferenceService.onPreferenceChanged(async event => {
+                if (event.preferenceName === MCP_USE_WORKSPACE_AS_ROOT_PREF) {
+                    await this.updateWorkspaceRoots(true);
+                }
+            });
         });
     }
 
     protected async initializeServers(): Promise<void> {
-        this.prevServers = this.convertToMap(this.getConfiguredServers());
+        this.prevServers = this.createServerDescriptions(this.getConfiguredServers());
+        this.prevServerFiles = this.getServerFiles();
         await this.syncServers(this.prevServers);
 
         // Set up workspace roots tracking
@@ -238,6 +248,15 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
      * the user via a notification with a Sign In action.
      */
     protected async attemptSilentStartOrPromptForOAuth(name: string, serverDesc: MCPServerDescription): Promise<void> {
+        try {
+            await this.doAttemptSilentStartOrPromptForOAuth(name, serverDesc);
+        } catch (error) {
+            // Starting rejects when the variables of the server cannot be resolved, which must not affect the other servers.
+            this.logger.error(`Failed to autostart MCP server "${name}"`, error);
+        }
+    }
+
+    protected async doAttemptSilentStartOrPromptForOAuth(name: string, serverDesc: MCPServerDescription): Promise<void> {
         const isOAuthServer = isRemoteMCPServerDescription(serverDesc) && !!serverDesc.oauth;
         if (isOAuthServer && !await this.frontendMCPService.hasStoredOAuthCredentials(name)) {
             // No usable stored credentials — skip the silent attempt and prompt directly.
@@ -310,21 +329,26 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
 
     protected async handleServerChanges(newServers: MCPServersPreference): Promise<void> {
         const oldServers = this.prevServers;
-        const updatedServers = this.convertToMap(newServers);
+        const updatedServers = this.createServerDescriptions(newServers);
+        const oldFiles = this.prevServerFiles;
+        const updatedFiles = this.getServerFiles();
+        const removedServers = new Set<string>();
 
-        for (const [name] of oldServers) {
-            if (!updatedServers.has(name)) {
+        for (const [name, oldDescription] of oldServers) {
+            // The same variables have other values in another file, so a running server must not be kept even if its definition looks the same.
+            const isMoved = oldFiles.get(name) !== updatedFiles.get(name) && this.usesVariables(oldDescription);
+            if (!updatedServers.has(name) || isMoved) {
                 await this.manager.removeServer(name);
                 this.blockedUntrustedServers.delete(name);
+                removedServers.add(name);
             }
         }
 
         for (const [name, description] of updatedServers) {
-            const oldDescription = oldServers.get(name);
+            const oldDescription = removedServers.has(name) ? undefined : oldServers.get(name);
             let diff = false;
             try {
-                // We know that that the descriptions are actual JSONObjects as we construct them ourselves
-                if (!oldDescription || !PreferenceUtils.deepEqual(oldDescription as unknown as JSONObject, description as unknown as JSONObject)) {
+                if (!oldDescription || !PreferenceUtils.deepEqual(this.toComparable(oldDescription), this.toComparable(description))) {
                     diff = true;
                 }
             } catch (e) {
@@ -339,7 +363,13 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
         }
 
         this.prevServers = updatedServers;
+        this.prevServerFiles = updatedFiles;
         await this.autoStartServers(updatedServers);
+    }
+
+    /** Every description has a `resolve` function of its own, so only its presence is compared. The other values are JSON, as we construct them ourselves. */
+    protected toComparable(description: MCPServerDescription): JSONObject {
+        return { ...description, resolve: !!description.resolve } as unknown as JSONObject;
     }
 
     protected async syncServers(servers: Map<string, MCPServerDescription>): Promise<void> {
@@ -348,6 +378,70 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
         // preference changes are handled by `handleServerChanges`, which holds onto the previous map.
         for (const [, description] of servers) {
             await this.manager.addOrUpdateServer(description);
+        }
+    }
+
+    protected getServerFiles(): Map<string, string> {
+        const files = new Map<string, string>();
+        for (const [name, { origin }] of this.serverConfigurationProvider.getServers()) {
+            if (origin.kind === 'file') {
+                files.set(name, origin.uri.toString());
+            }
+        }
+        return files;
+    }
+
+    protected usesVariables(description: MCPServerDescription): boolean {
+        return JSON.stringify(description).includes('${');
+    }
+
+    protected createServerDescriptions(servers: MCPServersPreference): Map<string, MCPServerDescription> {
+        const descriptions = this.convertToMap(servers);
+        const configurations = this.serverConfigurationProvider.getServers();
+        for (const [name, description] of descriptions) {
+            if (configurations.get(name)?.origin.kind === 'file') {
+                description.resolve = toResolve => this.resolveVariables(toResolve);
+            }
+        }
+        return descriptions;
+    }
+
+    /**
+     * Resolves the variables of a server from an `mcp.json` file. Called at every start, so the current origin and inputs are looked up:
+     * a change of these does not change the description.
+     */
+    protected async resolveVariables(description: MCPServerDescription): Promise<MCPServerDescription> {
+        const configuration = this.serverConfigurationProvider.getServers().get(description.name);
+        if (configuration?.origin.kind !== 'file') {
+            // The server is about to be removed or replaced.
+            throw cancelled();
+        }
+        const { origin, inputs = [] } = configuration;
+        // Everything else reaches the process or the connection.
+        const { name, status, error, tools, autostart, deferLoading, registryMetadata, resolve, ...values } = description;
+        this.warnAboutUndeclaredInputs(name, values, inputs, origin.uri);
+        const resolved = await this.variableResolverService.resolve(values, {
+            context: origin.workspaceFolder,
+            configurationSection: MCP_JSON_SECTION,
+            inputs
+        });
+        const currentOrigin = this.serverConfigurationProvider.getServers().get(name)?.origin;
+        const isOutdated = currentOrigin?.kind !== 'file' || !currentOrigin.uri.isEqual(origin.uri);
+        // While the user was prompted, the server may have been removed or the workspace may have lost its trust.
+        if (!resolved || isOutdated) {
+            // Returning `undefined` would launch the server with unresolved variables.
+            throw cancelled();
+        }
+        return { ...description, ...resolved };
+    }
+
+    protected warnAboutUndeclaredInputs(serverName: string, values: object, inputs: readonly unknown[], file: URI): void {
+        const declared = new Set(inputs.map(input => isObject<{ id: unknown }>(input) ? input.id : undefined));
+        const used = new Set(Array.from(JSON.stringify(values).matchAll(/\$\{input:(.*?)\}/g), match => match[1]));
+        for (const id of used) {
+            if (!declared.has(id)) {
+                this.logger.warn(`MCP server "${serverName}" uses the input "${id}", which is not declared in ${file}.`);
+            }
         }
     }
 

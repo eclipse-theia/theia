@@ -28,6 +28,11 @@ export interface VariableResolveOptions {
      * Used for resolving inputs, see https://code.visualstudio.com/docs/editor/variables-reference#_input-variables
      */
     configurationSection?: string;
+    /**
+     * The declared inputs. By default they are read from the effective value of the {@link configurationSection},
+     * which merges all preference scopes. The entries do not have to be valid.
+     */
+    inputs?: readonly unknown[];
     commandIdVariables?: CommandIdVariables;
     configuration?: unknown;
 }
@@ -161,7 +166,8 @@ export namespace VariableResolverService {
                     argument,
                     this.options.configurationSection,
                     this.options.commandIdVariables,
-                    this.options.configuration
+                    this.options.configuration,
+                    this.options.inputs
                 );
                 if (
                     typeof resolved === 'bigint' ||

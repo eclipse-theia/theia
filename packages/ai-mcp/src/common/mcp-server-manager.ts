@@ -20,13 +20,14 @@ import { MCPOAuthConfig } from './mcp-oauth.js';
 
 export const MCPFrontendService = Symbol('MCPFrontendService');
 export interface MCPFrontendService {
+    /** Also resolves when the user cancelled the start, for example by dismissing a prompt for an input. */
     startServer(serverName: string): Promise<void>;
     /**
      * Starts a server initiated by a direct user action. Permits the OAuth flow to launch the user's
      * default browser when authorization is required.
      *
      * @returns `true` when the start was attempted; `false` when a pre-flight check failed (the pre-flight
-     *          has already surfaced its own diagnostic).
+     *          has already surfaced its own diagnostic) or the user cancelled the start.
      */
     startServerInteractive(serverName: string): Promise<boolean>;
     /**
@@ -160,7 +161,7 @@ export interface BaseMCPServerDescription {
     /**
      * Optional function that is called each time the server starts. The returned description is used for that
      * launch only and never replaces this one, so resolved secrets are not exposed. Return `undefined` to launch
-     * with this description, throw to abort the start.
+     * with this description, throw to abort the start. An error from `cancelled()` is not reported as a failure.
      */
     resolve?: (description: MCPServerDescription) => Promise<MCPServerDescription | undefined>;
 

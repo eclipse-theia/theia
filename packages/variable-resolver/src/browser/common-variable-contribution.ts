@@ -25,7 +25,7 @@ import { ShellEnvironmentServer } from '@theia/core/lib/common/shell-environment
 import { ResourceContextKey } from '@theia/core/lib/browser/resource-context-key';
 import { VariableInput } from './variable-input.js';
 import { QuickInputService, QuickPickValue } from '@theia/core/lib/browser';
-import { MaybeArray, RecursivePartial } from '@theia/core/lib/common/types';
+import { RecursivePartial } from '@theia/core/lib/common/types';
 import { cancelled } from '@theia/core/lib/common/cancellation';
 import URI from '@theia/core/lib/common/uri';
 
@@ -103,13 +103,12 @@ export class CommonVariableContribution implements VariableContribution {
         });
         variables.registerVariable({
             name: 'input',
-            resolve: async (resourceUri = new URI(this.resourceContextKey.get()), variable, section) => {
-                if (!variable || !section) {
+            resolve: async (resourceUri = new URI(this.resourceContextKey.get()), variable, section, _commandIdVariables, _configuration, declaredInputs) => {
+                if (!variable || !section && !declaredInputs) {
                     return undefined;
                 }
-                const configuration = this.preferences.get<RecursivePartial<{ inputs: MaybeArray<VariableInput> }>>(section, { resource: resourceUri && resourceUri.toString() });
-                const inputs = !!configuration && 'inputs' in configuration ? configuration.inputs : undefined;
-                const input = Array.isArray(inputs) && inputs.find(item => !!item && item.id === variable);
+                const inputs = declaredInputs ?? this.getConfiguredInputs(section!, resourceUri);
+                const input = Array.isArray(inputs) && (inputs as RecursivePartial<VariableInput>[]).find(item => !!item && item.id === variable);
                 if (!input) {
                     return undefined;
                 }
@@ -120,6 +119,7 @@ export class CommonVariableContribution implements VariableContribution {
                     const value = await this.quickInputService?.input({
                         prompt: input.description,
                         value: input.default,
+                        ...(input.password === true && { password: true }),
                         ignoreFocusLost: true
                     });
                     if (value === undefined) {
@@ -162,10 +162,20 @@ export class CommonVariableContribution implements VariableContribution {
                     if (typeof input.command !== 'string') {
                         return undefined;
                     }
-                    return this.commands.executeCommand(input.command, input.args);
+                    const result = await this.commands.executeCommand(input.command, input.args);
+                    // eslint-disable-next-line no-null/no-null
+                    if (result === undefined || result === null) {
+                        throw cancelled();
+                    }
+                    return result;
                 }
                 return undefined;
             }
         });
+    }
+
+    protected getConfiguredInputs(section: string, resourceUri: URI | undefined): unknown {
+        const configuration = this.preferences.get<{ inputs?: unknown }>(section, { resource: resourceUri && resourceUri.toString() });
+        return !!configuration && 'inputs' in configuration ? configuration.inputs : undefined;
     }
 }

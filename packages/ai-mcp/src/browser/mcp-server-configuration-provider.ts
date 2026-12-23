@@ -42,6 +42,8 @@ export interface MCPServerConfiguration {
     /** The configuration in the format of the preference, also for a server from an `mcp.json` file. */
     readonly value: MCPServersPreferenceValue;
     readonly origin: MCPServerOrigin;
+    /** The inputs declared next to a server from an `mcp.json` file, used to resolve its `${input:id}` variables. Not validated. */
+    readonly inputs?: readonly unknown[];
 }
 
 export const MCPServerConfigurationProvider = Symbol('MCPServerConfigurationProvider');
@@ -149,10 +151,11 @@ export class MCPServerConfigurationProviderImpl implements MCPServerConfiguratio
             this.logger.warn(`Ignoring the MCP servers in ${origin.uri}: "servers" must be an object.`);
             return result;
         }
+        const inputs = isRecord(content) && Array.isArray(content.inputs) ? content.inputs : [];
         for (const [name, entry] of Object.entries(servers)) {
             const value = this.parseServer(name, entry, origin);
             if (value) {
-                result.set(name, { value, origin });
+                result.set(name, { value, origin, inputs });
             }
         }
         return result;
