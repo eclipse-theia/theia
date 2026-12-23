@@ -7,7 +7,7 @@
     "@theia/ai-core": "1.78.0",
     "@theia/core": "1.78.0",
     "@theia/filesystem": "1.78.0",
-    "js-yaml": "^4.3.2",
+    "js-yaml": "^4.3.3",
     "tslib": "^2.9.1"
   },
   "main": "lib/common",

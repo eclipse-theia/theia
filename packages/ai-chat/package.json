@@ -12,7 +12,7 @@
     "@theia/monaco": "1.78.0",
     "@theia/monaco-editor-core": "1.144.1",
     "@theia/workspace": "1.78.0",
-    "js-yaml": "^4.3.2",
+    "js-yaml": "^4.3.3",
     "tslib": "^2.9.1"
   },
   "publishConfig": {

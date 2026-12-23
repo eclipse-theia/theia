@@ -11,7 +11,7 @@
     "@theia/process": "1.78.0",
     "@theia/workspace": "1.78.0",
     "@vscode/ripgrep": "^1.18.0",
-    "minimatch": "^11.0.9",
+    "minimatch": "^11.0.20",
     "react-textarea-autosize": "^8.5.9",
     "tslib": "^2.9.1"
   },

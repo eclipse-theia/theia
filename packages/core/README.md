@@ -104,15 +104,15 @@ export class SomeClass {
   - `vscode-languageserver-protocol` (from [`vscode-languageserver-protocol@3.18.7`](https://www.npmjs.com/package/vscode-languageserver-protocol/v/3.18.7))
   - `vscode-uri` (from [`vscode-uri@3.0.8`](https://www.npmjs.com/package/vscode-uri/v/3.0.8))
   - `@parcel/watcher` (from [`@parcel/watcher@^2.6.0`](https://www.npmjs.com/package/@parcel/watcher))
-  - `dompurify` (from [`dompurify@^3.4.18`](https://www.npmjs.com/package/dompurify))
+  - `dompurify` (from [`dompurify@^3.5.2`](https://www.npmjs.com/package/dompurify))
   - `express` (from [`express@^5.3.0`](https://www.npmjs.com/package/express))
   - `lodash.debounce` (from [`lodash.debounce@^4.0.8`](https://www.npmjs.com/package/lodash.debounce))
   - `lodash.throttle` (from [`lodash.throttle@^4.1.1`](https://www.npmjs.com/package/lodash.throttle))
-  - `markdown-it` (from [`markdown-it@^14.3.3`](https://www.npmjs.com/package/markdown-it))
+  - `markdown-it` (from [`markdown-it@^14.3.4`](https://www.npmjs.com/package/markdown-it))
   - `markdown-it-anchor` (from [`markdown-it-anchor@^9.2.1`](https://www.npmjs.com/package/markdown-it-anchor))
   - `markdown-it-emoji` (from [`markdown-it-emoji@^3.1.0`](https://www.npmjs.com/package/markdown-it-emoji))
-  - `ws` (from [`ws@^8.23.0`](https://www.npmjs.com/package/ws))
-  - `yargs` (from [`yargs@^18.2.0`](https://www.npmjs.com/package/yargs))
+  - `ws` (from [`ws@^8.23.4`](https://www.npmjs.com/package/ws))
+  - `yargs` (from [`yargs@^18.2.1`](https://www.npmjs.com/package/yargs))
 
 ## Logging Configuration
 

@@ -8,7 +8,7 @@
     "@theia/editor": "1.78.0",
     "@theia/monaco": "1.78.0",
     "@theia/monaco-editor-core": "1.144.1",
-    "anser": "^2.3.5",
+    "anser": "^2.4.0",
     "tslib": "^2.9.1"
   },
   "publishConfig": {
