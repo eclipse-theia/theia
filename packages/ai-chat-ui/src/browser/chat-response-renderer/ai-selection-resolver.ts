@@ -16,7 +16,7 @@
 
 import { CancellationToken, RecursivePartial, URI } from '@theia/core';
 import { inject, injectable } from '@theia/core/shared/inversify';
-import { EditorOpenerOptions, EditorWidget, Range } from '@theia/editor/lib/browser';
+import { EditorOpenerOptions, EditorWidget, Range, TextEditorDocument } from '@theia/editor/lib/browser';
 
 import { EditorSelectionResolver } from '@theia/editor/lib/browser/editor-manager';
 import { DocumentSymbol } from '@theia/monaco-editor-core/esm/vs/editor/common/languages.js';
@@ -48,12 +48,21 @@ export class GitHubSelectionResolver implements EditorSelectionResolver {
         const startColumn = match[2] ? parseInt(match[2], 10) - 1 : 0;
         const endLine = match[3] ? parseInt(match[3], 10) - 1 : undefined;
         // if no end column is given, we assume the end of the line
-        const endColumn = match[4] ? parseInt(match[4], 10) - 1 : endLine ? widget.editor.document.getLineMaxColumn(endLine) : undefined;
+        const endColumn = match[4] ? parseInt(match[4], 10) - 1 : endLine !== undefined ? this.getEndOfLine(widget.editor.document, endLine) : undefined;
 
         return {
             start: { line: startLine, character: startColumn },
             end: { line: endLine, character: endColumn }
         };
+    }
+
+    /**
+     * @param line zero-based
+     * @returns the zero-based character at the end of the line, or of the last line if the document is shorter
+     */
+    protected getEndOfLine(document: TextEditorDocument, line: number): number {
+        // `getLineMaxColumn` takes a one-based line, returns a one-based column and throws for lines outside of the document
+        return document.getLineMaxColumn(Math.min(line + 1, document.lineCount)) - 1;
     }
 }
 
