@@ -87,8 +87,8 @@ export class AiConfigurationServiceImpl implements AiConfigurationService {
     /**
      * Derives {@link AiConfigurationInspection.sourceScope} and the effective `value` from a {@link PreferenceInspection}.
      *
-     * Note: `value` reflects the highest-precedence defined scope, matching `PreferenceService.inspect`. For
-     * object-valued preferences this can differ from {@link get}, which deep-merges across scopes.
+     * Note: `value` reflects the highest-precedence defined scope. For object-valued preferences this can
+     * differ from {@link get} and `PreferenceService.inspect`, which deep-merge across scopes.
      */
     protected enrichInspection<T extends JSONValue>(inspection: PreferenceInspection<T>): AiConfigurationInspection<T> {
         if (inspection.sessionValue !== undefined) {
