@@ -618,7 +618,7 @@ export class VSXExtensionComponent<Props extends VSXExtensionComponent.Props = V
             }
             titleLabels={
                 <>
-                    {deprecated && <span className='deprecated'>{nls.localize('theia/vsx-registry/deprecated', 'Deprecated')}</span>}
+                    {deprecated && <span className='deprecated'>{nls.localizeByDefault('Deprecated')}</span>}
                     {disabled && installed && <span className='disabled'>&nbsp;({nls.localizeByDefault('disabled')})</span>}
                     {disabledByTrust && <span className='disabled' title={nls.localizeByDefault('Disabled in Restricted Mode')}>
                         ({nls.localizeByDefault('Restricted Mode')})
@@ -668,7 +668,7 @@ export class VSXExtensionEditorComponent extends AbstractVSXExtensionComponent {
                         <span title='Extension name' className='name' onClick={this.openExtension}>{displayName}</span>
                         <span title='Extension identifier' className='identifier'>{id}</span>
                         {preview && <span className='preview'>Preview</span>}
-                        {deprecated && <span className='deprecated'>{nls.localize('theia/vsx-registry/deprecated', 'Deprecated')}</span>}
+                        {deprecated && <span className='deprecated'>{nls.localizeByDefault('Deprecated')}</span>}
                         {builtin && <span className='builtin'>Built-in</span>}
                         {disabled && installed && <span className='disabled'>{nls.localizeByDefault('Disabled')}</span>}
                         {disabledByTrust && <span className='restricted'>{nls.localizeByDefault('Restricted Mode')}</span>}
