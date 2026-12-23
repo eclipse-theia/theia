@@ -141,6 +141,7 @@ export class BrowserSearchInWorkspaceServer implements SearchInWorkspaceServer {
         const matcher = createIgnoreMatcher();
 
         let remaining = options.maxResults ?? Number.POSITIVE_INFINITY;
+        let matchCount = 0;
 
         for (const root of searchPaths) {
             if (isAborted()) {
@@ -209,6 +210,11 @@ export class BrowserSearchInWorkspaceServer implements SearchInWorkspaceServer {
                         acceptTextOnly: true
                     }, remaining);
 
+                    if (options.countOnly) {
+                        matchCount += matches.length;
+                        continue;
+                    }
+
                     if (matches.length > 0) {
                         const result: SearchInWorkspaceResult = {
                             root: root.path.toString(),
@@ -238,7 +244,7 @@ export class BrowserSearchInWorkspaceServer implements SearchInWorkspaceServer {
             }
         }
 
-        this.client?.onDone(searchId);
+        this.client?.onDone(searchId, undefined, options.countOnly && !isAborted() ? matchCount : undefined);
     }
 
     /**
@@ -287,9 +293,8 @@ export class BrowserSearchInWorkspaceServer implements SearchInWorkspaceServer {
                         re.lastIndex = 0;
                     }
 
-                    let m: RegExpExecArray | null;
-
-                    while ((m = re.exec(line))) {
+                    // Unlike a loop of `exec` calls, `matchAll` moves past empty matches.
+                    for (const m of line.matchAll(re)) {
                         matches.push({
                             line: lineNo,
                             character: m.index + 1, // 1-based
@@ -317,9 +322,7 @@ export class BrowserSearchInWorkspaceServer implements SearchInWorkspaceServer {
                         re.lastIndex = 0;
                     }
 
-                    let m: RegExpExecArray | null;
-
-                    while ((m = re.exec(line))) {
+                    for (const m of line.matchAll(re)) {
                         matches.push({
                             line: lineNo,
                             character: m.index + 1,
@@ -351,7 +354,8 @@ export class BrowserSearchInWorkspaceServer implements SearchInWorkspaceServer {
     }> {
         const options = { ..._options };
 
-        options.maxResults = typeof options.maxResults === 'number' && options.maxResults > 0 ? options.maxResults : Number.POSITIVE_INFINITY;
+        // A count-only search counts all matches.
+        options.maxResults = !options.countOnly && typeof options.maxResults === 'number' && options.maxResults > 0 ? options.maxResults : Number.POSITIVE_INFINITY;
         options.include = (options.include ?? []).map(glob => normalizeGlob(glob));
         options.exclude = (options.exclude ?? []).map(glob => normalizeGlob(glob));
 

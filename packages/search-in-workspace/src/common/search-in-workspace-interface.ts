@@ -61,6 +61,12 @@ export interface SearchInWorkspaceOptions {
      * Whether symlinks should be followed while searching.
      */
     followSymlinks?: boolean;
+    /**
+     * Only count the matches instead of reporting them.  The number of matches
+     * is passed to `SearchInWorkspaceClient.onDone` when the search completes.
+     * `maxResults` is ignored.
+     */
+    countOnly?: boolean;
 }
 
 export interface SearchInWorkspaceResult {
@@ -132,8 +138,10 @@ export interface SearchInWorkspaceClient {
 
     /**
      * Called when no more search matches will come.
+     *
+     * @param matchCount the number of matches of a `countOnly` search, unless it was cancelled or failed.
      */
-    onDone(searchId: number, error?: string): void;
+    onDone(searchId: number, error?: string, matchCount?: number): void;
 }
 
 export const SIW_WS_PATH = '/services/search-in-workspace';
