@@ -185,6 +185,32 @@
   white-space: pre-wrap;
 }
 
+#debug-console .theia-debug-console-expression {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--theia-ui-padding);
+}
+
+#debug-console .theia-debug-console-expression::before {
+  content: "\276f";
+  grid-row: span 2;
+}
+
+#debug-console .theia-console-input::before,
+#debug-console .theia-debug-console-expression::before {
+  color: var(--theia-debugConsoleInputIcon-foreground, inherit);
+}
+
+#debug-console
+  .theia-Tree:focus-within
+  .theia-TreeNode.theia-mod-selected
+  .theia-debug-console-expression::before {
+  color: var(
+    --theia-list-activeSelectionForeground,
+    var(--theia-debugConsoleInputIcon-foreground, inherit)
+  );
+}
+
 .theia-debug-console-variable {
   display: flex;
   white-space: nowrap;
