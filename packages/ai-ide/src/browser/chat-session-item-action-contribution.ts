@@ -56,6 +56,12 @@ export class DefaultChatSessionItemActionContribution implements ChatSessionItem
     getActions(_session: ChatSessionMetadata): ChatSessionItemAction[] {
         return [
             {
+                commandId: ChatCommands.AI_CHAT_EXPORT_SESSION.id,
+                iconClass: codicon('export'),
+                tooltip: ChatCommands.AI_CHAT_EXPORT_SESSION.label,
+                priority: -10,
+            },
+            {
                 commandId: ChatCommands.AI_CHAT_RENAME_SESSION.id,
                 iconClass: codicon('edit'),
                 tooltip: nls.localizeByDefault('Rename chat'),

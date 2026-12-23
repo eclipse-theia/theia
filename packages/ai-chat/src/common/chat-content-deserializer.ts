@@ -318,7 +318,7 @@ export class DefaultChatContentDeserializerContribution implements ChatContentDe
             deserialize: (data: CommandContentData) => {
                 const command = data.commandId ? { id: data.commandId } : undefined;
                 // Cannot restore customCallback since it contains a function
-                return new CommandChatResponseContentImpl(command, undefined, data.arguments);
+                return new CommandChatResponseContentImpl(command, undefined, data.arguments, data.disabled);
             }
         });
 

@@ -15,7 +15,7 @@
 // *****************************************************************************
 
 import {
-    ChatAgentService, ChatService, ChatSession, ChatSessionMetadata, ChatSessionStatus, ToolCallChatResponseContent
+    ChatAgentService, ChatService, ChatSession, ChatSessionImportInfo, ChatSessionMetadata, ChatSessionStatus, ToolCallChatResponseContent
 } from '@theia/ai-chat';
 import { DisposableCollection, Event } from '@theia/core';
 import { buttonKeyboardProps, codicon, HoverService, isActivationKey } from '@theia/core/lib/browser';
@@ -304,7 +304,14 @@ export function ChatSessionItem(props: ChatSessionItemComponentProps): React.Rea
                 <div className="theia-chat-session-item-title-line">
                     <span className="theia-chat-session-item-title" title={title}>{title}</span>
                 </div>
-                <div className="theia-chat-session-item-subtitle">{subtitle}</div>
+                <div className="theia-chat-session-item-subtitle">
+                    <span className="theia-chat-session-item-subtitle-text">{subtitle}</span>
+                    {session.importedFrom && (
+                        <span className="theia-chat-session-item-imported" title={ChatSessionImportInfo.label(session.importedFrom)}>
+                            {` · ${nls.localize('theia/ai/chat/imported', 'Imported')}`}
+                        </span>
+                    )}
+                </div>
             </div>
             {actions && actions.length > 0 && onAction && (
                 <div className="theia-chat-session-item-actions">

@@ -75,6 +75,7 @@ export class ChangeSetElementDeserializerRegistryImpl implements ChangeSetElemen
             state: serialized.state,
             type: serialized.type,
             data: serialized.data,
+            readOnly: serialized.readOnly,
             toSerializable: (): SerializableChangeSetElement => ({
                 kind: serialized.kind || 'generic',
                 uri: serialized.uri,
@@ -83,6 +84,7 @@ export class ChangeSetElementDeserializerRegistryImpl implements ChangeSetElemen
                 additionalInfo: serialized.additionalInfo,
                 state: serialized.state,
                 type: serialized.type,
+                ...(serialized.readOnly ? { readOnly: true } : {}),
                 data: serialized.data
             })
         };
