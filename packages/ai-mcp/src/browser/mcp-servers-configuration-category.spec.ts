@@ -21,7 +21,7 @@ import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/front
 FrontendApplicationConfigProvider.set({});
 
 import { expect } from 'chai';
-import { Event } from '@theia/core';
+import { Emitter, Event, URI } from '@theia/core';
 import { createRoot } from '@theia/core/shared/react-dom/client';
 import { flushSync } from '@theia/core/shared/react-dom';
 import { AgentPluginUiBridge, InstalledAgentPluginInfo } from '@theia/ai-core/lib/browser/agent-plugin-ui-bridge';
@@ -29,6 +29,7 @@ import { MCPServerDescription, MCPServerStatus } from '../common/mcp-server-mana
 import { AiConfigurationCategoryId, AiConfigurationRenderContext } from '@theia/ai-core-ui/lib/browser/ai-configuration/ai-configuration-category';
 import { McpServersConfigurationCategory } from './mcp-servers-configuration-category.js';
 import { MCPRegistryUiBridge } from './mcp-registry-ui-bridge.js';
+import { MCPServerConfiguration, MCPServerConfigurationProvider, MCPServerOrigin } from './mcp-server-configuration-provider.js';
 
 disableJSDOM();
 
@@ -36,11 +37,14 @@ function server(name: string, status?: MCPServerStatus, tools: { name: string; d
     return { name, command: 'run', status, tools } as unknown as MCPServerDescription;
 }
 
-function createCategory(servers: MCPServerDescription[]): McpServersConfigurationCategory {
-    const category = new McpServersConfigurationCategory();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (category as any).servers = servers;
-    return category;
+function createCategory(servers: MCPServerDescription[], origins: Record<string, MCPServerOrigin> = {}): McpServersConfigurationCategory {
+    const configurations = new Map(Object.entries(origins).map(([name, origin]): [string, MCPServerConfiguration] => [name, { value: { command: 'run' }, origin }]));
+    const serverConfigurationProvider: MCPServerConfigurationProvider = { onDidChange: Event.None, getServers: () => configurations };
+    return Object.assign(new McpServersConfigurationCategory(), {
+        servers,
+        serverConfigurationProvider,
+        labelProvider: { getName: (uri: URI) => uri.path.base }
+    });
 }
 
 /** Renders a server's detail page into a detached host, so the read-only rows and provenance links can be inspected. */
@@ -257,6 +261,98 @@ describe('McpServersConfigurationCategory', () => {
             withServerDetail(categoryWithPlugins([server('plain-local', MCPServerStatus.NotRunning)], [devtools]), 'plain-local', host => {
                 expect(host.querySelector('.ai-configuration-origin-badge')).to.be.null;
             });
+        });
+    });
+
+    describe('mcp.json origin', () => {
+
+        const userFile = new URI('user-storage:/user/mcp.json');
+        const folder = new URI('file:///projects/shop');
+        const folderFile = folder.resolve('.vscode/mcp.json');
+        const origins: Record<string, MCPServerOrigin> = {
+            configured: { kind: 'preference' },
+            personal: { kind: 'file', uri: userFile },
+            shared: { kind: 'file', uri: folderFile, workspaceFolder: folder }
+        };
+        const shared = {
+            name: 'shared', command: 'node', args: ['server.js', '--key', '${input:key}'], env: { TOKEN: '${env:TOKEN}' }, cwd: '${workspaceFolder}/tools',
+            autostart: false, status: MCPServerStatus.NotRunning,
+            resolve: () => { throw new Error('A server must not be resolved for display'); }
+        } as unknown as MCPServerDescription;
+
+        function button(host: HTMLElement, title: string): HTMLButtonElement | undefined {
+            return host.querySelector<HTMLButtonElement>(`.mcp-action-button[title="${title}"]`) ?? undefined;
+        }
+
+        it('shows in the list which file defines a server, and nothing for servers from the preference or added by other code', () => {
+            const category = createCategory([server('configured'), server('github'), server('personal'), shared], origins);
+            expect(category.getTreeChildren().map(child => child.origins?.map(origin => origin.label))).to.deep.equal([
+                undefined, undefined, ['From mcp.json (User)'], ['From mcp.json (shop)']
+            ]);
+        });
+
+        it('opens the defining file from the badge and from the action', async () => {
+            const opened: string[] = [];
+            const category = createCategory([server('personal', MCPServerStatus.NotRunning), shared], origins);
+            const opener = { open: async (uri: URI) => { opened.push(uri.toString()); } };
+            Object.assign(category, { openerService: { getOpener: async () => opener } });
+
+            withServerDetail(category, 'shared', host => button(host, 'Open mcp.json')!.click());
+            withServerDetail(category, 'personal', host => host.querySelector<HTMLButtonElement>('.ai-configuration-origin-badge')!.click());
+            await new Promise(resolve => setTimeout(resolve));
+
+            expect(opened).to.deep.equal([folderFile.toString(), userFile.toString()]);
+        });
+
+        it('shows the unresolved values without any way to change them', () => {
+            withServerDetail(createCategory([shared], origins), 'shared', host => {
+                expect(Array.from(host.querySelectorAll('.mcp-property-readonly')).map(node => node.textContent)).to.deep.equal([
+                    'node', 'server.js', '--key', '${input:key}', 'TOKEN=${env:TOKEN}', '${workspaceFolder}/tools'
+                ]);
+                expect(host.querySelectorAll('.mcp-config-form input, .mcp-config-form [role="button"]')).to.have.lengthOf(0);
+                expect(button(host, 'Delete Server')).to.equal(undefined);
+            });
+        });
+
+        it('shows the URL and the headers of a remote server without any way to change them', () => {
+            const remote = { name: 'shared', serverUrl: 'https://example.com', headers: { Authorization: 'Bearer ${input:key}' } } as unknown as MCPServerDescription;
+            withServerDetail(createCategory([remote], origins), 'shared', host => {
+                expect(Array.from(host.querySelectorAll('.mcp-property-readonly')).map(node => node.textContent))
+                    .to.deep.equal(['https://example.com', 'Authorization=Bearer ${input:key}']);
+                expect(host.querySelectorAll('.mcp-config-form input')).to.have.lengthOf(0);
+            });
+        });
+
+        it('still offers to start and stop a server', () => {
+            withServerDetail(createCategory([shared], origins), 'shared', host => expect(button(host, 'Start Server')).not.to.equal(undefined));
+            withServerDetail(createCategory([{ ...shared, status: MCPServerStatus.Running }], origins), 'shared', host =>
+                expect(button(host, 'Stop Server')).not.to.equal(undefined));
+        });
+
+        it('keeps the form and the delete action for servers from the preference or added by other code', () => {
+            const category = createCategory([server('configured'), server('github')], origins);
+            for (const name of ['configured', 'github']) {
+                withServerDetail(category, name, host => {
+                    expect(host.querySelectorAll('.mcp-config-form input')).not.to.have.lengthOf(0);
+                    expect(button(host, 'Delete Server')).not.to.equal(undefined);
+                    expect(button(host, 'Open mcp.json')).to.equal(undefined);
+                });
+            }
+        });
+
+        it('updates when only the origin of a server changes', () => {
+            const onDidChange = new Emitter<void>();
+            const category = createCategory([]);
+            Object.assign(category, {
+                serverConfigurationProvider: { onDidChange: onDidChange.event, getServers: () => new Map() },
+                mcpFrontendNotificationService: { onDidUpdateMCPServers: Event.None },
+                mcpFrontendService: { getServerNames: () => new Promise(() => { }) }
+            });
+            category['init']();
+            let updates = 0;
+            category.onDidChange(() => updates++);
+            onDidChange.fire();
+            expect(updates).to.equal(1);
         });
     });
 });

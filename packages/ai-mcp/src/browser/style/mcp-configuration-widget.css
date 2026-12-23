@@ -149,11 +149,18 @@
   outline-offset: -1px;
 }
 
-/* Agent Plugin paths: displayed, never editable - `@theia/ai-registry` derives them from where the
-   plugin was installed, so the server form shows them without an input. */
+/* Displayed, never editable, so shown without an input: Agent Plugin paths, which `@theia/ai-registry` derives
+   from where the plugin was installed, and the values of a server from an `mcp.json` file. */
 .mcp-property-readonly {
   color: var(--theia-descriptionForeground);
   word-break: break-all;
+}
+
+.mcp-property-readonly-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(var(--theia-ui-padding) / 2);
 }
 
 .mcp-property-variable {

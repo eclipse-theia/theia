@@ -27,10 +27,11 @@ try {
 
 import { expect } from 'chai';
 import { Container } from '@theia/core/shared/inversify';
-import { Emitter, MessageService, PreferenceService, ILogger } from '@theia/core';
+import { Emitter, Event, MessageService, PreferenceService, ILogger } from '@theia/core';
 import { ContextMenuRenderer, HoverService } from '@theia/core/lib/browser';
 import { MCP_SERVERS_PREF } from '@theia/ai-mcp/lib/common/mcp-preferences';
 import { MCPFrontendService } from '@theia/ai-mcp/lib/common/mcp-server-manager';
+import { MCPServerConfigurationProvider } from '@theia/ai-mcp/lib/browser/mcp-server-configuration-provider';
 import { MCPServerEditor, MCPServerEditorImpl, MCPServerEditDialogFactory } from '@theia/ai-mcp/lib/browser/mcp-server-editor';
 import { MCPServerInstallDialogFactory } from '@theia/ai-mcp/lib/browser/mcp-server-install-dialog';
 import { RegistryFetchService } from '../../common/registry-fetch-service.js';
@@ -91,6 +92,7 @@ function buildContainer(prefs: FakePreferenceService, fetch: StubRegistryFetchSe
     // MCPInstallService now injects MCPServerEditor so we stub its required services.
     container.bind(MessageService).toConstantValue({ error: () => undefined } as unknown as MessageService);
     container.bind(MCPFrontendService).toConstantValue({} as unknown as MCPFrontendService);
+    container.bind(MCPServerConfigurationProvider).toConstantValue({ onDidChange: Event.None, getServers: () => new Map() });
     container.bind(HoverService).toConstantValue({ requestHover: () => undefined } as unknown as HoverService);
     // Entries take the renderer to open their gear menu; these tests never click it.
     container.bind(ContextMenuRenderer).toConstantValue({ render: () => undefined } as unknown as ContextMenuRenderer);

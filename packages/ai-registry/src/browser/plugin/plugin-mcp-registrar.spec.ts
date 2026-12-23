@@ -17,6 +17,7 @@
 import { expect } from 'chai';
 import { PreferenceService } from '@theia/core';
 import { MCP_SERVERS_PREF } from '@theia/ai-mcp/lib/common/mcp-preferences';
+import { MCPServerEditor } from '@theia/ai-mcp/lib/browser/mcp-server-editor';
 import { InstalledPluginInfo } from '../../common/plugin/plugin-registry-types.js';
 import { PluginMcpRegistrarImpl } from './plugin-mcp-registrar.js';
 
@@ -41,9 +42,12 @@ class FakePreferenceService {
 }
 
 class TestPluginMcpRegistrar extends PluginMcpRegistrarImpl {
+    /** The names passed to the check for servers that an `mcp.json` file overrides. */
+    readonly checkedNames: string[] = [];
     constructor(readonly preferences: FakePreferenceService) {
         super();
-        Object.assign(this, { preferenceService: preferences as unknown as PreferenceService });
+        const serverEditor: Partial<MCPServerEditor> = { warnAboutOverriddenServers: names => { this.checkedNames.push(...names); } };
+        Object.assign(this, { preferenceService: preferences as unknown as PreferenceService, serverEditor });
     }
 }
 
@@ -159,6 +163,25 @@ describe('PluginMcpRegistrar.register', () => {
         await registrar.register(installedPlugin({ servers: [], skipped: [{ name: 'legacy', reason: 'The MCP transport "sse" is not supported.' }] }));
 
         expect(preferences.value).to.deep.equal({});
+    });
+});
+
+describe('PluginMcpRegistrar and servers that mcp.json overrides', () => {
+
+    it('checks the names under which the servers of an installed plugin are stored', async () => {
+        const registrar = new TestPluginMcpRegistrar(new FakePreferenceService({ bigquery: { command: 'own' } }));
+
+        await registrar.register(installedPlugin());
+
+        expect(registrar.checkedNames).to.deep.equal([`${PLUGIN_DIRECTORY}_bigquery`]);
+    });
+
+    it('does not check when reconciling, which runs without a user action', async () => {
+        const registrar = new TestPluginMcpRegistrar(new FakePreferenceService());
+
+        await registrar.reconcile([installedPlugin()]);
+
+        expect(registrar.checkedNames).to.be.empty;
     });
 });
 

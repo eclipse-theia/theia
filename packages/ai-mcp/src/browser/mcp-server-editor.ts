@@ -28,6 +28,7 @@ import {
 } from '../common/mcp-server-manager.js';
 import { MCP_SERVERS_PREF } from '../common/mcp-preferences.js';
 import { MCPOAuthConfig } from '../common/mcp-oauth.js';
+import { MCPServerConfigurationProvider } from './mcp-server-configuration-provider.js';
 import type { DialogProps } from '@theia/core/lib/browser/dialogs';
 import type { MCPServerEditDialog, MCPServerFormData } from './mcp-server-edit-dialog.js';
 
@@ -99,6 +100,8 @@ export interface MCPServerEditor {
     save(formData: MCPServerFormData): Promise<void>;
     /** Converts a server description into the editable form representation, or `undefined` if unsupported. */
     toFormData(server: MCPServerDescription): MCPServerFormData | undefined;
+    /** Warns about each of the given servers, just written to the preference, that has no effect because an `mcp.json` file defines the same name. */
+    warnAboutOverriddenServers(names: string[]): void;
 }
 
 /**
@@ -118,11 +121,17 @@ export class MCPServerEditorImpl implements MCPServerEditor {
     @inject(MCPFrontendService)
     protected readonly mcpFrontendService: MCPFrontendService;
 
+    @inject(MCPServerConfigurationProvider)
+    protected readonly serverConfigurationProvider: MCPServerConfigurationProvider;
+
     @inject(MCPServerEditDialogFactory)
     protected readonly editDialogFactory: MCPServerEditDialogFactory;
 
     async openAddServer(): Promise<void> {
-        const existing = (await this.mcpFrontendService.getServerNames()) ?? [];
+        const names = (await this.mcpFrontendService.getServerNames()) ?? [];
+        const stored = this.readServers();
+        // A name that only an `mcp.json` file defines is free in the preference. Using it is allowed and leads to a warning.
+        const existing = names.filter(name => !this.isDefinedInFile(name) || Object.hasOwn(stored, name));
         const dialog = this.editDialogFactory({
             props: { title: nls.localizeByDefault('Add MCP Server'), maxWidth: 500 },
             existingServerNames: existing,
@@ -141,7 +150,6 @@ export class MCPServerEditorImpl implements MCPServerEditor {
      * collected by the install dialog.
      */
     async installFromEntry(entry: MCPInstallEntry, overrides?: MCPInstallOverrides): Promise<void> {
-        const current = this.readServers();
         const stored: Record<string, unknown> = {
             ...entry.config,
             ...this.applyOverrides(entry.config, overrides)
@@ -150,15 +158,7 @@ export class MCPServerEditorImpl implements MCPServerEditor {
         if (metadata) {
             stored.registryMetadata = metadata;
         }
-        try {
-            await this.preferenceService.set(
-                MCP_SERVERS_PREF,
-                { ...current, [entry.localName]: stored },
-                PreferenceScope.User
-            );
-        } catch (error) {
-            this.messageService.error(nls.localize('theia/ai/mcpConfiguration/saveServerError', 'Failed to save MCP server configuration: {0}', String(error)));
-        }
+        await this.storeServer(entry.localName, stored);
     }
 
     protected readServers(): Record<string, unknown> {
@@ -214,9 +214,8 @@ export class MCPServerEditorImpl implements MCPServerEditor {
      * (e.g. `registryMetadata`) since the dialog only edits user-facing fields.
      */
     async save(formData: MCPServerFormData): Promise<void> {
-        const currentServers = this.preferenceService.get<Record<string, object>>(MCP_SERVERS_PREF, {fallback: {}}) ?? {};
         const serverName = formData.name.trim();
-        const existing = (currentServers[serverName] ?? {}) as Record<string, unknown>;
+        const existing = (this.readServers()[serverName] ?? {}) as Record<string, unknown>;
         const serverConfig = formData.serverType === 'local'
             ? this.toLocalConfig(formData)
             : this.toRemoteConfig(formData);
@@ -226,15 +225,30 @@ export class MCPServerEditorImpl implements MCPServerEditor {
         for (const staleKey of STALE_KEYS_BY_SERVER_TYPE[formData.serverType]) {
             delete merged[staleKey];
         }
+        await this.storeServer(serverName, merged);
+    }
+
+    protected async storeServer(name: string, config: Record<string, unknown>): Promise<void> {
         try {
-            await this.preferenceService.set(
-                MCP_SERVERS_PREF,
-                { ...currentServers, [serverName]: merged },
-                PreferenceScope.User
-            );
+            await this.preferenceService.set(MCP_SERVERS_PREF, { ...this.readServers(), [name]: config }, PreferenceScope.User);
         } catch (error) {
             this.messageService.error(nls.localize('theia/ai/mcpConfiguration/saveServerError', 'Failed to save MCP server configuration: {0}', String(error)));
+            return;
         }
+        this.warnAboutOverriddenServers([name]);
+    }
+
+    warnAboutOverriddenServers(names: string[]): void {
+        for (const name of names) {
+            if (this.isDefinedInFile(name)) {
+                this.messageService.warn(nls.localize('theia/ai/mcpConfiguration/serverOverridden',
+                    'The MCP server "{0}" was saved to the settings but has no effect, because an "mcp.json" file defines a server with the same name.', name));
+            }
+        }
+    }
+
+    protected isDefinedInFile(name: string): boolean {
+        return this.serverConfigurationProvider.getServers().get(name)?.origin.kind === 'file';
     }
 
     toFormData(server: MCPServerDescription): MCPServerFormData | undefined {
