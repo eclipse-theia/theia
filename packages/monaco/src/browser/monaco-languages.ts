@@ -20,6 +20,7 @@ import { ProblemManager } from '@theia/markers/lib/browser/problem/problem-manag
 import URI from '@theia/core/lib/common/uri';
 import { MaybePromise, Mutable } from '@theia/core/lib/common/types';
 import { Disposable } from '@theia/core/lib/common/disposable';
+import { symbolIconName } from '@theia/core/lib/common/symbol-icon-name';
 import { CancellationToken } from '@theia/core/lib/common/cancellation';
 import { Language, LanguageService } from '@theia/core/lib/browser/language-service';
 import { MonacoMarkerCollection } from './monaco-marker-collection.js';
@@ -39,7 +40,7 @@ export interface WorkspaceSymbolProvider {
 export class MonacoLanguages extends LanguageService {
 
     static symbolIconName(kind: string): string {
-        return kind.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase();
+        return symbolIconName(kind);
     }
 
     readonly workspaceSymbolProviders: WorkspaceSymbolProvider[] = [];
