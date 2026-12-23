@@ -289,7 +289,8 @@ export class AIChatContribution extends AbstractViewContribution<ChatViewWidget>
             execute: async () => {
                 const selectedContextId = await this.selectTaskContextWithMarking();
                 if (!selectedContextId) { return; }
-                const selectedAgent = await this.selectAgent('Coder');
+                const defaultAgent = this.chatAgentService.getEffectiveDefaultAgent() ?? this.chatAgentService.getFallbackAgent();
+                const selectedAgent = await this.selectAgent(defaultAgent?.id);
                 if (!selectedAgent) { return; }
                 const newSession = this.chatService.createSession(ChatAgentLocation.Panel, { focus: true }, selectedAgent);
                 newSession.model.context.addVariables({ variable: TASK_CONTEXT_VARIABLE, arg: selectedContextId });
