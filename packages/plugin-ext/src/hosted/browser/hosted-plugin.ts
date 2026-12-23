@@ -74,6 +74,7 @@ import {
 import { isRemote } from '@theia/core/lib/browser/browser';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
 import { TelemetryConsentProvider } from '@theia/telemetry/lib/common/telemetry-consent-provider';
+import { OutputChannelManager } from '@theia/output/lib/browser/output-channel';
 
 export type DebugActivationEvent = 'onDebugResolve' | 'onDebugInitialConfigurations' | 'onDebugAdapterProtocolTracker' | 'onDebugDynamicConfigurations';
 
@@ -186,6 +187,9 @@ export class HostedPluginSupport extends AbstractHostedPluginSupport<PluginManag
 
     @inject(TelemetryConsentProvider)
     protected readonly telemetryConsentProvider: TelemetryConsentProvider;
+
+    @inject(OutputChannelManager)
+    protected readonly outputChannelManager: OutputChannelManager;
 
     @inject(ILogger) @named('plugin-ext:HostedPluginSupport')
     protected override readonly logger: ILogger;
@@ -371,7 +375,9 @@ export class HostedPluginSupport extends AbstractHostedPluginSupport<PluginManag
                 jsonValidation,
                 pluginKind: isRemote ? ExtensionKind.Workspace : ExtensionKind.UI,
                 supportedActivationEvents,
-                telemetryLevel: this.telemetryConsentProvider.level
+                telemetryLevel: this.telemetryConsentProvider.level,
+                logLevel: this.outputChannelManager.globalLogLevel,
+                channelLogLevels: this.getChannelLogLevels()
             });
             if (toDisconnect.disposed) {
                 return undefined;
@@ -379,6 +385,16 @@ export class HostedPluginSupport extends AbstractHostedPluginSupport<PluginManag
             this.activationEvents.forEach(event => manager!.$activateByEvent(event));
         }
         return manager;
+    }
+
+    protected getChannelLogLevels(): { [channelName: string]: number } {
+        const logLevels: { [channelName: string]: number } = {};
+        for (const channel of this.outputChannelManager.getChannels()) {
+            if (channel.isLogChannel && channel.logLevel !== undefined) {
+                logLevels[channel.name] = channel.logLevel;
+            }
+        }
+        return logLevels;
     }
 
     protected initRpc(host: PluginHost, pluginId: string): RPCProtocol {
