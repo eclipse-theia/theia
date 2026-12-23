@@ -101,6 +101,33 @@ describe('CopilotSdkLoader', () => {
         expect(loader.importedFromCli).to.deep.equal([join('/opt', 'copilot', 'copilot-sdk', 'index.js')]);
     });
 
+    it('should load the SDK that ships with a CLI that is reached through a link', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        const root = await fs.realpath(await fs.mkdtemp(join(os.tmpdir(), 'copilot-link-')));
+        try {
+            const installation = join(root, 'installation');
+            const shim = join(root, 'bin');
+            await fs.mkdir(installation);
+            await fs.mkdir(shim);
+            const executable = join(installation, 'copilot');
+            await fs.writeFile(executable, '');
+            const link = join(shim, 'copilot');
+            await fs.symlink(executable, link);
+            const loader = new TestableCopilotSdkLoader([link]);
+            loader.shipped = usableSdk;
+            loader.importFailures = [join(shim, 'copilot-sdk', 'index.js')];
+            expect(await loader.load()).to.equal(usableSdk);
+            expect(loader.importedFromCli).to.deep.equal([
+                join(shim, 'copilot-sdk', 'index.js'),
+                join(installation, 'copilot-sdk', 'index.js')
+            ]);
+        } finally {
+            await fs.rm(root, { recursive: true, force: true });
+        }
+    });
+
     it('should load the SDK that a single executable CLI unpacked into its package cache', async () => {
         const cache = await fs.mkdtemp(join(os.tmpdir(), 'copilot-pkg-'));
         try {
