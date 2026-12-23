@@ -32,6 +32,7 @@ import { IInstantiationService } from '@theia/monaco-editor-core/esm/vs/platform
 import { MonacoTextModelService } from '@theia/monaco/lib/browser/monaco-text-model-service';
 import { insertFinalNewline } from '@theia/monaco/lib/browser/monaco-utilities';
 import { MonacoEditorModel } from '@theia/monaco/lib/browser/monaco-editor-model';
+import { MonacoEditSource } from '@theia/monaco/lib/browser/monaco-edit-source';
 import { MonacoWorkspace } from '@theia/monaco/lib/browser/monaco-workspace';
 import { ChangeSetElement } from '../common/index.js';
 import { FileReadTracker } from '../common/file-read-tracker.js';
@@ -163,7 +164,7 @@ export class ChangeSetFileElement implements ChangeSetElement {
     }
 
     protected listenForOriginalFileChanges(): void {
-        if (this.elementProps.originalState) {
+        if (this.elementProps.originalState !== undefined) {
             // if we have an original state, we are not interested in the original file on disk but always use `originalState`
             return;
         }
@@ -315,8 +316,13 @@ export class ChangeSetFileElement implements ChangeSetElement {
         await this.fileReadTracker.recordRead(this.elementProps.chatSessionId, this.uri);
     }
 
+    /** The source of the edits that apply this element's changes to the file. */
+    protected get applyEditSource(): MonacoEditSource {
+        return { kind: 'chatApplyEdits', sessionId: this.elementProps.chatSessionId, requestId: this.elementProps.requestId };
+    }
+
     async writeChanges(contents?: string): Promise<void> {
-        await this.changeSetFileService.writeFrom(this.changedUri, this.uri, contents ?? this.targetState);
+        await this.changeSetFileService.writeFrom(this.changedUri, this.uri, contents ?? this.targetState, this.applyEditSource);
         this.state = 'applied';
     }
 
@@ -336,7 +342,7 @@ export class ChangeSetFileElement implements ChangeSetElement {
             if (currentContent !== targetContent) {
                 const fullRange = model.textEditorModel.getFullModelRange();
                 await this.monacoWorkspace.applyBackgroundEdit(model,
-                    [{ range: fullRange, text: targetContent, forceMoveMarkers: false }]);
+                    [{ range: fullRange, text: targetContent, forceMoveMarkers: false }], undefined, this.applyEditSource);
             }
             const languageId = model.languageId;
             const uriStr = this.uri.toString();
@@ -468,8 +474,8 @@ export class ChangeSetFileElement implements ChangeSetElement {
         this.state = 'pending';
         if (this.type === 'add') {
             await this.changeSetFileService.delete(this.uri);
-        } else if (this._originalContent) {
-            await this.changeSetFileService.write(this.uri, this._originalContent);
+        } else if (this._originalContent !== undefined) {
+            await this.changeSetFileService.write(this.uri, this._originalContent, { kind: 'chatUndoEdits' });
         }
     }
 

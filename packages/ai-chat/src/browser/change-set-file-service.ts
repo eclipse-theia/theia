@@ -19,6 +19,7 @@ import { ApplicationShell, DiffUris, LabelProvider, NavigatableWidget, OpenerSer
 import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { EditorManager } from '@theia/editor/lib/browser';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
+import { MonacoEditSource } from '@theia/monaco/lib/browser/monaco-edit-source';
 import { MonacoWorkspace } from '@theia/monaco/lib/browser/monaco-workspace';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
 import { ChangeSetFileElement } from './change-set-file-element.js';
@@ -134,18 +135,22 @@ export class ChangeSetFileService {
         }
     }
 
-    async writeFrom(from: URI, to: URI, fallbackContent: string): Promise<void> {
+    async writeFrom(from: URI, to: URI, fallbackContent: string, source?: MonacoEditSource): Promise<void> {
         const authoritativeContent = this.monacoWorkspace.getTextDocument(from.toString())?.getText() ?? fallbackContent;
-        await this.write(to, authoritativeContent);
+        await this.write(to, authoritativeContent, source);
     }
 
-    async write(uri: URI, text: string): Promise<void> {
+    /**
+     * Writes the text to the given file. If the file is open in a text model, the model is edited and saved.
+     * @param source where the edit comes from; it is reported with the content change events of the model.
+     */
+    async write(uri: URI, text: string, source?: MonacoEditSource): Promise<void> {
         const document = this.monacoWorkspace.getTextDocument(uri.toString());
         if (document) {
             await this.monacoWorkspace.applyBackgroundEdit(document, [{
                 range: document.textEditorModel.getFullModelRange(),
                 text
-            }], () => true);
+            }], () => true, source);
         } else {
             await this.fileService.write(uri, text);
         }
