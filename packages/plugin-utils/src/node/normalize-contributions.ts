@@ -432,9 +432,25 @@ export function readLocalizations(
         return undefined;
     }
     const readLocalizationFn = ctx?.readLocalization ?? ((entry, pluginPath) => readLocalization(entry, pluginPath, ctx));
+    const pluginId = `${(pck.publisher ?? UNPUBLISHED).toLowerCase()}.${pck.name.toLowerCase()}`;
     return localizations
         .filter(isRawLocalization)
-        .map(entry => readLocalizationFn(entry, pck.packagePath));
+        .filter(entry => {
+            if (isValidLanguageId(entry.languageId)) {
+                return true;
+            }
+            ctx?.onWarn(`'contributes.localizations.languageId' of '${pluginId}' must not be empty or contain path separators. Provided value: '${entry.languageId}'`);
+            return false;
+        })
+        // Language IDs are case-insensitive, VS Code uses them in lower case
+        .map(entry => readLocalizationFn({ ...entry, languageId: entry.languageId.toLowerCase() }, pck.packagePath));
+}
+
+/**
+ * Checks whether the given language ID can safely be used as a file or directory name.
+ */
+function isValidLanguageId(languageId: string): boolean {
+    return languageId !== '' && languageId !== '.' && languageId !== '..' && !/[\\/:\0]/.test(languageId);
 }
 
 export function readLocalization(

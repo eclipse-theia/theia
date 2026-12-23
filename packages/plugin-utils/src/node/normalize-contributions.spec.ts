@@ -505,6 +505,46 @@ describe('normalize-contributions', () => {
             }]);
         });
 
+        it('drops localizations with a path-unsafe language ID and reports them', () => {
+            const warnings: string[] = [];
+            const ctx = createNormalizeCtx({ name: 'l10n', packagePath: '/tmp/plugin' }, {
+                onWarn: message => {
+                    warnings.push(message);
+                }
+            });
+            const plugin = manifest({
+                name: 'l10n',
+                publisher: 'acme',
+                packagePath: '/tmp/plugin',
+                contributes: {
+                    localizations: [
+                        { languageId: '../../outside', translations: [] },
+                        { languageId: 'de/', translations: [] },
+                        { languageId: '..', translations: [] },
+                        { languageId: '', translations: [] },
+                        { languageId: 'zh-cn', translations: [] },
+                        { languageId: 'qps-ploc', translations: [] },
+                        { languageId: 'pt_BR', translations: [] },
+                        { languageId: 'x-klingon', translations: [] }
+                    ]
+                }
+            });
+            expect(readLocalizations(plugin, ctx)?.map(localization => localization.languageId)).to.deep.equal(['zh-cn', 'qps-ploc', 'pt_br', 'x-klingon']);
+            expect(warnings).to.have.length(4);
+            expect(warnings[0]).to.contain("'acme.l10n'").and.to.contain("'../../outside'");
+        });
+
+        it('converts language IDs to lower case', () => {
+            const plugin = manifest({
+                name: 'l10n',
+                packagePath: '/tmp/plugin',
+                contributes: {
+                    localizations: [{ languageId: 'zh-CN', translations: [] }]
+                }
+            });
+            expect(readLocalizations(plugin)?.map(localization => localization.languageId)).to.deep.equal(['zh-cn']);
+        });
+
         it('honors readLocalization / readTranslation ctx hooks', () => {
             const plugin = manifest({
                 name: 'l10n',
