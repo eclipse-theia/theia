@@ -752,6 +752,37 @@ describe('BreakpointManager — updateSessionData', () => {
         // Function breakpoint → one event
         expect(funcEvents).to.have.length(1);
     });
+
+    it('fires onDidUpdateSessionData when a session reports or discards its state, but not onDidChangeMarkers', () => {
+        manager.setBreakpoints(FILE_A, [makeSourceBreakpoint(FILE_A, 10)]);
+        manager.addFunctionBreakpoint(makeFunctionBreakpoint('fn'));
+        const sourceBp = manager.getBreakpoints(FILE_A)[0];
+        const functionBp = manager.getFunctionBreakpoints()[0];
+
+        const sessionDataUris: string[] = [];
+        const markerUris: string[] = [];
+        manager.onDidUpdateSessionData(uri => sessionDataUris.push(uri.toString()));
+        manager.onDidChangeMarkers(uri => markerUris.push(uri.toString()));
+
+        manager.updateSessionData('s1', defaultCapabilities, new Map<string, DebugProtocol.Breakpoint>([
+            [sourceBp.id, { id: 1, verified: false, message: 'Unbound breakpoint' }],
+            [functionBp.id, { id: 2, verified: true }]
+        ]));
+        expect(sessionDataUris.sort()).to.deep.equal([BreakpointManager.FUNCTION_URI.toString(), FILE_A.toString()].sort());
+
+        // the session ended
+        sessionDataUris.length = 0;
+        manager.updateSessionData('s1', defaultCapabilities, undefined);
+        expect(sessionDataUris.sort()).to.deep.equal([BreakpointManager.FUNCTION_URI.toString(), FILE_A.toString()].sort());
+
+        // a session that never reported anything changes nothing
+        sessionDataUris.length = 0;
+        manager.updateSessionData('s2', defaultCapabilities, undefined);
+        expect(sessionDataUris).to.have.length(0);
+
+        // sessions send the breakpoints to their debug adapter on onDidChangeMarkers
+        expect(markerUris).to.have.length(0);
+    });
 });
 
 describe('BreakpointManager — exception breakpoints', () => {
