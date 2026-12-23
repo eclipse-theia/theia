@@ -26,6 +26,7 @@ import * as cp from 'child_process';
 import { ForwardedPort, RemotePortForwardingProvider } from '@theia/remote/lib/electron-common/remote-port-forwarding-provider';
 import { RemoteDockerContainerConnection } from '../remote-docker-container-connection.js';
 import { ImageMetadataContribution } from './image-metadata-contribution.js';
+import { UpdateRemoteUserUidContribution } from './update-remote-user-uid-contribution.js';
 import { WorkspaceCreationContribution } from './workspace-creation-contribution.js';
 import { parseWorkspaceMount } from '../dockerode-utils.js';
 
@@ -37,6 +38,9 @@ export function registerContainerCreationContributions(bind: interfaces.Bind): v
     bind(ContainerCreationContribution).to(ForwardPortsContribution).inSingletonScope();
     bind(ContainerCreationContribution).to(MountsContribution).inSingletonScope();
     bind(ContainerCreationContribution).to(RemoteUserContribution).inSingletonScope();
+    // Needs the image and the user set by the contributions above.
+    bind(UpdateRemoteUserUidContribution).toSelf().inSingletonScope();
+    bind(ContainerCreationContribution).toService(UpdateRemoteUserUidContribution);
     bind(ContainerCreationContribution).to(PostCreateCommandContribution).inSingletonScope();
     bind(ContainerCreationContribution).to(ContainerEnvContribution).inSingletonScope();
     bind(ContainerCreationContribution).to(WorkspaceCreationContribution).inSingletonScope();
@@ -186,8 +190,10 @@ export class MountsContribution implements ContainerCreationContribution {
 @injectable()
 export class RemoteUserContribution implements ContainerCreationContribution {
     async handleContainerCreation(createOptions: Docker.ContainerCreateOptions, containerConfig: DevContainerConfiguration, api: Docker): Promise<void> {
-        if (containerConfig.remoteUser) {
-            createOptions.User = containerConfig.remoteUser;
+        // remoteUser defaults to containerUser, so with only containerUser set, it runs both the container and the remote connection.
+        const user = containerConfig.remoteUser ?? (containerConfig as NonComposeContainerBase).containerUser;
+        if (user) {
+            createOptions.User = user;
         }
     }
 }
