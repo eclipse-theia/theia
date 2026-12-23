@@ -65,6 +65,7 @@ export class VSXExtensionData {
     readonly license?: string;
     readonly readme?: string;
     readonly preview?: boolean;
+    readonly deprecated?: boolean;
     readonly verified?: boolean;
     readonly namespaceAccess?: VSXExtensionNamespaceAccess;
     readonly publishedBy?: VSXUser;
@@ -84,6 +85,7 @@ export class VSXExtensionData {
         'license',
         'readme',
         'preview',
+        'deprecated',
         'verified',
         'namespaceAccess',
         'publishedBy'
@@ -312,6 +314,11 @@ export class VSXExtension implements VSXExtensionData, TreeElement {
 
     get preview(): boolean | undefined {
         return this.getData('preview');
+    }
+
+    get deprecated(): boolean | undefined {
+        // Deprecation is registry metadata, not metadata from the local plugin manifest.
+        return this.data.deprecated;
     }
 
     get verified(): boolean | undefined {
@@ -591,7 +598,7 @@ export class VSXExtensionComponent<Props extends VSXExtensionComponent.Props = V
     override render(): React.ReactNode {
         const {
             iconUrl, publisher, displayName, description, version, downloadCount,
-            averageRating, tooltip, verified, disabled, disabledByTrust, installed
+            averageRating, tooltip, verified, deprecated, disabled, disabledByTrust, installed
         } = this.props.extension;
 
         const trust: ExtensionCardTrust = verified === true ? 'verified' : verified === false ? 'unverified' : 'unknown';
@@ -611,6 +618,7 @@ export class VSXExtensionComponent<Props extends VSXExtensionComponent.Props = V
             }
             titleLabels={
                 <>
+                    {deprecated && <span className='deprecated'>{nls.localizeByDefault('Deprecated')}</span>}
                     {disabled && installed && <span className='disabled'>&nbsp;({nls.localizeByDefault('disabled')})</span>}
                     {disabledByTrust && <span className='disabled' title={nls.localizeByDefault('Disabled in Restricted Mode')}>
                         ({nls.localizeByDefault('Restricted Mode')})
@@ -644,7 +652,7 @@ export class VSXExtensionEditorComponent extends AbstractVSXExtensionComponent {
 
     override render(): React.ReactNode {
         const {
-            builtin, preview, id, iconUrl, publisher, displayName, description, version,
+            builtin, preview, deprecated, id, iconUrl, publisher, displayName, description, version,
             averageRating, downloadCount, repository, license, readme, disabled, installed, disabledByTrust
         } = this.props.extension;
 
@@ -660,6 +668,7 @@ export class VSXExtensionEditorComponent extends AbstractVSXExtensionComponent {
                         <span title='Extension name' className='name' onClick={this.openExtension}>{displayName}</span>
                         <span title='Extension identifier' className='identifier'>{id}</span>
                         {preview && <span className='preview'>Preview</span>}
+                        {deprecated && <span className='deprecated'>{nls.localizeByDefault('Deprecated')}</span>}
                         {builtin && <span className='builtin'>Built-in</span>}
                         {disabled && installed && <span className='disabled'>{nls.localizeByDefault('Disabled')}</span>}
                         {disabledByTrust && <span className='restricted'>{nls.localizeByDefault('Restricted Mode')}</span>}

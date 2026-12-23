@@ -178,6 +178,7 @@ export interface VSXSearchEntry {
     downloadCount: number;
     displayName?: string;
     description?: string;
+    deprecated?: boolean;
     /**
      * May be undefined when {@link VSXSearchOptions.includeAllVersions} is
      * `false` or `undefined`.
@@ -226,6 +227,7 @@ export interface VSXExtensionRaw {
     version: string;
     timestamp: string;
     preview?: boolean;
+    deprecated?: boolean;
     verified?: boolean;
     displayName?: string;
     namespaceDisplayName: string;

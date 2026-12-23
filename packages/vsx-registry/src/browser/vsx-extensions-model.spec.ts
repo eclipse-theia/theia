@@ -27,7 +27,9 @@ if (canvasProto) {
 try { FrontendApplicationConfigProvider.set({}); } catch { /* already set by a sibling spec */ }
 
 import { expect } from 'chai';
-import { VSXExtension } from './vsx-extension.js';
+import { renderToStaticMarkup } from '@theia/core/shared/react-dom/server';
+import { HoverService, TreeWidget } from '@theia/core/lib/browser';
+import { VSXExtension, VSXExtensionComponent, VSXExtensionEditorComponent } from './vsx-extension.js';
 import { VSXExtensionsModel } from './vsx-extensions-model.js';
 
 after(() => disableJSDOM());
@@ -116,5 +118,47 @@ describe('VSXExtensionsModel: README resolution', () => {
         expect(extension).to.not.equal(undefined);
         expect(readmeUpdate).to.equal(undefined);
         expect(loggedErrors).to.have.lengthOf(1);
+    });
+});
+
+describe('VSX extension deprecation status', () => {
+    let extension: VSXExtension;
+
+    beforeEach(() => {
+        extension = new VSXExtension();
+        Object.assign(extension, {
+            options: {
+                id: 'example.extension',
+                model: { isInstalled: () => false, isDisabled: () => false, isBuiltIn: () => false }
+            },
+            pluginSupport: { getPlugin: () => undefined, disabledByTrust: new Set() }
+        });
+    });
+
+    function renderList(): string {
+        const host = { model: { getFocusedNode: () => undefined } } as unknown as TreeWidget;
+        return renderToStaticMarkup(new VSXExtensionComponent({ extension, host, hoverService: {} as HoverService }).render());
+    }
+
+    function renderEditor(): string {
+        return renderToStaticMarkup(new VSXExtensionEditorComponent({ extension }).render());
+    }
+
+    it('shows deprecated registry extensions in both the list and detail view without removing installation', () => {
+        extension.update({ deprecated: true });
+        expect(extension.deprecated).to.equal(true);
+        expect(renderList()).to.contain('Deprecated');
+        const detail = renderEditor();
+        expect(detail).to.contain('Deprecated');
+        expect(detail).to.contain('>Install</button>');
+    });
+
+    it('does not label unknown or non-deprecated extensions, including after a registry update', () => {
+        expect(renderList()).not.to.contain('Deprecated');
+        expect(renderEditor()).not.to.contain('Deprecated');
+        extension.update({ deprecated: true });
+        extension.update({ deprecated: false });
+        expect(renderList()).not.to.contain('Deprecated');
+        expect(renderEditor()).not.to.contain('Deprecated');
     });
 });
