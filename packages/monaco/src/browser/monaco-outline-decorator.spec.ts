@@ -58,6 +58,19 @@ describe('MonacoOutlineDecorator', () => {
         return new outline.MonacoOutlineContribution()['createNode'](new URI('file:///test.ts'), documentSymbol, new Map());
     }
 
+    it('uses codicon names in the outline and workspace symbol picker', async () => {
+        const { SymbolKind } = await import('@theia/core/shared/vscode-languageserver-protocol');
+        const { WorkspaceSymbolCommand } = await import('./workspace-symbol-command.js');
+        const command = new WorkspaceSymbolCommand();
+        for (const [kind, icon] of [['Class', 'class'], ['EnumMember', 'enum-member'], ['TypeParameter', 'type-parameter']] as const) {
+            const node = createNode({ ...symbol('a', ''), kind: monacoApi.languages.SymbolKind[kind] });
+            expect(node.iconClass).to.equal(icon);
+            expect(command['toCssClassName'](SymbolKind[kind])).to.include(`codicon-symbol-${icon}`);
+        }
+        const unknownKind: number = 0;
+        expect(command['toCssClassName'](unknownKind)).to.be.undefined;
+    });
+
     function decorate(...nodes: MonacoOutlineSymbolInformationNode[]): Promise<Map<string, TreeDecoration.Data>> {
         const root: CompositeTreeNode = { id: 'root', name: 'root', parent: undefined, children: nodes };
         return new decorator.MonacoOutlineDecorator().decorations({ root } as unknown as Tree);
