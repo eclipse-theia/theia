@@ -158,7 +158,9 @@ export interface BaseMCPServerDescription {
     tools?: ToolInformation[];
 
     /**
-     * Optional resolve function that gets called during server definition resolution.
+     * Optional function that is called each time the server starts. The returned description is used for that
+     * launch only and never replaces this one, so resolved secrets are not exposed. Return `undefined` to launch
+     * with this description, throw to abort the start.
      */
     resolve?: (description: MCPServerDescription) => Promise<MCPServerDescription | undefined>;
 
