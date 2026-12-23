@@ -59,8 +59,22 @@ export class WindowTitleService {
     protected titleTemplate?: string;
 
     protected onDidChangeTitleEmitter = new Emitter<string>();
+    protected readonly onDidChangeTitleSuffixEmitter = new Emitter<string>();
     protected titleParts = new Map<string, string | undefined>(Object.entries(InitialWindowTitleParts));
     protected separator = ' - ';
+    protected _titleSuffix = '';
+
+    /**
+     * The title parts that are specific to the active editor.
+     * Any template segment that references at least one of these parts is dropped entirely
+     * from the {@link titleSuffix}. This ensures that segments mixing editor and workspace
+     * parts (e.g. `${activeEditorShort} (${rootName})`) do not produce partial results.
+     */
+    static readonly EDITOR_TITLE_PARTS = new Set([
+        'activeEditorShort', 'activeEditorMedium', 'activeEditorLong',
+        'activeFolderShort', 'activeFolderMedium', 'activeFolderLong',
+        'dirty'
+    ]);
 
     @postConstruct()
     protected init(): void {
@@ -82,8 +96,30 @@ export class WindowTitleService {
         return this.onDidChangeTitleEmitter.event;
     }
 
+    /**
+     * Fires when the {@link titleSuffix} changes, i.e. when the workspace/app-level parts
+     * of the title are updated. This event does not fire for editor-specific changes.
+     */
+    get onDidChangeTitleSuffix(): Event<string> {
+        return this.onDidChangeTitleSuffixEmitter.event;
+    }
+
     get title(): string {
         return this._title;
+    }
+
+    /**
+     * The workspace/app-level suffix of the window title, excluding editor-specific parts
+     * such as the active editor name, folder, and dirty state.
+     *
+     * For the default template `${dirty} ${activeEditorShort}${separator}${rootName}${separator}${appName}`,
+     * this returns e.g. `"my-project - Theia IDE"`.
+     *
+     * This is suitable for composing secondary window titles:
+     * `"{widget label} \u2014 {titleSuffix}"`.
+     */
+    get titleSuffix(): string {
+        return this._titleSuffix;
     }
 
     update(parts: Record<string, string | undefined>): void {
@@ -93,31 +129,86 @@ export class WindowTitleService {
         this.updateTitle();
     }
 
+    /**
+     * Re-applies the current title to `document.title` and fires the suffix event
+     * unconditionally. Use this after code that bypasses the title service to write
+     * `document.title` directly (e.g. window blink animations) so that the main window
+     * title and all secondary window titles are restored to their correct values.
+     */
+    refresh(): void {
+        document.title = this._title || FrontendApplicationConfigProvider.get().applicationName;
+        this.onDidChangeTitleSuffixEmitter.fire(this._titleSuffix);
+    }
+
     protected updateTitle(): void {
+        this._title = this.renderSegments();
+        document.title = this._title || FrontendApplicationConfigProvider.get().applicationName;
+        this.onDidChangeTitleEmitter.fire(this._title);
+
+        const newSuffix = this.renderSegments(WindowTitleService.EDITOR_TITLE_PARTS);
+        if (newSuffix !== this._titleSuffix) {
+            this._titleSuffix = newSuffix;
+            this.onDidChangeTitleSuffixEmitter.fire(this._titleSuffix);
+        }
+    }
+
+    /**
+     * Renders the title from the template and current parts.
+     *
+     * The template is split on `${separator}`. Each segment is resolved by substituting
+     * its variable placeholders. Segments that become empty after substitution are dropped,
+     * and the remaining segments are joined with the configured separator.
+     *
+     * @param excludeParts optional set of part keys whose segments are dropped entirely.
+     *   Any segment that references at least one excluded part is omitted from the result
+     *   (e.g. editor-specific parts for the title suffix).
+     */
+    protected renderSegments(excludeParts?: Set<string>): string {
         if (!this.titleTemplate) {
-            this._title = '';
-        } else {
-            let title = this.titleTemplate;
-            for (const [key, value] of this.titleParts.entries()) {
-                if (key !== 'developmentHost') {
-                    const label = `$\{${key}\}`;
-                    const regex = new RegExp(escapeRegExpCharacters(label), 'g');
-                    title = title.replace(regex, value ?? '');
-                }
-            }
-            const separatedTitle = title.split('${separator}').filter(e => e.trim().length > 0);
-            this._title = separatedTitle.join(this.separator);
-            const contributions = this.titleContributions.getContributions();
-            for (const contribution of contributions) {
-                this._title = contribution.enhanceTitle(this.title, this.titleParts);
-            }
+            return '';
+        }
+        const segments = this.titleTemplate.split('${separator}');
+        const resolvedSegments = segments
+            .filter(segment => !excludeParts || !this.segmentContainsParts(segment, excludeParts))
+            .map(segment => this.resolveSegment(segment))
+            .filter(segment => segment.trim().length > 0);
+        let result = resolvedSegments.join(this.separator);
+        const contributions = this.titleContributions.getContributions();
+        for (const contribution of contributions) {
+            result = contribution.enhanceTitle(result, this.titleParts);
         }
         const developmentHost = this.titleParts.get('developmentHost');
         if (developmentHost) {
-            this._title = developmentHost + this.separator + this._title;
+            result = developmentHost + this.separator + result;
         }
-        document.title = this._title || FrontendApplicationConfigProvider.get().applicationName;
-        this.onDidChangeTitleEmitter.fire(this._title);
+        return result;
+    }
+
+    /**
+     * Resolves a single segment of the title template by substituting variable placeholders.
+     */
+    protected resolveSegment(segment: string): string {
+        let result = segment;
+        for (const [key, value] of this.titleParts.entries()) {
+            if (key !== 'developmentHost') {
+                const label = `$\{${key}\}`;
+                const regex = new RegExp(escapeRegExpCharacters(label), 'g');
+                result = result.replace(regex, value ?? '');
+            }
+        }
+        return result;
+    }
+
+    /**
+     * @returns whether the given template segment references any of the given part keys.
+     */
+    protected segmentContainsParts(segment: string, parts: Set<string>): boolean {
+        for (const key of parts) {
+            if (segment.includes(`$\{${key}\}`)) {
+                return true;
+            }
+        }
+        return false;
     }
 
 }
