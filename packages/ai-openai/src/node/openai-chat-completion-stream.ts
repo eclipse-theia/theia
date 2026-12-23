@@ -55,6 +55,8 @@ export interface ChatCompletionToolLoopOptions {
     readonly settings: Record<string, unknown>;
     readonly tools?: ChatCompletionTool[];
     readonly maxRetries: number;
+    /** Whether the model accepts images. When `false`, images returned by tools are not sent. Default is `true`. */
+    readonly imageInputSupport?: boolean;
     readonly cancellationToken?: CancellationToken;
 }
 
@@ -267,7 +269,7 @@ export class ChatCompletionStreamingAsyncIterator extends AbstractStreamingRespo
         for (const result of results) {
             this.messages.push({ role: 'tool', tool_call_id: result.id, content: this.formatToolResult(result.result) });
         }
-        const images = results.flatMap(result => getToolCallImageResults(result.result));
+        const images = this.options.imageInputSupport === false ? [] : results.flatMap(result => getToolCallImageResults(result.result));
         if (images.length > 0) {
             this.messages.push(this.modelUtils.createToolResultImageMessage(images));
         }

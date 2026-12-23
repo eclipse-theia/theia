@@ -53,9 +53,10 @@ export class ChatGptResponseApiUtils extends OpenAiResponseApiUtils {
     override processMessages(
         messages: LanguageModelMessage[],
         developerMessageSettings: DeveloperMessageSettings,
-        model: string
+        model: string,
+        imageInputSupport: boolean = true
     ): { instructions?: string; input: ResponseInputItem[] } {
-        const processed = super.processMessages(messages, developerMessageSettings, model);
+        const processed = super.processMessages(messages, developerMessageSettings, model, imageInputSupport);
         return processed.instructions?.trim()
             ? processed
             : { ...processed, instructions: DEFAULT_CHATGPT_INSTRUCTIONS };

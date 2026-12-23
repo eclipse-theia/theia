@@ -42,6 +42,7 @@ interface ResolvedModelMetadata {
     enableStreaming: boolean;
     supportsStructuredOutput: boolean;
     serverSideCompactionSupport: boolean;
+    imageInputSupport: boolean;
 }
 
 @injectable()
@@ -211,6 +212,7 @@ export class OpenAiLanguageModelsManagerImpl implements OpenAiLanguageModelsMana
                     maxInputTokens: metadata.maxInputTokens,
                     serverTools,
                     serverSideCompactionSupport: metadata.serverSideCompactionSupport,
+                    imageInputSupport: metadata.imageInputSupport,
                     serverSideCompactionEnabledByDefault: modelDescription.serverSideCompactionEnabledByDefault ?? false,
                     serverSideCompactionTokenThresholdByDefault: modelDescription.serverSideCompactionTokenThresholdByDefault,
                     headers: modelDescription.headers,
@@ -236,6 +238,7 @@ export class OpenAiLanguageModelsManagerImpl implements OpenAiLanguageModelsMana
                         maxInputTokens: metadata.maxInputTokens,
                         serverTools,
                         serverSideCompactionSupport: metadata.serverSideCompactionSupport,
+                        imageInputSupport: metadata.imageInputSupport,
                         serverSideCompactionEnabledByDefault: modelDescription.serverSideCompactionEnabledByDefault ?? false,
                         serverSideCompactionTokenThresholdByDefault: modelDescription.serverSideCompactionTokenThresholdByDefault,
                         headers: modelDescription.headers,
@@ -265,7 +268,8 @@ export class OpenAiLanguageModelsManagerImpl implements OpenAiLanguageModelsMana
             enableStreaming: description.enableStreaming ?? defaults.supportsStreaming ?? true,
             supportsStructuredOutput: description.supportsStructuredOutput ?? defaults.supportsStructuredOutput ?? true,
             // Server-side compaction is only available via the Response API.
-            serverSideCompactionSupport: description.useResponseApi ?? false
+            serverSideCompactionSupport: description.useResponseApi ?? false,
+            imageInputSupport: description.supportsImageInput ?? true
         };
     }
 

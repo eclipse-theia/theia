@@ -21,6 +21,7 @@ import {
     ToolCallExecutor, ToolCallExecutorImpl, UserRequest
 } from '@theia/ai-core';
 import { OpenAiModelUtils } from '@theia/ai-openai/lib/node/openai-model-utils';
+import { OpenAiResponseApiUtils } from '@theia/ai-openai/lib/node/openai-response-api-utils';
 import { OpenAiStreamingRetry } from '@theia/ai-openai/lib/node/openai-streaming-retry';
 import { OPENAI_WEB_SEARCH } from '@theia/ai-openai/lib/node/openai-server-tools';
 import { OpenAI } from 'openai';
@@ -730,6 +731,16 @@ describe('ChatGptResponseApiUtils', () => {
             { type: 'compaction', id: 'c2', encrypted_content: 'latest' },
             { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Next turn' }] }
         ]);
+    });
+
+    it('forwards the image input support to the OpenAI message processing', () => {
+        const processMessages = sinon.spy(OpenAiResponseApiUtils.prototype, 'processMessages');
+        try {
+            utils.processMessages([{ actor: 'user', type: 'text', text: 'Hello' }], 'developer', 'gpt-5.5', false);
+            expect(processMessages.firstCall.args[3]).to.equal(false);
+        } finally {
+            processMessages.restore();
+        }
     });
 
     it('substitutes default instructions when the request carries no system message', () => {

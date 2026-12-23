@@ -137,6 +137,7 @@ export interface OpenAiModelParams {
     maxInputTokens?: number;
     serverTools?: ServerToolDescriptor[];
     serverSideCompactionSupport?: boolean;
+    imageInputSupport?: boolean;
     serverSideCompactionEnabledByDefault?: boolean;
     serverSideCompactionTokenThresholdByDefault?: number;
     headers?: Record<string, string>;
@@ -168,6 +169,7 @@ export class OpenAiModel implements LanguageModel {
     maxInputTokens?: number;
     serverTools?: ServerToolDescriptor[];
     serverSideCompactionSupport: boolean;
+    imageInputSupport?: boolean;
     serverSideCompactionEnabledByDefault: boolean;
     serverSideCompactionTokenThresholdByDefault?: number;
     headers?: Record<string, string>;
@@ -211,6 +213,7 @@ export class OpenAiModel implements LanguageModel {
         this.maxInputTokens = params.maxInputTokens;
         this.serverTools = params.serverTools;
         this.serverSideCompactionSupport = params.serverSideCompactionSupport ?? false;
+        this.imageInputSupport = params.imageInputSupport;
         this.serverSideCompactionEnabledByDefault = params.serverSideCompactionEnabledByDefault ?? false;
         this.serverSideCompactionTokenThresholdByDefault = params.serverSideCompactionTokenThresholdByDefault;
         this.headers = params.headers;
@@ -263,6 +266,7 @@ export class OpenAiModel implements LanguageModel {
                 settings,
                 tools: this.createTools(request),
                 maxRetries: this.maxRetries,
+                imageInputSupport: this.imageInputSupport !== false,
                 cancellationToken
             })
         };
@@ -365,7 +369,8 @@ export class OpenAiModel implements LanguageModel {
                 this.developerMessageSettings,
                 this.id,
                 isStreamingRequest,
-                cancellationToken
+                cancellationToken,
+                this.imageInputSupport !== false
             );
         } catch (error) {
             // Chat Completions cannot execute Response API server tools.
@@ -378,6 +383,6 @@ export class OpenAiModel implements LanguageModel {
     }
 
     protected processMessages(messages: LanguageModelMessage[]): ChatCompletionMessageParam[] {
-        return this.openAiModelUtils.processMessages(messages, this.developerMessageSettings, this.model);
+        return this.openAiModelUtils.processMessages(messages, this.developerMessageSettings, this.model, this.imageInputSupport !== false);
     }
 }

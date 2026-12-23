@@ -56,8 +56,8 @@ import { OpenAiStreamingRetry } from './openai-streaming-retry.js';
 
 export const OPENAI_FUNCTION_CALL_REASONING_DATA_KEY = 'openAiFunctionCallReasoning';
 
-function toFunctionCallOutput(result: ToolCallResult): string | ResponseFunctionCallOutputItemList {
-    const images = getToolCallImageResults(result);
+function toFunctionCallOutput(result: ToolCallResult, imageInputSupport: boolean): string | ResponseFunctionCallOutputItemList {
+    const images = imageInputSupport ? getToolCallImageResults(result) : [];
     const text = formatToolCallContentForModel(result) ?? '';
     if (images.length === 0) {
         return text;
@@ -128,13 +128,14 @@ export class OpenAiResponseApiUtils {
         developerMessageSettings: DeveloperMessageSettings,
         modelId: string,
         isStreaming: boolean,
-        cancellationToken?: CancellationToken
+        cancellationToken?: CancellationToken,
+        imageInputSupport: boolean = true
     ): Promise<LanguageModelResponse> {
         if (cancellationToken?.isCancellationRequested) {
             return { text: '' };
         }
 
-        const { instructions, input } = this.processMessages(request.messages, developerMessageSettings, model);
+        const { instructions, input } = this.processMessages(request.messages, developerMessageSettings, model, imageInputSupport);
         const tools = this.convertToolsForResponseApi(request.tools, request.deferredToolIds, request.serverTools);
         const include = [...new Set([
             ...(Array.isArray(settings.include) ? settings.include : []),
@@ -185,7 +186,8 @@ export class OpenAiResponseApiUtils {
             this.toolCallExecutor,
             this.logger,
             isStreaming,
-            cancellationToken
+            cancellationToken,
+            imageInputSupport
         );
 
         return { stream: iterator };
@@ -421,12 +423,14 @@ export class OpenAiResponseApiUtils {
      * @param messages the list of messages to process.
      * @param developerMessageSettings how system and developer messages are handled during processing.
      * @param model the OpenAI model identifier. Currently not used, but allows subclasses to implement model-specific behavior.
+     * @param imageInputSupport whether the model accepts images. When `false`, images returned by tools are not sent.
      * @returns an object containing instructions and input formatted for the Response API.
      */
     processMessages(
         messages: LanguageModelMessage[],
         developerMessageSettings: DeveloperMessageSettings,
-        model: string
+        model: string,
+        imageInputSupport: boolean = true
     ): { instructions?: string; input: ResponseInputItem[] } {
         const processed = this.processSystemMessages(messages, developerMessageSettings)
             .filter(m => m.type !== 'thinking');
@@ -508,7 +512,7 @@ export class OpenAiResponseApiUtils {
                 input.push({
                     type: 'function_call_output',
                     call_id: message.tool_use_id,
-                    output: toFunctionCallOutput(message.content)
+                    output: toFunctionCallOutput(message.content, imageInputSupport)
                 });
             } else if (LanguageModelMessage.isImageMessage(message)) {
                 input.push({
@@ -579,10 +583,11 @@ class ResponseApiToolCallIterator extends AbstractStreamingResponseIterator {
         protected readonly toolCallExecutor: ToolCallExecutor,
         protected readonly logger: ILogger,
         protected readonly isStreaming: boolean,
-        protected readonly cancellationToken?: CancellationToken
+        protected readonly cancellationToken?: CancellationToken,
+        protected readonly imageInputSupport: boolean = true
     ) {
         super();
-        const { instructions, input } = utils.processMessages(request.messages, developerMessageSettings, model);
+        const { instructions, input } = utils.processMessages(request.messages, developerMessageSettings, model, imageInputSupport);
         this.instructions = instructions;
         this.currentInput = input;
         this.tools = utils.convertToolsForResponseApi(request.tools, request.deferredToolIds, request.serverTools);
@@ -982,7 +987,7 @@ class ResponseApiToolCallIterator extends AbstractStreamingResponseIterator {
             // Every function call needs a corresponding output, including tools that return no value.
             const resultContent = toolCall.error
                 ? `Error: ${toolCall.error.message}`
-                : toFunctionCallOutput(toolCall.result);
+                : toFunctionCallOutput(toolCall.result, this.imageInputSupport);
             toolResults.push({
                 type: 'function_call_output',
                 call_id: callId,
