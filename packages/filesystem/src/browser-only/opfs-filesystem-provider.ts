@@ -113,6 +113,16 @@ export class OPFSFileSystemProvider implements Disposable,
     }
 
     /**
+     * Ensures initialization has completed and the provider has not been disposed.
+     */
+    protected async ensureInitialized(): Promise<void> {
+        await this.initialized;
+        if (this.toDispose.disposed) {
+            throw createFileSystemProviderError('OPFS file system provider is disposed', FileSystemProviderErrorCode.Unavailable);
+        }
+    }
+
+    /**
      * Watches a resource for file system changes
      */
     watch(resource: URI, opts: WatchOptions): Disposable {
@@ -173,7 +183,7 @@ export class OPFSFileSystemProvider implements Disposable,
             return false;
         }
 
-        await this.initialized;
+        await this.ensureInitialized();
 
         try {
             return await this.fs.exists(formatPath(resource));
@@ -190,7 +200,7 @@ export class OPFSFileSystemProvider implements Disposable,
             throw createFileSystemProviderError('Invalid resource URI', FileSystemProviderErrorCode.FileNotFound);
         }
 
-        await this.initialized;
+        await this.ensureInitialized();
 
         try {
             const path = formatPath(resource);
@@ -210,7 +220,7 @@ export class OPFSFileSystemProvider implements Disposable,
             throw createFileSystemProviderError('Invalid resource URI', FileSystemProviderErrorCode.FileNotFound);
         }
 
-        await this.initialized;
+        await this.ensureInitialized();
 
         try {
             const path = formatPath(resource);
@@ -230,7 +240,7 @@ export class OPFSFileSystemProvider implements Disposable,
             throw createFileSystemProviderError('Invalid resource URI', FileSystemProviderErrorCode.FileNotFound);
         }
 
-        await this.initialized;
+        await this.ensureInitialized();
 
         try {
             const path = formatPath(resource);
@@ -253,7 +263,7 @@ export class OPFSFileSystemProvider implements Disposable,
             throw createFileSystemProviderError('Invalid resource URI', FileSystemProviderErrorCode.FileNotFound);
         }
 
-        await this.initialized;
+        await this.ensureInitialized();
 
         try {
             const path = formatPath(resource);
@@ -272,7 +282,7 @@ export class OPFSFileSystemProvider implements Disposable,
             throw createFileSystemProviderError('Invalid source or destination URI', FileSystemProviderErrorCode.FileNotFound);
         }
 
-        await this.initialized;
+        await this.ensureInitialized();
 
         try {
             const fromPath = formatPath(from);
@@ -294,7 +304,7 @@ export class OPFSFileSystemProvider implements Disposable,
             throw createFileSystemProviderError('Invalid source or destination URI', FileSystemProviderErrorCode.FileNotFound);
         }
 
-        await this.initialized;
+        await this.ensureInitialized();
 
         try {
             const fromPath = formatPath(from);
@@ -317,7 +327,7 @@ export class OPFSFileSystemProvider implements Disposable,
             throw createFileSystemProviderError('Invalid resource URI', FileSystemProviderErrorCode.FileNotFound);
         }
 
-        await this.initialized;
+        await this.ensureInitialized();
 
         try {
             return await this.fs.readFile(formatPath(resource), 'binary');
@@ -344,7 +354,7 @@ export class OPFSFileSystemProvider implements Disposable,
      * Writes binary content to a file
      */
     async writeFile(resource: URI, content: Uint8Array, opts: FileWriteOptions): Promise<void> {
-        await this.initialized;
+        await this.ensureInitialized();
 
         if (!resource || !resource.path) {
             throw createFileSystemProviderError('Invalid resource URI', FileSystemProviderErrorCode.FileNotFound);
@@ -381,7 +391,7 @@ export class OPFSFileSystemProvider implements Disposable,
      * Opens a file and returns a file descriptor
      */
     async open(resource: URI, opts: FileOpenOptions): Promise<number> {
-        await this.initialized;
+        await this.ensureInitialized();
 
         if (!resource || !resource.path) {
             throw createFileSystemProviderError('Invalid resource URI', FileSystemProviderErrorCode.FileNotFound);
