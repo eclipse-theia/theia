@@ -51,7 +51,11 @@ export class ColorApplicationContribution implements FrontendApplicationContribu
         for (const contribution of this.colorContributions.getContributions()) {
             contribution.registerColors(this.colors);
         }
-        this.themeService.initialized.then(() => this.update());
+        this.themeService.initialized.then(() => {
+            this.update();
+            // The initial theme may have been activated before the listener below was registered.
+            this.updateThemeBackground();
+        });
         this.themeService.onDidColorThemeChange(() => {
             this.update();
             this.updateThemeBackground();
