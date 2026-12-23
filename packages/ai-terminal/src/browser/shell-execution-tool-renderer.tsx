@@ -16,7 +16,7 @@
 
 import { ChatResponsePartRenderer } from '@theia/ai-chat-ui/lib/browser/chat-response-part-renderer';
 import { ResponseNode } from '@theia/ai-chat-ui/lib/browser/chat-tree-view';
-import { CountdownTimer, InlineActionMenuNode, useToolConfirmationState } from '@theia/ai-chat-ui/lib/browser/chat-response-renderer/tool-confirmation';
+import { CountdownTimer, InlineActionMenuNode, revealInScrollContainer, useToolConfirmationState } from '@theia/ai-chat-ui/lib/browser/chat-response-renderer/tool-confirmation';
 import { CopyButton, MetaRow, OutputBox, formatDuration } from '@theia/ai-chat-ui/lib/browser/chat-response-renderer/tool-call-rendering';
 import { ChatResponseContent, ToolCallChatResponseContent } from '@theia/ai-chat/lib/common';
 import { ToolConfirmationMode as ToolConfirmationPreferenceMode } from '@theia/ai-chat/lib/common/chat-tool-preferences';
@@ -471,7 +471,7 @@ type ConfirmationActionsState =
     | { kind: 'allow-all-session' }
     | { kind: 'allow-all-forever' };
 
-interface ShellExecutionConfirmationActionsProps {
+export interface ShellExecutionConfirmationActionsProps {
     command: string;
     shellCommandPermissionService: ShellCommandPermissionService;
     onAllow: (patterns?: string[]) => void;
@@ -482,7 +482,7 @@ interface ShellExecutionConfirmationActionsProps {
     openPermissionsConfiguration?: () => void;
 }
 
-const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmationActionsProps> = ({
+export const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmationActionsProps> = ({
     command,
     shellCommandPermissionService,
     onAllow,
@@ -493,6 +493,35 @@ const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmationActi
     openPermissionsConfiguration
 }) => {
     const [uiState, setUiState] = React.useState<ConfirmationActionsState>({ kind: 'buttons' });
+    // eslint-disable-next-line no-null/no-null
+    const stepRef = React.useRef<HTMLDivElement>(null);
+    // eslint-disable-next-line no-null/no-null
+    const cancelAllowAllButtonRef = React.useRef<HTMLButtonElement>(null);
+    // eslint-disable-next-line no-null/no-null
+    const allowButtonRef = React.useRef<HTMLButtonElement>(null);
+    const wasInStepRef = React.useRef(false);
+
+    // The warning and the deny reason input replace the buttons in place and are taller than them, so their own
+    // buttons may open below the visible part of the chat: bring them into view when they open, not while typing.
+    React.useLayoutEffect(() => {
+        if (uiState.kind === 'buttons') {
+            // The buttons are back after a canceled step, and the control that had the focus is gone.
+            if (wasInStepRef.current) {
+                wasInStepRef.current = false;
+                allowButtonRef.current?.focus({ preventScroll: true });
+            }
+            return;
+        }
+        wasInStepRef.current = true;
+        if (stepRef.current) {
+            revealInScrollContainer(stepRef.current);
+        }
+        // The button that had the focus is gone: keep the focus in the card, on the safe choice for the warning.
+        // The deny reason input focuses itself.
+        if (uiState.kind !== 'deny-reason') {
+            cancelAllowAllButtonRef.current?.focus({ preventScroll: true });
+        }
+    }, [uiState.kind]);
 
     const handleSubmitDenyReason = React.useCallback(() => {
         if (uiState.kind !== 'deny-reason') {
@@ -512,6 +541,8 @@ const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmationActi
             handleSubmitDenyReason();
         } else if (e.key === 'Escape') {
             e.preventDefault();
+            // The chat tree handles Escape too, by taking the focus, and listens on the node that React listens on.
+            e.nativeEvent.stopImmediatePropagation();
             handleCancelSecondaryState();
         }
     }, [handleSubmitDenyReason, handleCancelSecondaryState]);
@@ -610,7 +641,7 @@ const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmationActi
         const isSession = uiState.kind === 'allow-all-session';
         return (
             <div>
-                <div className="theia-tool-confirmation-always-allow-modal">
+                <div className="theia-tool-confirmation-always-allow-modal" ref={stepRef}>
                     <div className="theia-tool-confirmation-header">
                         <span className={codicon('warning')}></span>
                         {isSession
@@ -636,6 +667,7 @@ const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmationActi
                     </div>
                     <div className="theia-tool-confirmation-actions">
                         <button
+                            ref={cancelAllowAllButtonRef}
                             className="theia-button secondary"
                             onClick={handleCancelSecondaryState}
                         >
@@ -667,7 +699,7 @@ const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmationActi
     if (uiState.kind === 'deny-reason') {
         return (
             <div>
-                <div className="theia-tool-confirmation-deny-reason">
+                <div className="theia-tool-confirmation-deny-reason" ref={stepRef}>
                     <input
                         autoFocus
                         type="text"
@@ -725,6 +757,7 @@ const ShellExecutionConfirmationActions: React.FC<ShellExecutionConfirmationActi
                     className="theia-tool-confirmation-split-button allow"
                 >
                     <button
+                        ref={allowButtonRef}
                         className="theia-button main theia-tool-confirmation-main-btn"
                         onClick={() => onAllow()}
                     >

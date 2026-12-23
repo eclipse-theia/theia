@@ -20,6 +20,7 @@ import { Range as EditorRange } from '@theia/monaco-editor-core/esm/vs/editor/co
 import { IEditorDecorationsCollection } from '@theia/monaco-editor-core/esm/vs/editor/common/editorCommon.js';
 import { IModelDecorationOptions, TrackedRangeStickiness } from '@theia/monaco-editor-core/esm/vs/editor/common/model.js';
 import { SimpleMonacoEditor } from '@theia/monaco/lib/browser/simple-monaco-editor';
+import { findScrollContainer } from '../scroll-container-util.js';
 import { CodeWrapperEditors } from '../chat-response-renderer/code-wrapper-editors.js';
 import { ChatFindMatch, ChatFindMatcher } from './chat-find-matcher.js';
 import { ChatFindText, ChatFindTextSegment } from './chat-find-text.js';
@@ -199,15 +200,7 @@ export class ChatFindHighlighter implements Disposable {
 
     /** The first scroll container between `from` and `root`, inclusive; never anything outside `root`. */
     protected findScrollContainer(from: Element, root: HTMLElement): HTMLElement | undefined {
-        let element: HTMLElement | undefined = from instanceof HTMLElement ? from : from.parentElement ?? undefined;
-        while (element && (root === element || root.contains(element))) {
-            const overflowY = element.ownerDocument.defaultView?.getComputedStyle(element).overflowY;
-            if ((overflowY === 'auto' || overflowY === 'scroll') && element.scrollHeight > element.clientHeight) {
-                return element;
-            }
-            element = element.parentElement ?? undefined;
-        }
-        return undefined;
+        return findScrollContainer(from, root);
     }
 
     protected observe(root: HTMLElement): void {
