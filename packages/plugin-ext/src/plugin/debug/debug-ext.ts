@@ -427,8 +427,9 @@ export class DebugExtImpl implements DebugExt {
     /**
      * Converts a breakpoint of the plugin API into its RPC representation, the counterpart of `toBreakpointExt`.
      *
-     * The API object must not be sent as it is: its `id` is a getter and its range serializes to an array of
-     * positions, so the frontend would receive neither the ID nor the line of the breakpoint.
+     * The API object must not be sent as it is: its `id` is a getter and its range arrives as a `Range` with
+     * `start` and `end` instead of `startLineNumber` and `startColumn`, so the frontend would receive neither
+     * the ID nor the line of the breakpoint.
      * The range of the RPC representation is zero-based, like the one the frontend sends to `$breakpointsDidChange`.
      */
     protected toBreakpointDto(breakpoint: theia.Breakpoint): Breakpoint {
