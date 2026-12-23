@@ -38,7 +38,7 @@
 | When this changes | Also update |
 |---|---|
 | Node.js bundled in Electron | `native-dependencies.yml` step name and `node-version` |
-| Node.js bundled in Electron | `REMOTE_NODE_VERSION` in `packages/remote/.../remote-node-setup-service.ts` (bumped with 37.2.1, 38.x, 44.4.5, 45.4.1 and in f1c0746c1; missed by #18244 and #18245) |
+| Node.js bundled in Electron | `REMOTE_NODE_VERSION` in `packages/remote/.../remote-node-setup-service.ts` (bumped with 37.2.1, 38.x, 44.4.5, 45.4.1, 45.8.2 and in f1c0746c1; missed by #18244 and #18245) |
 | Node.js major bundled in Electron (22 → 24 with Electron 42) | `@types/node`, possibly `engines.node`, see [deps/nodejs](../nodejs/GUIDE.md) |
 | V8 major | native modules rebuilt against Electron (`DEFAULT_MODULES` in `dev-packages/application-manager/src/rebuild.ts`), `nan`, compiler requirements |
 | `@electron/rebuild` major | its `node-gyp` (v3 used a fork that failed on Node 24, #17079) |
@@ -116,6 +116,7 @@ Newest first. One entry per merged update and target branch.
 
 | Date | Branch | From → To | PR | Notes |
 |---|---|---|---|---|
+| 2026-12-21 | master | 45.4.1 → 45.8.2 | TBD | Same-major update (non-breaking). Workflow Node and `REMOTE_NODE_VERSION` bumped `24.22.3 → 24.24.0`. Lockfile edited by hand (dependencies unchanged); no `index.cjs` export changes. |
 | 2026-11-19 | master | 44.9.1 → 45.4.1 | #18436 | Breaking: Chromium 156, `window.open()` children need the opener's `sandbox` (secondary windows). Undocumented: token cookie no longer sent from `file://`, token added as a request header in the main process. New exports in the generated `index.cjs` lists. Workflow Node and `REMOTE_NODE_VERSION` 24.22.3 (`REMOTE_NODE_VERSION` was stale at 24.21.0). Lockfile edited by hand. |
 | 2026-10-23 | master | 44.4.5 → 44.9.1 | #18244 | Latest fixes. Workflow Node 24.22.1. `REMOTE_NODE_VERSION` not bumped (still 24.21.0). |
 | 2026-10-23 | release/1.74.x | 42.11.8 → 42.11.16 | #18245 | Latest fixes, released as v1.74.3. Workflow Node 24.22.1; lockfile edited by hand; native zips reused from v1.74.2. |
