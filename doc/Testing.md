@@ -24,6 +24,22 @@ After editing the `package.json` you can run the tests in watch mode with:
 
 `npx lerna run test:watch --scope @theia/extension-name`
 
+### Debugging a test file
+
+Open the repository root in VS Code and set a breakpoint in a `*.spec.ts` file.
+With the file active, select `Run Mocha Tests` in the Run and Debug view and press `F5`.
+
+The [launch configuration](../.vscode/launch.json) matches compiled test files by name,
+so files with the same name in other packages may also run.
+
+### Running selected tests
+
+To run a single test, replace `it` with `it.only` and recompile. Remove `.only` before committing.
+
+To filter tests by title, run the following command from the repository root.
+
+`npx mocha --config configs/mocharc.yml "<path-to-compiled-spec>" --grep "<pattern>"`
+
 ## Test directory structure
 
 The test directory structure is as follows:
