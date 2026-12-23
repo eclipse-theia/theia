@@ -26,25 +26,19 @@ After editing the `package.json` you can run the tests in watch mode with:
 
 ### Debugging a test file
 
-1. Open the repository root in VS Code and compile the package you want to test.
-   For example, run `npx lerna run compile --scope @theia/request`.
-2. Open a test file such as `dev-packages/request/src/proxy.spec.ts` and set a breakpoint inside a test.
-3. With the test file active, select `Run Mocha Tests` in the Run and Debug view and press `F5`.
+Open the repository root in VS Code and set a breakpoint in a `*.spec.ts` file.
+With the file active, select `Run Mocha Tests` in the Run and Debug view and press `F5`.
 
-The [launch configuration](../.vscode/launch.json) matches compiled files by name.
-For `proxy.spec.ts`, Mocha runs all files matching `**/proxy.spec.js`, even in other packages.
+The [launch configuration](../.vscode/launch.json) matches compiled test files by name,
+so files with the same name in other packages may also run.
 
 ### Running selected tests
 
-To run just the first test in `proxy.spec.ts`, change its `it(...)` to `it.only(...)`.
-Recompile and rerun the file. Remove `.only` and recompile before committing.
+To run a single test, replace `it` with `it.only` and recompile. Remove `.only` before committing.
 
-Mocha's `--grep` option matches a regular expression against each test's full title, including suite names.
-From the repository root, the following command selects the loopback tests in `proxy.spec.ts`.
+To filter tests by title, run the following command from the repository root.
 
-```sh
-npx mocha --config configs/mocharc.yml dev-packages/request/lib/proxy.spec.js --grep "loopback"
-```
+`npx mocha --config configs/mocharc.yml "<path-to-compiled-spec>" --grep "<pattern>"`
 
 ## Test directory structure
 
