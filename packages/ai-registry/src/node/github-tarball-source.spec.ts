@@ -22,6 +22,11 @@ import { gzipSync } from 'zlib';
 import { ILogger, PreferenceService } from '@theia/core';
 import { RequestContext, RequestOptions, RequestService } from '@theia/core/shared/@theia/request';
 import { GitHubTarballSourceImpl } from './github-tarball-source.js';
+import { PluginInstallBackendServiceImpl } from './plugin-install-backend-service.js';
+import { PluginRegistryEntryResolverImpl } from '../common/plugin/plugin-registry-entry-resolver.js';
+import { AgentPluginManifestReader } from '../common/plugin/agent-plugin-manifest.js';
+import { PluginDirectoryNamingImpl } from '../common/plugin/plugin-directory-naming.js';
+import { computeContentHash } from '../common/content-hash.js';
 
 const TARBALL_URL = 'https://api.github.com/repos/example/plugins/tarball';
 const ARCHIVE_ROOT = 'example-plugins-9f3c2a1b';
@@ -176,6 +181,66 @@ describe('GitHubTarballSource', () => {
         expect(await fs.readFile(path.join(destination, 'plugin.json'), 'utf8')).to.equal('{"name":"demo"}');
         expect(await fs.readFile(path.join(destination, 'skills', 'deploy', 'SKILL.md'), 'utf8')).to.equal('# Deploy');
         expect(tree.fileCount).to.equal(2);
+    });
+
+    it('downloads the archive at the approved commit', async () => {
+        const { service, request } = source(pluginArchive());
+        const sourceCommit = 'e7ce51227503e1f0e3043476123aa20443803313';
+
+        await service.fetch({ sourceUrl: 'https://github.com/example/plugins', sourceCommit, destination });
+
+        expect(request.requestedUrls).to.deep.equal([`${TARBALL_URL}/${sourceCommit}`]);
+        expect(await fs.readFile(path.join(destination, 'plugin.json'), 'utf8')).to.equal('{"name":"demo"}');
+    });
+
+    it('rejects invalid commits before making a request', async () => {
+        for (const sourceCommit of ['', '../other', 'main', 'abc', 'a'.repeat(39), 'a'.repeat(40) + '/x', JSON.parse('null'), 42]) {
+            const { service, request } = source(pluginArchive());
+            await expectRejection(service.fetch({
+                sourceUrl: 'https://github.com/example/plugins', sourceCommit: sourceCommit as string, destination
+            }));
+            expect(request.requestedUrls).to.deep.equal([]);
+        }
+    });
+
+    it('stages the approved revision from a registry entry and verifies its content hash', async () => {
+        const commit = 'e7ce51227503e1f0e3043476123aa20443803313';
+        const manifest = JSON.stringify({
+            $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+            name: 'demo'
+        });
+        const hash = computeContentHash([{ relativePath: 'plugin.json', content: new TextEncoder().encode(manifest) }]);
+        const raw = {
+            pluginId: 'io.github.example/demo',
+            name: 'Demo',
+            description: 'Demo plugin',
+            source: { url: 'https://github.com/example/plugins', path: 'plugins/demo', commit },
+            contentHash: hash,
+            containedSkills: [],
+            containedMcpServers: [],
+            approvals: [{ organizationId: 'example', date: '2026-01-01', configHash: 'hash', installConfigs: [] }]
+        };
+        const entry = new PluginRegistryEntryResolverImpl().resolve(raw);
+        expect(entry).to.not.equal(undefined);
+        const { service: tarball, request } = source(archive([
+            { name: `${ARCHIVE_ROOT}/plugins/demo/plugin.json`, content: manifest }
+        ]));
+        const installer = new PluginInstallBackendServiceImpl();
+        Object.assign(installer, {
+            tarballSource: tarball,
+            manifestReader: new AgentPluginManifestReader(),
+            directoryNaming: new PluginDirectoryNamingImpl(),
+            logger: silentLogger,
+            pluginsRoot: () => destination,
+            pluginDataRoot: () => destination
+        });
+        try {
+            const result = await installer.stage(entry!);
+            expect(request.requestedUrls).to.deep.equal([`${TARBALL_URL}/${commit}`]);
+            expect(result.mismatch).to.equal(undefined);
+        } finally {
+            installer.dispose();
+        }
     });
 
     it('keeps only the requested subtree and makes it the root', async () => {

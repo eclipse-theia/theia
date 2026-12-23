@@ -251,6 +251,21 @@ describe('PluginInstallBackendService', () => {
         });
     });
 
+    it('passes the approved commit and path to the archive source', async () => {
+        const tarball = new FakeTarballSource(PLUGIN_FILES);
+        const instance = new TestPluginInstallBackendService(root, dataRoot, tarball);
+        created.push(instance);
+        const sourceCommit = 'e7ce51227503e1f0e3043476123aa20443803313';
+
+        const result = await instance.stage({ ...entry, sourcePath: 'plugins/demo', sourceCommit });
+
+        expect(tarball.requests).to.have.length(1);
+        expect(tarball.requests[0]).to.include({ sourceUrl: entry.sourceUrl, sourcePath: 'plugins/demo', sourceCommit });
+        expect(result.mismatch).to.equal(undefined);
+        const mismatched = await instance.stage({ ...entry, sourcePath: 'plugins/demo', sourceCommit, contentHash: 'different' });
+        expect(mismatched.mismatch).to.deep.equal({ expected: 'different', actual: REGISTRY_HASH });
+    });
+
     it('creates the plugin data directory on commit, because it must exist before any server is launched', async () => {
         const instance = service();
 

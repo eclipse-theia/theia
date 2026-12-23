@@ -20,6 +20,7 @@ import { ResolvedPluginServer, SkippedPluginComponent } from './agent-plugin-man
 export interface RegistryPluginSource {
     url: string;
     path?: string;
+    commit?: string;
 }
 
 export interface RegistryPluginInstallConfig {
@@ -91,6 +92,7 @@ export interface ResolvedPluginEntry {
     version?: string;
     sourceUrl: string;
     sourcePath?: string;
+    sourceCommit?: string;
     contentHash: string;
     /** Every endorsing organization, not only the one whose install config was selected. */
     endorsements: PluginEndorsement[];

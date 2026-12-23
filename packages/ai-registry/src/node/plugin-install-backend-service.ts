@@ -127,6 +127,7 @@ export class PluginInstallBackendServiceImpl implements PluginInstallBackendServ
             await this.tarballSource.fetch({
                 sourceUrl: entry.sourceUrl,
                 ...(entry.sourcePath !== undefined && { sourcePath: entry.sourcePath }),
+                ...(entry.sourceCommit !== undefined && { sourceCommit: entry.sourceCommit }),
                 destination: stagingDirectory
             });
             const manifestText = await this.readTextFile(path.join(stagingDirectory, PLUGIN_MANIFEST));
