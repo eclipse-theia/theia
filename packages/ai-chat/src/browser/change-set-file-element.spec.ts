@@ -41,9 +41,8 @@ disableJSDOM();
 
 class TestResource implements Resource {
     readonly uri = new URI('file:///workspace/test.txt');
-    content = 'original';
 
-    constructor(private readonly failWrite: boolean) { }
+    constructor(private readonly failWrite: boolean, public content = 'original') { }
 
     async readContents(): Promise<string> {
         return this.content;
@@ -74,7 +73,10 @@ class TestChangeSetFileElement extends ChangeSetFileElement {
 
     protected override readonly changeSetFileService = {
         closeDiff: () => { this.closedDiff = true; },
-        write: async (_uri: URI, _text: string, source?: MonacoEditSource) => { this.editSources.push(source); },
+        write: async (_uri: URI, text: string, source?: MonacoEditSource) => {
+            this.editSources.push(source);
+            await this.resource.saveContents(text);
+        },
     } as unknown as ChangeSetFileService;
 
     protected override readonly monacoWorkspace = {
@@ -89,7 +91,7 @@ class TestChangeSetFileElement extends ChangeSetFileElement {
         recordRead: async () => { this.recordedRead = true; },
     } as unknown as FileReadTracker;
 
-    constructor(resource: TestResource, model: MonacoEditorModel) {
+    constructor(private readonly resource: TestResource, model: MonacoEditorModel) {
         super();
         this.elementProps = {
             uri: resource.uri,
@@ -98,7 +100,7 @@ class TestChangeSetFileElement extends ChangeSetFileElement {
             state: 'pending',
             type: 'modify',
             targetState: 'updated',
-            originalState: 'original',
+            originalState: resource.content,
         };
         this.monacoTextModelService = {
             createModelReference: async () => ({ object: model, dispose: () => { this.releasedReference = true; } }),
@@ -134,10 +136,10 @@ describe('ChangeSetFileElement', () => {
         disableJSDOM();
     });
 
-    async function createFixture(failWrite: boolean, suggestionInEditor = true): Promise<{
+    async function createFixture(failWrite: boolean, suggestionInEditor = true, originalContent = 'original'): Promise<{
         resource: TestResource, model: MonacoEditorModel, element: TestChangeSetFileElement
     }> {
-        const resource = new TestResource(failWrite);
+        const resource = new TestResource(failWrite, originalContent);
         const model = new MonacoEditorModel(resource, new MonacoToProtocolConverter(), new ProtocolToMonacoConverter());
         await model.load();
         const element = new TestChangeSetFileElement(resource, model);
@@ -220,15 +222,20 @@ describe('ChangeSetFileElement', () => {
         }
     });
 
-    it('tags the edits that revert changes as chat undo edits', async () => {
-        const { model, element } = await createFixture(false);
-        try {
-            element.init();
-            await element.revert();
-            expect(element.editSources).to.deep.equal([{ kind: 'chatUndoEdits' }]);
-        } finally {
-            element.dispose();
-            model.dispose();
-        }
-    });
+    for (const originalContent of ['original', '']) {
+        it(`restores ${JSON.stringify(originalContent)} with a chat undo edit on revert`, async () => {
+            const { resource, model, element } = await createFixture(false, true, originalContent);
+            try {
+                element.init();
+                await element.apply();
+                expect(resource.content).to.equal('updated');
+                await element.revert();
+                expect(resource.content).to.equal(originalContent);
+                expect(element.editSources).to.deep.equal([{ kind: 'chatUndoEdits' }]);
+            } finally {
+                element.dispose();
+                model.dispose();
+            }
+        });
+    }
 });

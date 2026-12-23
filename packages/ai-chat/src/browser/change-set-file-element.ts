@@ -164,7 +164,7 @@ export class ChangeSetFileElement implements ChangeSetElement {
     }
 
     protected listenForOriginalFileChanges(): void {
-        if (this.elementProps.originalState) {
+        if (this.elementProps.originalState !== undefined) {
             // if we have an original state, we are not interested in the original file on disk but always use `originalState`
             return;
         }
@@ -474,7 +474,7 @@ export class ChangeSetFileElement implements ChangeSetElement {
         this.state = 'pending';
         if (this.type === 'add') {
             await this.changeSetFileService.delete(this.uri);
-        } else if (this._originalContent) {
+        } else if (this._originalContent !== undefined) {
             await this.changeSetFileService.write(this.uri, this._originalContent, { kind: 'chatUndoEdits' });
         }
     }
