@@ -26,6 +26,11 @@
   padding: 2px;
 }
 
+/* An inline action without an icon shows its title as text, as in VS Code. */
+.theia-tree-view-inline-action.no-icon {
+  padding: 0 4px;
+}
+
 .theia-tree-view-description {
   color: var(--theia-descriptionForeground);
   font-size: var(--theia-ui-font-size0);
