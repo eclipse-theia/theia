@@ -454,6 +454,10 @@
   /* This is necessary for perfect-scrollbar */
 }
 
+.lm-TabBar.lm-TabBar.theia-app-centers .lm-TabBar-content-container {
+  min-width: 100px;
+}
+
 .lm-TabBar-toolbar .item {
   opacity: var(--theia-mod-disabled-opacity);
   cursor: default;
