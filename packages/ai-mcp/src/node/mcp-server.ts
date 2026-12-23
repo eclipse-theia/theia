@@ -24,7 +24,9 @@ import {
 } from '../common/index.js';
 import { Emitter } from '@theia/core/lib/common/event.js';
 import { nls } from '@theia/core/lib/common/nls';
-import { CallToolResult, CallToolResultSchema, ListResourcesResult, ListRootsRequestSchema, ListRootsResult, ReadResourceResult } from '@modelcontextprotocol/sdk/types.js';
+import {
+    CallToolResult, CallToolResultSchema, ListResourcesResult, ListRootsRequestSchema, ListRootsResult, PaginatedResult, ReadResourceResult
+} from '@modelcontextprotocol/sdk/types.js';
 import { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { MCPOAuthClientProvider } from './mcp-oauth-client-provider.js';
 import { MCPOAuthClientProviderFactory } from './mcp-oauth-client-provider-factory.js';
@@ -554,9 +556,27 @@ export class MCPServer {
 
     async getTools(): ReturnType<Client['listTools']> {
         if (this.isRunning()) {
-            return this.client.listTools();
+            const pages = await this.listAllPages(params => this.client.listTools(params));
+            return { ...pages[0], tools: pages.flatMap(page => page.tools), nextCursor: undefined };
         }
         return { tools: [] };
+    }
+
+    /**
+     * Requests every page of a paginated MCP list. Stops when the server sends no further cursor,
+     * or repeats one, so that a faulty server cannot keep the loop running.
+     */
+    protected async listAllPages<T extends PaginatedResult>(listPage: (params?: { cursor: string }) => Promise<T>): Promise<T[]> {
+        const pages = [await listPage()];
+        const seenCursors = new Set<string>();
+        let cursor = pages[0].nextCursor;
+        while (cursor !== undefined && !seenCursors.has(cursor)) {
+            seenCursors.add(cursor);
+            const page = await listPage({ cursor });
+            pages.push(page);
+            cursor = page.nextCursor;
+        }
+        return pages;
     }
 
     update(description: MCPServerDescription, resetStatus = true): void {
@@ -605,7 +625,8 @@ export class MCPServer {
         return this.client.readResource(params);
     }
 
-    getResources(): Promise<ListResourcesResult> {
-        return this.client.listResources();
+    async getResources(): Promise<ListResourcesResult> {
+        const pages = await this.listAllPages(params => this.client.listResources(params));
+        return { ...pages[0], resources: pages.flatMap(page => page.resources), nextCursor: undefined };
     }
 }
