@@ -16,10 +16,11 @@
 
 import { expect } from 'chai';
 import { Container } from '@theia/core/shared/inversify';
-import { ILogger, MessageService, PreferenceService } from '@theia/core';
+import { Event, ILogger, MessageService, PreferenceService } from '@theia/core';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { MCP_SERVERS_PREF } from '@theia/ai-mcp/lib/common/mcp-preferences';
 import { MCPFrontendService } from '@theia/ai-mcp/lib/common/mcp-server-manager';
+import { MCPServerConfigurationProvider } from '@theia/ai-mcp/lib/browser/mcp-server-configuration-provider';
 import { MCPServerEditor, MCPServerEditorImpl, MCPServerEditDialogFactory } from '@theia/ai-mcp/lib/browser/mcp-server-editor';
 import { AUTO_UPDATE_OVERRIDES_PREF } from '../../common/ai-registry-preferences.js';
 import { ResolvedRegistryEntry } from '../../common/mcp/mcp-registry-types.js';
@@ -375,6 +376,7 @@ describe('MCPInstallService actions', () => {
         // editor methods that the install path doesn't touch.
         container.bind(MessageService).toConstantValue({ error: () => undefined } as unknown as MessageService);
         container.bind(MCPFrontendService).toConstantValue({} as unknown as MCPFrontendService);
+        container.bind(MCPServerConfigurationProvider).toConstantValue({ onDidChange: Event.None, getServers: () => new Map() });
         // The install path here only writes preferences; bind a dialog factory that fails loudly if used.
         container.bind(MCPServerEditDialogFactory).toConstantValue(() => {
             throw new Error('MCPServerEditDialogFactory should not be invoked in these tests');

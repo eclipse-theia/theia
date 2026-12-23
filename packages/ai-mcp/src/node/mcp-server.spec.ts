@@ -225,6 +225,31 @@ describe('MCPServer OAuth reconnect', () => {
         expect(server.transports[0]).to.not.equal(initialTransport);
     });
 
+    it('reconnects to the resolved URL of the launch, even when the description is updated during the sign-in', async () => {
+        const urls: string[] = [];
+        class ResolvedMCPServer extends MCPServer {
+            protected readonly clientErrors = [[new UnauthorizedError()], []];
+            protected override createClient(): Client {
+                return new TestClient(this.clientErrors.shift()) as unknown as Client;
+            }
+            protected override createStreamableHttpTransport(...args: Parameters<MCPServer['createStreamableHttpTransport']>): StreamableHTTPClientTransport {
+                const transport = super.createStreamableHttpTransport(...args);
+                urls.push((transport as unknown as { _url: URL })._url.href);
+                transport.finishAuth = async () => { };
+                return transport;
+            }
+        }
+        const description = { name: 'test', serverUrl: 'https://mcp.example.com/${input:path}', oauth: {} };
+        const factory = new TestOAuthClientProviderFactory(() => server.update({ ...description, autostart: false }, false));
+        const server = new ResolvedMCPServer(description, factory as unknown as MCPOAuthClientProviderFactory);
+
+        await withConsoleOutputSuppressed(() =>
+            server.start({ launchDescription: { ...description, serverUrl: 'https://mcp.example.com/resolved' } }));
+
+        expect(server.getStatus()).to.equal(MCPServerStatus.Connected);
+        expect(urls).to.deep.equal(['https://mcp.example.com/resolved', 'https://mcp.example.com/resolved']);
+    });
+
     it('reflects the Connecting status during the finishAuth reconnect window', async () => {
         const server = new TestMCPServer();
         const initialClient = new TestClient(true);

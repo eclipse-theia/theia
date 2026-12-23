@@ -20,11 +20,12 @@ import { InstalledAgentPluginInfo } from '@theia/ai-core/lib/browser/agent-plugi
 import * as React from '@theia/core/shared/react';
 
 /**
- * Where a configuration entry came from, when that is not the user: an AI registry entry, or an Agent
- * Plugin that contributed it. Built through {@link AiConfigurationOrigin.registry} or
- * {@link AiConfigurationOrigin.agentPlugin} rather than by hand, so that the same origin reads the same
- * on every page - an entry's provenance is surfaced in an overview list, on a detail header and in a
- * collapsible row, and those diverged while each page phrased it for itself.
+ * Where a configuration entry came from, when that is not the user's settings: an AI registry entry, an
+ * Agent Plugin that contributed it, or a separate configuration file. Built through
+ * {@link AiConfigurationOrigin.registry}, {@link AiConfigurationOrigin.agentPlugin} or
+ * {@link AiConfigurationOrigin.file} rather than by hand, so that the same origin reads the same on every
+ * page - an entry's provenance is surfaced in an overview list, on a detail header and in a collapsible
+ * row, and those diverged while each page phrased it for itself.
  */
 export interface AiConfigurationOrigin {
     /** Short, on one line next to the entry's name; the {@link tooltip} carries the detail. */
@@ -68,6 +69,20 @@ export namespace AiConfigurationOrigin {
             iconClass: codicon('package'),
             tooltip: nls.localize('theia/ai/core/aiConfiguration/origin/openAgentPlugin', 'Open the Agent Plugin that provides this: {0}', plugin.name),
             activate: reveal
+        };
+    }
+
+    /**
+     * An entry defined in a configuration file of its own instead of the settings.
+     *
+     * @param location tells apart files of the same name, e.g. the name of the workspace folder.
+     */
+    export function file(fileName: string, location: string, open: () => void): AiConfigurationOrigin {
+        return {
+            label: nls.localize('theia/ai/core/aiConfiguration/origin/fromFile', 'From {0} ({1})', fileName, location),
+            iconClass: codicon('go-to-file'),
+            tooltip: nls.localizeByDefault('Open {0}', `${fileName} (${location})`),
+            activate: open
         };
     }
 }

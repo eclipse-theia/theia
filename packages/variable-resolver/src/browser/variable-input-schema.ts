@@ -26,6 +26,7 @@ const idDescription = "The input's id is used to associate an input with a varia
 const typeDescription = 'The type of user input prompt to use.';
 const descriptionDescription = 'The description is shown when the user is prompted for input.';
 const defaultDescription = 'The default value for the input.';
+const passwordDescription = 'Controls if a password input is shown. Password input hides the typed text.';
 
 import { IJSONSchema } from '@theia/core/lib/common/json-schema';
 
@@ -61,6 +62,10 @@ export const inputsSchema: IJSONSchema = {
                                 type: 'string',
                                 description: defaultDescription
                             },
+                            password: {
+                                type: 'boolean',
+                                description: passwordDescription
+                            }
                         }
                     },
                     {

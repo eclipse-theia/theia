@@ -13,6 +13,7 @@
 //
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
+import { createHash } from 'crypto';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { isRemoteMCPServerDescription, MCPServerDescription, MCPServerManager, MCPFrontendNotificationService, RemoteMCPServerDescription } from '../common/mcp-server-manager.js';
 import { MCPServer } from './mcp-server.js';
@@ -21,7 +22,13 @@ import { CallToolResult, ListResourcesResult, ReadResourceResult } from '@modelc
 import { MCPOAuthClientProviderFactory } from './mcp-oauth-client-provider-factory.js';
 import { deriveCredentialScope, MCPOAuthCredentialStore, normalizeOAuthUrl } from './mcp-oauth-credential-store.js';
 import { PreferenceUtils, ILogger } from '@theia/core';
+import { cancelled } from '@theia/core/lib/common/cancellation';
 import { JSONObject } from '@theia/core/shared/@lumino/coreutils';
+
+export interface PendingStart {
+    promise: Promise<void>;
+    cancelled: boolean;
+}
 
 @injectable()
 export class MCPServerManagerImpl implements MCPServerManager {
@@ -33,6 +40,13 @@ export class MCPServerManagerImpl implements MCPServerManager {
     protected client?: MCPFrontendNotificationService;
     protected serverListeners: Map<string, Disposable> = new Map();
     protected roots: string[] | undefined;
+    /** Starts in progress, so that concurrent requests do not resolve (and possibly prompt) more than once. */
+    protected readonly pendingStarts = new Map<MCPServer, PendingStart>();
+    /**
+     * The description of the last launch per server with a `resolve` hook. Stored OAuth credentials belong to
+     * these resolved values and not to the server's own description. May contain secrets, so never expose it.
+     */
+    protected readonly lastResolvedDescriptions = new WeakMap<MCPServer, MCPServerDescription>();
 
     @inject(MCPOAuthClientProviderFactory)
     protected readonly oauthClientProviderFactory: MCPOAuthClientProviderFactory;
@@ -45,6 +59,7 @@ export class MCPServerManagerImpl implements MCPServerManager {
         if (!server) {
             throw new Error(`MCP server "${serverName}" not found.`);
         }
+        this.cancelPendingStart(server);
         try {
             await server.stop();
             this.logger.info(`MCP server "${serverName}" stopped.`);
@@ -55,6 +70,9 @@ export class MCPServerManagerImpl implements MCPServerManager {
 
     async signOut(serverName: string): Promise<void> {
         const server = this.servers.get(serverName);
+        if (server) {
+            this.cancelPendingStart(server);
+        }
         try {
             if (server && !server.isStopped()) {
                 try {
@@ -71,7 +89,7 @@ export class MCPServerManagerImpl implements MCPServerManager {
 
     async hasStoredOAuthCredentials(serverName: string): Promise<boolean> {
         const server = this.servers.get(serverName);
-        const description = server?.getCachedDescription();
+        const description = server && (this.lastResolvedDescriptions.get(server) ?? server.getCachedDescription());
         if (!description || !isRemoteMCPServerDescription(description) || !description.oauth) {
             return false;
         }
@@ -91,7 +109,7 @@ export class MCPServerManagerImpl implements MCPServerManager {
     async getActiveServers(): Promise<string[]> {
         const activeServers: string[] = [];
         for (const [name, server] of this.servers.entries()) {
-            if (!server.isStopped()) {
+            if (!server.isStopped() || this.pendingStarts.has(server)) {
                 activeServers.push(name);
             }
         }
@@ -111,29 +129,108 @@ export class MCPServerManagerImpl implements MCPServerManager {
         if (!server) {
             throw new Error(`MCP server "${serverName}" not found.`);
         }
-        const description = await server.getDescription();
-        if (description.resolve) {
-            const resolved = await description.resolve(description);
-            if (resolved && !this.haveSameConfiguration(description, resolved)) {
-                await this.clearOAuthCredentialsIfConnectionScopeChanged(description, resolved);
-                await this.clearOAuthCredentialsIfDisabled(description, resolved);
-                server.update(resolved);
+        let pendingStart = this.pendingStarts.get(server);
+        if (!pendingStart) {
+            pendingStart = { promise: Promise.resolve(), cancelled: false };
+            this.pendingStarts.set(server, pendingStart);
+            pendingStart.promise = this.doStartServer(server, !!options.interactive, pendingStart);
+        }
+        try {
+            await pendingStart.promise;
+        } finally {
+            if (this.pendingStarts.get(server) === pendingStart) {
+                this.pendingStarts.delete(server);
             }
         }
-        await server.start({ interactive: !!options.interactive });
         this.notifyClients();
     }
 
-    protected haveSameConfiguration(a: MCPServerDescription, b: MCPServerDescription): boolean {
-        return PreferenceUtils.deepEqual(
-            this.configurationOnly(a) as unknown as JSONObject,
-            this.configurationOnly(b) as unknown as JSONObject
-        );
+    protected async doStartServer(server: MCPServer, interactive: boolean, pendingStart: PendingStart): Promise<void> {
+        if (server.isRunning()) {
+            return;
+        }
+        const launchDescription = await this.resolveForLaunch(server, pendingStart);
+        await server.start({ interactive, launchDescription });
     }
 
-    protected configurationOnly(description: MCPServerDescription): Partial<MCPServerDescription> {
-        const { status, error, tools, resolve, ...configuration } = description;
-        return configuration;
+    /**
+     * Stopping a server has no effect while its description is still being resolved, for example because the user
+     * is being prompted. This makes sure that the server is not launched afterwards.
+     */
+    protected cancelPendingStart(server: MCPServer): void {
+        const pendingStart = this.pendingStarts.get(server);
+        if (pendingStart) {
+            pendingStart.cancelled = true;
+            this.pendingStarts.delete(server);
+        }
+    }
+
+    /**
+     * Determines the description to launch the server with. The server keeps its original description, so that
+     * `resolve` is called again for the next start and resolved values are not exposed.
+     */
+    protected async resolveForLaunch(server: MCPServer, pendingStart: PendingStart): Promise<MCPServerDescription> {
+        let description: MCPServerDescription;
+        let currentDescription = await server.getDescription();
+        let launchDescription: MCPServerDescription;
+        do {
+            description = currentDescription;
+            launchDescription = await description.resolve?.(description) ?? description;
+            this.checkNotCancelled(pendingStart);
+            // The configuration may have changed in the meantime, which makes the resolved values obsolete.
+            currentDescription = await server.getDescription();
+        } while (this.shouldRestartServer(description, currentDescription));
+
+        await this.clearOAuthCredentialsOfOtherLaunch(server, description, launchDescription);
+        if (description.resolve) {
+            this.lastResolvedDescriptions.set(server, launchDescription);
+        } else {
+            this.lastResolvedDescriptions.delete(server);
+        }
+        this.checkNotCancelled(pendingStart);
+        return launchDescription;
+    }
+
+    protected checkNotCancelled(pendingStart: PendingStart): void {
+        if (pendingStart.cancelled) {
+            throw cancelled();
+        }
+    }
+
+    /**
+     * Clears the stored OAuth credentials if they belong to another connection than the one that is about to be launched,
+     * and remembers the new one.
+     * For a server with a `resolve` hook, a hash of the connection is stored with the credentials, so that this also works
+     * for the first launch of a session.
+     */
+    protected async clearOAuthCredentialsOfOtherLaunch(server: MCPServer, description: MCPServerDescription, launchDescription: MCPServerDescription): Promise<void> {
+        const scopeHash = this.connectionScopeHash(launchDescription);
+        const storedScopeHash = description.resolve || scopeHash ? await this.readLaunchScopeHash(description.name) : undefined;
+        if (storedScopeHash === undefined) {
+            await this.clearOutdatedOAuthCredentials(this.lastResolvedDescriptions.get(server) ?? description, launchDescription);
+        } else if (storedScopeHash !== scopeHash) {
+            await this.credentialStore.clear(description.name);
+        }
+        if (description.resolve && scopeHash !== undefined && scopeHash !== storedScopeHash) {
+            await this.credentialStore.setLaunchScopeHash(description.name, scopeHash);
+        }
+    }
+
+    protected async readLaunchScopeHash(serverName: string): Promise<string | undefined> {
+        try {
+            return await this.credentialStore.getLaunchScopeHash(serverName);
+        } catch (error) {
+            // Must not prevent the start of a server that does not need the credentials. Otherwise the problem is reported when they are used.
+            this.logger.warn(`Failed to read the stored OAuth credentials of MCP server "${serverName}"`, error);
+            return undefined;
+        }
+    }
+
+    /** Returns `undefined` if the server does not use OAuth. */
+    protected connectionScopeHash(description: MCPServerDescription): string | undefined {
+        return isRemoteMCPServerDescription(description) && description.oauth
+            ? createHash('sha256').update(this.connectionScopeKey(description)).digest('hex')
+            : undefined;
     }
 
     async getServerNames(): Promise<string[]> {
@@ -162,8 +259,7 @@ export class MCPServerManagerImpl implements MCPServerManager {
             if (restartServer) {
                 await existingServer.stop();
             }
-            await this.clearOAuthCredentialsIfConnectionScopeChanged(oldDescription, description);
-            await this.clearOAuthCredentialsIfDisabled(oldDescription, description);
+            await this.clearOutdatedOAuthCredentials(oldDescription, description);
             existingServer.update(description, this.shouldResetStatusAfterUpdate(existingServer, restartServer));
         } else {
             const newServer = new MCPServer(description, this.oauthClientProviderFactory);
@@ -180,6 +276,7 @@ export class MCPServerManagerImpl implements MCPServerManager {
     async removeServer(name: string): Promise<void> {
         const server = this.servers.get(name);
         if (server) {
+            this.cancelPendingStart(server);
             try {
                 await server.stop();
             } catch (error) {
@@ -233,6 +330,11 @@ export class MCPServerManagerImpl implements MCPServerManager {
         return { type: 'local', command, args, env, cwd, pluginRoot, pluginData, installedAt: description.registryMetadata?.installedAt };
     }
 
+    protected async clearOutdatedOAuthCredentials(oldDescription: MCPServerDescription, newDescription: MCPServerDescription): Promise<void> {
+        await this.clearOAuthCredentialsIfConnectionScopeChanged(oldDescription, newDescription);
+        await this.clearOAuthCredentialsIfDisabled(oldDescription, newDescription);
+    }
+
     protected async clearOAuthCredentialsIfConnectionScopeChanged(oldDescription: MCPServerDescription, newDescription: MCPServerDescription): Promise<void> {
         if (isRemoteMCPServerDescription(oldDescription)
             && oldDescription.oauth
@@ -247,20 +349,17 @@ export class MCPServerManagerImpl implements MCPServerManager {
         oldDescription: RemoteMCPServerDescription,
         newDescription: RemoteMCPServerDescription
     ): boolean {
-        if (this.credentialScopeKey(oldDescription) !== this.credentialScopeKey(newDescription)) {
-            return true;
-        }
-        if (this.normalizedAuthorizationServer(oldDescription.oauth?.authorizationServer)
-            !== this.normalizedAuthorizationServer(newDescription.oauth?.authorizationServer)) {
-            return true;
-        }
-        if (oldDescription.oauth?.clientId !== newDescription.oauth?.clientId) {
-            return true;
-        }
-        if (this.normalizedScopes(oldDescription.oauth?.scopes) !== this.normalizedScopes(newDescription.oauth?.scopes)) {
-            return true;
-        }
-        return false;
+        return this.connectionScopeKey(oldDescription) !== this.connectionScopeKey(newDescription);
+    }
+
+    /** Everything that stored credentials depend on. */
+    protected connectionScopeKey(description: RemoteMCPServerDescription): string {
+        return JSON.stringify([
+            this.credentialScopeKey(description),
+            this.normalizedAuthorizationServer(description.oauth?.authorizationServer),
+            description.oauth?.clientId,
+            this.normalizedScopes(description.oauth?.scopes)
+        ]);
     }
 
     protected credentialScopeKey(description: RemoteMCPServerDescription): string {
@@ -305,6 +404,7 @@ export class MCPServerManagerImpl implements MCPServerManager {
 
     protected async stopServersAfterDisconnect(): Promise<void> {
         const entries = Array.from(this.servers.entries());
+        entries.forEach(([, server]) => this.cancelPendingStart(server));
         const results = await Promise.allSettled(entries.map(async ([, server]) => server.stop()));
         results.forEach((result, index) => {
             if (result.status === 'rejected') {

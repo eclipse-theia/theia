@@ -15,6 +15,7 @@
 // *****************************************************************************
 import { injectable, inject, named } from '@theia/core/shared/inversify';
 import { MessageService, nls, ILogger } from '@theia/core';
+import { isCancelled } from '@theia/core/lib/common/cancellation';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
 import { isRemoteMCPServerDescription, MCPFrontendService, MCPServerDescription, MCPServerManager, MCPServerStatus } from '../common/mcp-server-manager.js';
 import { ToolInvocationRegistry, ToolRequest, PromptService, ToolCallContent, ToolCallContentResult, isToolCallHtmlAppResult } from '@theia/ai-core';
@@ -79,8 +80,22 @@ export class MCPFrontendServiceImpl implements MCPFrontendService {
      * path cannot launch a browser tab. Use {@link startServerInteractive} for direct user actions.
      */
     async startServer(serverName: string): Promise<void> {
-        await this.mcpServerManager.startServer(serverName);
-        await this.registerTools(serverName);
+        if (await this.doStartServer(serverName)) {
+            await this.registerTools(serverName);
+        }
+    }
+
+    /** @returns `false` if the start was cancelled, for example because the user dismissed a prompt for an input. That is not a failure. */
+    protected async doStartServer(serverName: string, options?: { interactive?: boolean }): Promise<boolean> {
+        try {
+            await this.mcpServerManager.startServer(serverName, options);
+            return true;
+        } catch (error) {
+            if (isCancelled(error)) {
+                return false;
+            }
+            throw error;
+        }
     }
 
     async startServerInteractive(serverName: string): Promise<boolean> {
@@ -93,7 +108,9 @@ export class MCPFrontendServiceImpl implements MCPFrontendService {
         }
         // Pass `interactive: true` so the OAuth provider permits `redirectToAuthorization` to launch
         // the browser. The non-interactive default rejects authorization, keeping autostart silent.
-        await this.mcpServerManager.startServer(serverName, { interactive: true });
+        if (!await this.doStartServer(serverName, { interactive: true })) {
+            return false;
+        }
         await this.registerTools(serverName);
         return true;
     }
@@ -110,7 +127,9 @@ export class MCPFrontendServiceImpl implements MCPFrontendService {
         }
         // Stop first so a stale in-flight authorization wait is cancelled and a fresh flow starts.
         await this.mcpServerManager.stopServer(serverName);
-        await this.mcpServerManager.startServer(serverName, { interactive: true });
+        if (!await this.doStartServer(serverName, { interactive: true })) {
+            return false;
+        }
         const afterStart = await this.mcpServerManager.getServerDescription(serverName);
         const connected = afterStart?.status === MCPServerStatus.Connected || afterStart?.status === MCPServerStatus.Running;
         if (connected) {

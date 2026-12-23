@@ -18,6 +18,7 @@ import { PreferenceScope, PreferenceService } from '@theia/core';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { MCP_SERVERS_PREF } from '@theia/ai-mcp/lib/common/mcp-preferences';
 import { MCPInstallEntryConfig, MCPRegistryMetadata } from '@theia/ai-mcp/lib/common/mcp-server-manager';
+import { MCPServerEditor } from '@theia/ai-mcp/lib/browser/mcp-server-editor';
 import { ResolvedPluginServer } from '../../common/plugin/agent-plugin-manifest.js';
 import { InstalledPluginInfo } from '../../common/plugin/plugin-registry-types.js';
 
@@ -56,6 +57,9 @@ export class PluginMcpRegistrarImpl implements PluginMcpRegistrar {
     @inject(PreferenceService)
     protected readonly preferenceService: PreferenceService;
 
+    @inject(MCPServerEditor)
+    protected readonly serverEditor: MCPServerEditor;
+
     async register(info: InstalledPluginInfo): Promise<void> {
         const pluginId = info.pluginId;
         if (pluginId === undefined) {
@@ -64,10 +68,14 @@ export class PluginMcpRegistrarImpl implements PluginMcpRegistrar {
         }
         // Delete-then-write, so an update never reconciles fields against the previous entries.
         const next = this.withoutPlugin(this.readServers(), pluginId);
+        const keys: string[] = [];
         for (const server of info.servers) {
-            next[this.pickKey(next, server.name, info.directoryName)] = this.toEntry(server, info, pluginId);
+            const key = this.pickKey(next, server.name, info.directoryName);
+            next[key] = this.toEntry(server, info, pluginId);
+            keys.push(key);
         }
         await this.writeServers(next);
+        this.serverEditor.warnAboutOverriddenServers(keys);
     }
 
     async reconcile(infos: InstalledPluginInfo[]): Promise<void> {

@@ -20,7 +20,10 @@ import { generateUuid } from '@theia/core/lib/common/uuid';
 import { cleanServerDescription, MCPServerDescriptionRCP, MCPServerManagerServerClient } from '../common/mcp-protocol.js';
 import { ILogger } from '@theia/core';
 
-type StoredServerInfo = Pick<MCPServerDescription, 'name' | 'resolve'>;
+type StoredServerInfo = Pick<MCPServerDescription, 'name' | 'resolve'> & {
+    /** Whether the backend has reported the server since this was stored. */
+    known?: boolean;
+};
 
 @injectable()
 export class MCPServerManagerServerClientImpl implements MCPServerManagerServerClient {
@@ -75,12 +78,14 @@ export class MCPServerManagerServerClientImpl implements MCPServerManagerServerC
 
     cleanServers(serverNames: string[]): void {
         const currentNamesSet = new Set(serverNames);
-        // Remove descriptions for servers that no longer exist
         for (const [resolveId, storedInfo] of this.serverDescriptions.entries()) {
-            if (storedInfo.name && !currentNamesSet.has(storedInfo.name)) {
+            if (currentNamesSet.has(storedInfo.name)) {
+                storedInfo.known = true;
+            } else if (storedInfo.known) {
                 this.logger.debug('Removing a frontend stored resolve function because the corresponding MCP server was removed', storedInfo);
                 this.serverDescriptions.delete(resolveId);
             }
+            // Otherwise the names were requested before the server was added. Without its resolve function it would be launched with unresolved values.
         }
     }
 }

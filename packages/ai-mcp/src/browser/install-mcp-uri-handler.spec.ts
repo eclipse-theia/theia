@@ -27,12 +27,13 @@ try {
 
 import { expect } from 'chai';
 import { Container } from '@theia/core/shared/inversify';
-import { MessageService, PreferenceService } from '@theia/core';
+import { Event, MessageService, PreferenceService } from '@theia/core';
 import { WindowService } from '@theia/core/lib/browser/window/window-service';
 import URI from '@theia/core/lib/common/uri';
 import { MCP_SERVERS_PREF } from '../common/mcp-preferences.js';
 import { MCPFrontendService } from '../common/mcp-server-manager.js';
 import { MCPServerEditor, MCPServerEditorImpl, MCPServerEditDialogFactory, MCPInstallEntry } from './mcp-server-editor.js';
+import { MCPServerConfigurationProvider } from './mcp-server-configuration-provider.js';
 import { MCPServerInstallDialogFactory } from './mcp-server-install-dialog.js';
 import { MCPInstallUriConfiguration } from './mcp-install-uri-configuration.js';
 import { MCPRegistryUiBridge } from './mcp-registry-ui-bridge.js';
@@ -122,6 +123,7 @@ function buildHandler(options: {
     container.bind(MessageService).toConstantValue(messages as unknown as MessageService);
     container.bind(WindowService).toConstantValue(windowService as unknown as WindowService);
     container.bind(MCPFrontendService).toConstantValue({} as unknown as MCPFrontendService);
+    container.bind(MCPServerConfigurationProvider).toConstantValue({ onDidChange: Event.None, getServers: () => new Map() });
     // The error-path tests never open a dialog; bind a factory that fails loudly if used,
     // unless a test supplies its own.
     container.bind(MCPServerEditDialogFactory).toConstantValue(() => {

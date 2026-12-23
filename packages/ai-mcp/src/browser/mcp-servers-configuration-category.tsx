@@ -18,7 +18,7 @@ import { AiConfigurationService } from '@theia/ai-core';
 import { AgentPluginUiBridge, InstalledAgentPluginInfo } from '@theia/ai-core/lib/browser/agent-plugin-ui-bridge';
 import { PROMPT_VARIABLE } from '@theia/ai-core/lib/browser/prompt-variable-contribution';
 import { Emitter, Event, ILogger, MessageService, nls, PreferenceScope } from '@theia/core';
-import { codicon, ConfirmDialog } from '@theia/core/lib/browser';
+import { codicon, ConfirmDialog, LabelProvider, open, OpenerService } from '@theia/core/lib/browser';
 import { DisposableCollection } from '@theia/core/lib/common';
 import { inject, injectable, named, optional, postConstruct } from '@theia/core/shared/inversify';
 import * as React from '@theia/core/shared/react';
@@ -51,6 +51,7 @@ import {
     MCPServerStatus
 } from '../common/mcp-server-manager.js';
 import { MCPRegistryUiBridge } from './mcp-registry-ui-bridge.js';
+import { MCPServerConfigurationProvider, MCPServerFileOrigin } from './mcp-server-configuration-provider.js';
 import { MCPServerEditor } from './mcp-server-editor.js';
 import { MCPOAuthConfig } from '../common/mcp-oauth.js';
 import { isHttpOrHttpsUrl } from '../common/mcp-server-preference-validator.js';
@@ -87,6 +88,15 @@ export class McpServersConfigurationCategory extends CollectionCategoryRenderer 
     @inject(MCPServerEditor)
     protected readonly serverEditor: MCPServerEditor;
 
+    @inject(MCPServerConfigurationProvider)
+    protected readonly serverConfigurationProvider: MCPServerConfigurationProvider;
+
+    @inject(OpenerService)
+    protected readonly openerService: OpenerService;
+
+    @inject(LabelProvider)
+    protected readonly labelProvider: LabelProvider;
+
     @inject(AiSettingsRowService)
     protected readonly settingsRowService: AiSettingsRowService;
 
@@ -118,6 +128,8 @@ export class McpServersConfigurationCategory extends CollectionCategoryRenderer 
     @postConstruct()
     protected init(): void {
         this.toDispose.push(this.mcpFrontendNotificationService.onDidUpdateMCPServers(() => this.loadServers()));
+        // The origin of a server can change without its description, which the manager does not report.
+        this.toDispose.push(this.serverConfigurationProvider.onDidChange(() => this.onDidChangeEmitter.fire()));
         if (this.agentPluginBridge) {
             // An install changes which plugin names resolve, so the provenance labels must re-render.
             this.toDispose.push(this.agentPluginBridge.onDidChange(() => this.onDidChangeEmitter.fire()));
@@ -160,11 +172,17 @@ export class McpServersConfigurationCategory extends CollectionCategoryRenderer 
     }
 
     /**
-     * The registry entry and/or the Agent Plugin a server came from. Both, when it carries both: a
-     * plugin-contributed server can also be linked to a registry approval of its own, and the two lead to
-     * different places. Empty for a server the user configured by hand, which is the common case.
+     * The `mcp.json` file, or the registry entry and/or the Agent Plugin a server came from. Both of the
+     * latter, when it carries both: a plugin-contributed server can also be linked to a registry approval of
+     * its own, and the two lead to different places. Empty for a server the user configured by hand in the
+     * settings, which is the common case.
      */
     protected getServerOrigins(server: MCPServerDescription): AiConfigurationOrigin[] | undefined {
+        const file = this.getFileOrigin(server);
+        if (file) {
+            const location = file.workspaceFolder ? this.labelProvider.getName(file.workspaceFolder) : nls.localizeByDefault('User');
+            return [AiConfigurationOrigin.file(file.uri.path.base, location, () => this.openFile(file))];
+        }
         const origins: AiConfigurationOrigin[] = [];
         const registryId = server.registryMetadata?.serverId;
         const bridge = this.registryBridge;
@@ -178,6 +196,21 @@ export class McpServersConfigurationCategory extends CollectionCategoryRenderer 
             origins.push(AiConfigurationOrigin.agentPlugin(plugin, () => this.agentPluginBridge?.revealPlugin(plugin.pluginId)));
         }
         return origins.length > 0 ? origins : undefined;
+    }
+
+    /** The `mcp.json` file that defines a server, or `undefined` for a server from the settings or one that other code added. */
+    protected getFileOrigin(server: MCPServerDescription): MCPServerFileOrigin | undefined {
+        const origin = this.serverConfigurationProvider.getServers().get(server.name)?.origin;
+        return origin?.kind === 'file' ? origin : undefined;
+    }
+
+    protected async openFile({ uri }: MCPServerFileOrigin): Promise<void> {
+        try {
+            await open(this.openerService, uri);
+        } catch (error) {
+            this.logger.error(`Failed to open ${uri}`, error);
+            this.messageService.error(nls.localize('theia/ai/mcpConfiguration/openFileFailed', 'Failed to open "{0}".', uri.path.base));
+        }
     }
 
     /**
@@ -283,13 +316,13 @@ export class McpServersConfigurationCategory extends CollectionCategoryRenderer 
         }
         return <>
             <AiConfigurationSection className='mcp-config-form'>
-                {this.renderConfigForm(server)}
+                {this.getFileOrigin(server) ? this.renderReadOnlyConfig(server) : this.renderConfigForm(server)}
             </AiConfigurationSection>
             {this.renderToolsSection(server, ctx)}
         </>;
     }
 
-    /** Lifecycle (start/stop/sign-in/sign-out), registry-origin link and delete controls for the header action slot. */
+    /** Lifecycle (start/stop/sign-in/sign-out) and delete controls for the header action slot. A server from a file is changed there, not deleted here. */
     protected renderServerActions(server: MCPServerDescription): React.ReactNode {
         const isStoppable = server.status === MCPServerStatus.Running
             || server.status === MCPServerStatus.Connected
@@ -299,6 +332,7 @@ export class McpServersConfigurationCategory extends CollectionCategoryRenderer 
             || server.status === MCPServerStatus.NotConnected
             || server.status === MCPServerStatus.AuthenticationRequired
             || server.status === MCPServerStatus.Errored;
+        const file = this.getFileOrigin(server);
         const isRemote = isRemoteMCPServerDescription(server);
         const isOAuthEnabled = isRemote && !!server.oauth;
         const startIcon = isRemote ? 'plug' : 'play';
@@ -317,12 +351,51 @@ export class McpServersConfigurationCategory extends CollectionCategoryRenderer 
                 onClick={() => this.handleSignOutServer(server.name)}
                 title={nls.localizeByDefault('Sign Out')}
             />}
-            <button
-                className={`mcp-action-button mcp-delete-button ${codicon('trash')}`}
-                onClick={() => this.handleDeleteServer(server.name)}
-                title={nls.localize('theia/ai/mcpConfiguration/deleteServer', 'Delete Server')}
-            />
+            {file
+                ? <button
+                    className={`mcp-action-button ${codicon('go-to-file')}`}
+                    onClick={() => this.openFile(file)}
+                    title={nls.localizeByDefault('Open {0}', file.uri.path.base)}
+                />
+                : <button
+                    className={`mcp-action-button mcp-delete-button ${codicon('trash')}`}
+                    onClick={() => this.handleDeleteServer(server.name)}
+                    title={nls.localize('theia/ai/mcpConfiguration/deleteServer', 'Delete Server')}
+                />}
         </>;
+    }
+
+    /**
+     * The configuration of a server from an `mcp.json` file, which Theia never writes to. Variables such as
+     * `${input:key}` are shown unresolved, so that no secret is exposed.
+     */
+    protected renderReadOnlyConfig(server: MCPServerDescription): React.ReactNode {
+        const toLines = (entries: Record<string, string> | undefined): string[] => Object.entries(entries ?? {}).map(([key, value]) => `${key}=${value}`);
+        return <>
+            {this.renderFieldRow(nls.localizeByDefault('Server Type'),
+                <span className='mcp-field-static'>{this.getServerTypeLabel(server)}</span>)}
+            {isLocalMCPServerDescription(server) && <>
+                {this.renderReadOnlyValues(nls.localizeByDefault('Command'), [server.command])}
+                {this.renderReadOnlyValues(nls.localizeByDefault('Arguments'), server.args ?? [])}
+                {this.renderReadOnlyValues(nls.localizeByDefault('Environment Variables'), toLines(server.env))}
+                {this.renderReadOnlyPath(nls.localizeByDefault('Working Directory'), server.cwd)}
+            </>}
+            {isRemoteMCPServerDescription(server) && <>
+                {this.renderReadOnlyValues(nls.localizeByDefault('Server URL'), [server.serverUrl])}
+                {this.renderReadOnlyValues(nls.localizeByDefault('Headers'), toLines(server.headers))}
+            </>}
+            {this.renderFieldRow(nls.localize('theia/ai/mcpConfiguration/autostart', 'Autostart'),
+                <span className='mcp-field-static'>{server.autostart ? nls.localizeByDefault('Yes') : nls.localizeByDefault('No')}</span>)}
+        </>;
+    }
+
+    protected renderReadOnlyValues(label: string, values: string[]): React.ReactNode {
+        if (values.length === 0) {
+            return undefined;
+        }
+        return this.renderFieldRow(label, <div className='mcp-property-readonly-list'>
+            {values.map((value, index) => <code key={index} className='mcp-property-readonly'>{value}</code>)}
+        </div>);
     }
 
     /**

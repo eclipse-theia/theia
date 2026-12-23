@@ -140,6 +140,25 @@ describe('MCPFrontendServiceImpl', () => {
         ]);
     });
 
+    it('treats a cancelled start as not attempted instead of as a failure', async () => {
+        const manager = (service as unknown as { mcpServerManager: Partial<MCPServerManager> }).mcpServerManager;
+        let error = new Error('Cancelled');
+        Object.assign(manager, {
+            startServer: async () => { throw error; },
+            stopServer: async () => { },
+            getServerDescription: async () => ({ name: 'asana', serverUrl: 'https://mcp.example.com/mcp', oauth: {} })
+        });
+        (service as unknown as { workspaceTrustService: Partial<WorkspaceTrustService> }).workspaceTrustService = { getWorkspaceTrust: async () => true };
+
+        await service.startServer('asana');
+        expect(await service.startServerInteractive('asana')).to.be.false;
+        expect(await service.signIn('asana')).to.be.false;
+        expect(toolRegistry.registered).to.deep.equal([]);
+
+        error = new Error('Other');
+        expect(await service.startServer('asana').then(() => undefined, e => e)).to.equal(error);
+    });
+
     describe('startServerInteractive', () => {
         // Pinning test for the widget Connect button → service → manager chain: the previous design
         // routed an explicit `preparedAuthorizationWindow=true` argument through `startServerInteractive`

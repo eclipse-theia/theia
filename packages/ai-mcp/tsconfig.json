@@ -19,6 +19,12 @@
       "path": "../core"
     },
     {
+      "path": "../userstorage"
+    },
+    {
+      "path": "../variable-resolver"
+    },
+    {
       "path": "../workspace"
     }
   ]

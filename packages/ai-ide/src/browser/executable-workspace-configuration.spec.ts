@@ -35,9 +35,11 @@ describe('ExecutableWorkspaceConfiguration', () => {
     const executable = [
         'file:///workspace/.vscode/tasks.json',
         'file:///workspace/.vscode/launch.json',
+        'file:///workspace/.vscode/mcp.json',
         'file:///workspace/.vscode/settings.json',
         'file:///workspace/.theia/tasks.json',
         'file:///workspace/.theia/launch.json',
+        'file:///workspace/.theia/mcp.json',
         'file:///workspace/.theia/settings.json',
         'file:///workspace/nested-root/.vscode/tasks.json',
         'file:///workspace/.VSCode/Tasks.JSON',
@@ -56,6 +58,7 @@ describe('ExecutableWorkspaceConfiguration', () => {
 
     const notExecutable = [
         'file:///workspace/tasks.json',
+        'file:///workspace/mcp.json',
         'file:///workspace/src/tasks.json',
         'file:///workspace/vscode/tasks.json',
         'file:///workspace/.vscode/extensions.json',

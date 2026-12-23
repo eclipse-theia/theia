@@ -16,9 +16,10 @@
 
 import { expect } from 'chai';
 import { Container } from '@theia/core/shared/inversify';
-import { MessageService, PreferenceService } from '@theia/core';
+import { Event, MessageService, PreferenceService, URI } from '@theia/core';
 import { MCP_SERVERS_PREF } from '../common/mcp-preferences.js';
 import { MCPFrontendService, MCPServerDescription, RemoteMCPServerDescription } from '../common/mcp-server-manager.js';
+import { MCPServerConfiguration, MCPServerConfigurationProvider } from './mcp-server-configuration-provider.js';
 import { MCPInstallEntry, MCPServerEditDialogFactory, MCPServerEditorImpl } from './mcp-server-editor.js';
 import type { MCPServerFormData } from './mcp-server-edit-dialog.js';
 
@@ -53,6 +54,7 @@ describe('MCPServerEditor.installFromEntry', () => {
         container.bind(PreferenceService).toConstantValue(prefs as unknown as PreferenceService);
         container.bind(MessageService).toConstantValue({ error: () => undefined } as unknown as MessageService);
         container.bind(MCPFrontendService).toConstantValue({} as unknown as MCPFrontendService);
+        container.bind(MCPServerConfigurationProvider).toConstantValue({ onDidChange: Event.None, getServers: () => new Map() });
         // installFromEntry never opens a dialog; bind a factory that fails loudly if it is used.
         container.bind(MCPServerEditDialogFactory).toConstantValue(() => {
             throw new Error('MCPServerEditDialogFactory should not be invoked in these tests');
@@ -201,6 +203,7 @@ describe('MCPServerEditor OAuth form handling', () => {
         container.bind(PreferenceService).toConstantValue(prefs as unknown as PreferenceService);
         container.bind(MessageService).toConstantValue({ error: () => undefined } as unknown as MessageService);
         container.bind(MCPFrontendService).toConstantValue({} as unknown as MCPFrontendService);
+        container.bind(MCPServerConfigurationProvider).toConstantValue({ onDidChange: Event.None, getServers: () => new Map() });
         container.bind(MCPServerEditDialogFactory).toConstantValue(() => {
             throw new Error('MCPServerEditDialogFactory should not be invoked in these tests');
         });
@@ -450,5 +453,87 @@ describe('MCPServerEditor OAuth form handling', () => {
             oauthAuthorizationServer: 'https://auth.example.com',
             oauthResource: 'https://mcp.example.com/mcp'
         });
+    });
+});
+
+describe('MCPServerEditor with names that mcp.json defines', () => {
+
+    let prefs: FakePreferenceService;
+    let editor: MCPServerEditorImpl;
+    let warnings: string[];
+    let offeredNames: string[] | undefined;
+    let dialogResult: MCPServerFormData | undefined;
+
+    const entry = (localName: string): MCPInstallEntry => ({ localName, config: { command: 'npx' } });
+    const form = (name: string): MCPServerFormData => ({
+        name, serverType: 'local', command: 'npx', args: [], env: '', serverUrl: '', serverAuthToken: '', serverAuthTokenHeader: '', headers: '',
+        oauthClientId: '', oauthClientSecret: '', oauthScopes: '', oauthAuthorizationServer: '', oauthResource: '', autostart: false, deferLoading: false
+    });
+
+    beforeEach(async () => {
+        warnings = [];
+        offeredNames = undefined;
+        dialogResult = undefined;
+        prefs = new FakePreferenceService();
+        await prefs.set(MCP_SERVERS_PREF, { configured: { command: 'a' }, hidden: { command: 'b' } });
+        const value = { command: 'node' };
+        const file = { value, origin: { kind: 'file', uri: new URI('user-storage:/user/mcp.json') } } as const;
+        const configurations = new Map<string, MCPServerConfiguration>([
+            ['configured', { value, origin: { kind: 'preference' } }], ['shared', file], ['hidden', file]
+        ]);
+        const container = new Container();
+        container.bind(PreferenceService).toConstantValue(prefs as unknown as PreferenceService);
+        container.bind(MessageService).toConstantValue({
+            error: () => undefined,
+            // Stays open until the user closes it, which saving must not wait for.
+            warn: (message: string) => { warnings.push(message); return new Promise(() => { }); }
+        } as unknown as MessageService);
+        container.bind(MCPFrontendService).toConstantValue({
+            getServerNames: async () => ['configured', 'shared', 'hidden', 'github']
+        } as unknown as MCPFrontendService);
+        container.bind(MCPServerConfigurationProvider).toConstantValue({ onDidChange: Event.None, getServers: () => configurations });
+        container.bind(MCPServerEditDialogFactory).toConstantValue((parameters => {
+            offeredNames = parameters.existingServerNames;
+            return { open: async () => dialogResult };
+        }) as MCPServerEditDialogFactory);
+        container.bind(MCPServerEditorImpl).toSelf().inSingletonScope();
+        editor = container.get(MCPServerEditorImpl);
+    });
+
+    it('saves a server added in the dialog and warns that it has no effect', async () => {
+        dialogResult = form('shared');
+        await editor.openAddServer();
+
+        expect(prefs.snapshot<object>(MCP_SERVERS_PREF)).to.have.property('shared');
+        expect(warnings).to.have.lengthOf(1);
+        expect(warnings[0]).to.contain('"shared"').and.to.contain('no effect');
+    });
+
+    it('lets the dialog reject only names that the preference or other code uses, including a hidden entry of the preference', async () => {
+        await editor.openAddServer();
+
+        expect(offeredNames).to.deep.equal(['configured', 'hidden', 'github']);
+    });
+
+    it('installs a server and warns that it has no effect', async () => {
+        await editor.installFromEntry(entry('shared'));
+
+        expect(prefs.snapshot<object>(MCP_SERVERS_PREF)).to.have.property('shared');
+        expect(warnings).to.have.lengthOf(1);
+    });
+
+    it('does not warn about a new name or a name that only the preference defines', async () => {
+        await editor.save(form('configured'));
+        await editor.save(form('new'));
+        await editor.installFromEntry(entry('configured'));
+
+        expect(warnings).to.be.empty;
+    });
+
+    it('does not warn when saving failed', async () => {
+        prefs.set = async () => { throw new Error('read-only'); };
+        await editor.save(form('shared'));
+
+        expect(warnings).to.be.empty;
     });
 });

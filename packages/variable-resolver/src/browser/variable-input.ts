@@ -26,6 +26,7 @@ export interface VariablePromptStringInput {
     type: 'promptString';
     description: string;
     default?: string;
+    password?: boolean;
 }
 
 export interface VariablePickStringInput {

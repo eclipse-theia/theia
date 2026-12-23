@@ -25,6 +25,7 @@ import {
 } from '../common/mcp-server-manager.js';
 import { ConnectionContainerModule } from '@theia/core/lib/node/messaging/connection-container-module';
 import { McpServersPreferenceSchema } from '../common/mcp-preferences.js';
+import { bindMcpJsonPreferences } from '../common/mcp-json-preferences.js';
 import { MCPServerManagerServerImpl } from './mcp-server-manager-server.js';
 import { MCPServerManagerServer, MCPServerManagerServerClient, MCPServerManagerServerPath } from '../common/mcp-protocol.js';
 import { MCPOAuthFrontendDelegate, MCPOAuthFrontendDelegateClient, mcpOAuthFrontendDelegatePath } from '../common/mcp-oauth.js';
@@ -70,6 +71,7 @@ const mcpConnectionModule = ConnectionContainerModule.create(({ bind, bindBacken
 
 export default new ContainerModule(bind => {
     bind(PreferenceContribution).toConstantValue({ schema: McpServersPreferenceSchema });
+    bindMcpJsonPreferences(bind);
     bind(MCPOAuthCredentialStore).toSelf().inSingletonScope();
     bind(MCPOAuthCallbackService).toSelf().inSingletonScope();
     bind(MCPOAuthCallbackResponder).toSelf().inSingletonScope();

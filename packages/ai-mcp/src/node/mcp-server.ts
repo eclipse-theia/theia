@@ -22,7 +22,10 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import {
     isLocalMCPServerDescription, isRemoteMCPServerDescription, LocalMCPServerDescription, MCPServerDescription, MCPServerStatus, ToolInformation
 } from '../common/index.js';
+import { inspect } from 'util';
 import { Emitter } from '@theia/core/lib/common/event.js';
+import { escapeRegExpCharacters } from '@theia/core/lib/common/strings';
+import { isObject } from '@theia/core/lib/common/types';
 import { nls } from '@theia/core/lib/common/nls';
 import { CallToolResult, CallToolResultSchema, ListResourcesResult, ListRootsRequestSchema, ListRootsResult, ReadResourceResult } from '@modelcontextprotocol/sdk/types.js';
 import { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
@@ -34,7 +37,10 @@ import { MCPOAuthCancelledError } from './mcp-oauth-callback-service.js';
 const HTTP_STATUS_UNAUTHORIZED = 401;
 
 export class MCPServer {
+    /** The configured description. Values from its `resolve` hook must not end up here, see {@link launchDescription}. */
     protected description: MCPServerDescription;
+    /** The description the current or most recent launch uses. May contain resolved secrets, so do not expose or log it. */
+    protected launchDescription: MCPServerDescription | undefined;
     protected transport: Transport;
     protected client: Client;
     protected error?: string;
@@ -136,8 +142,10 @@ export class MCPServer {
      * @param options.interactive `true` for direct user actions, `false` for autostart. Flows to the OAuth
      *        provider's `interactive` field; non-interactive providers reject `redirectToAuthorization`, so
      *        autostart cannot inadvertently launch a browser.
+     * @param options.launchDescription the resolved description to use for this launch only. Defaults to the
+     *        configured description.
      */
-    async start(options: { interactive?: boolean } = {}): Promise<void> {
+    async start(options: { interactive?: boolean, launchDescription?: MCPServerDescription } = {}): Promise<void> {
         if (this.startPromise) {
             return this.startPromise;
         }
@@ -146,6 +154,7 @@ export class MCPServer {
             || (this.status === MCPServerStatus.Starting || this.status === MCPServerStatus.Connecting)) {
             return;
         }
+        this.launchDescription = options.launchDescription ?? this.description;
         this.startPromise = this.doStart({ interactive: !!options.interactive });
         try {
             await this.startPromise;
@@ -155,6 +164,7 @@ export class MCPServer {
     }
 
     protected async doStart(options: { interactive: boolean }): Promise<void> {
+        const description = this.getLaunchDescription();
         let connected = false;
         let descHeaders: Record<string, string> | undefined;
 
@@ -167,36 +177,32 @@ export class MCPServer {
         // through handleStartupError instead of leaving status pinned at Connecting/Starting. The finally is the
         // single authProvider-disposal site for every exit path.
         try {
-            if (isLocalMCPServerDescription(this.description)) {
+            if (isLocalMCPServerDescription(description)) {
                 this.setStatus(MCPServerStatus.Starting);
-                console.log(
-                    `Starting server "${this.description.name}" with command: ${this.description.command} ` +
-                    `and args: ${this.description.args?.join(' ')} and env: ${JSON.stringify(this.description.env)} ` +
-                    `and cwd: ${this.description.cwd ?? this.description.pluginRoot}`
-                );
+                console.log(`Starting server "${this.description.name}" with ${this.connectionLogLabel()}`);
 
-                this.transport = new StdioClientTransport(this.createStdioParameters(this.description));
-            } else if (isRemoteMCPServerDescription(this.description)) {
+                this.transport = new StdioClientTransport(this.createStdioParameters(description));
+            } else if (isRemoteMCPServerDescription(description)) {
                 this.setStatus(MCPServerStatus.Connecting);
-                console.log(`Connecting to server "${this.description.name}" via MCP Server Communication with URL: ${this.description.serverUrl}`);
+                console.log(`Connecting to server "${this.description.name}" via MCP Server Communication with ${this.connectionLogLabel()}`);
 
-                if (this.description.headers) {
-                    descHeaders = this.description.headers;
+                if (description.headers) {
+                    descHeaders = description.headers;
                 }
 
-                if (this.description.serverAuthToken) {
+                if (description.serverAuthToken) {
                     if (!descHeaders) {
                         descHeaders = {};
                     }
 
-                    if (this.description.serverAuthTokenHeader) {
-                        descHeaders = { ...descHeaders, [this.description.serverAuthTokenHeader]: this.description.serverAuthToken };
+                    if (description.serverAuthTokenHeader) {
+                        descHeaders = { ...descHeaders, [description.serverAuthTokenHeader]: description.serverAuthToken };
                     } else {
-                        descHeaders = { ...descHeaders, Authorization: `Bearer ${this.description.serverAuthToken}` };
+                        descHeaders = { ...descHeaders, Authorization: `Bearer ${description.serverAuthToken}` };
                     }
                 }
 
-                this.authProvider = this.description.oauth
+                this.authProvider = description.oauth
                     ? await this.createOAuthClientProvider(options.interactive)
                     : undefined;
 
@@ -205,7 +211,7 @@ export class MCPServer {
                 try {
                     await this.connectTransport(this.authProvider, descHeaders);
                     connected = true;
-                    console.log(`MCP Streamable HTTP successful connected: ${this.description.serverUrl}`);
+                    console.log(`MCP Streamable HTTP successful connected: ${this.connectionLogLabel()}`);
                 } catch (e) {
                     // An OAuth-flow outcome (success, cancel, denial, retry-required) is final for this authorization;
                     // SSE fallback would create a fresh provider and re-prompt a user who was already involved.
@@ -216,13 +222,14 @@ export class MCPServer {
                         await this.handleStartupError(e);
                         return;
                     }
-                    console.log(`MCP SSE fallback initiated: ${this.description.serverUrl}`, e);
+                    console.log(`MCP SSE fallback initiated: ${this.connectionLogLabel()}`, this.printError(e));
                     if (this.transport instanceof StreamableHTTPClientTransport) {
                         // Best-effort terminate of any session created during the failed connect, mirroring stop().
                         try {
                             await this.transport.terminateSession();
                         } catch (terminateError) {
-                            console.warn(`Failed to terminate Streamable HTTP session before SSE fallback for MCP server "${this.description.name}"`, terminateError);
+                            console.warn(`Failed to terminate Streamable HTTP session before SSE fallback for MCP server "${this.description.name}"`,
+                                this.printError(terminateError));
                         }
                     }
                     await this.client.close();
@@ -245,7 +252,7 @@ export class MCPServer {
             }
             // Clear any error recorded via a non-fatal `onerror` while the connect was still resolving.
             this.error = undefined;
-            this.setStatus(isLocalMCPServerDescription(this.description) ? MCPServerStatus.Running : MCPServerStatus.Connected);
+            this.setStatus(isLocalMCPServerDescription(description) ? MCPServerStatus.Running : MCPServerStatus.Connected);
         } catch (e) {
             await this.handleStartupError(e);
         } finally {
@@ -255,6 +262,63 @@ export class MCPServer {
             // Reset again so the flag never spans attempts.
             this.oauthHandshakeCompletedDuringStart = false;
         }
+    }
+
+    protected getLaunchDescription(): MCPServerDescription {
+        return this.launchDescription ?? this.description;
+    }
+
+    /** Uses the configured values, because the resolved ones may contain secrets. */
+    protected connectionLogLabel(): string {
+        const description = this.description;
+        return isRemoteMCPServerDescription(description)
+            ? `URL: ${description.serverUrl}`
+            : `command: ${description.command} and args: ${description.args?.join(' ')} and env: ${JSON.stringify(description.env)} ` +
+            `and cwd: ${description.cwd ?? description.pluginRoot}`;
+    }
+
+    /**
+     * Errors may quote parts of the launch description, for example the command that was not found or an invalid header value.
+     * Replaces resolved values by the configured text, because they may be secrets and the text is logged or shown to the user.
+     */
+    protected withoutResolvedValues(text: string): string {
+        const replacements: [resolved: string, configured: string][] = [];
+        const collect = (configured: unknown, resolved: unknown): void => {
+            if (typeof resolved === 'string' && typeof configured === 'string') {
+                if (resolved !== configured) {
+                    replacements.push(this.differingPart(resolved, configured));
+                }
+            } else if (isObject<Record<string, unknown>>(resolved) && isObject<Record<string, unknown>>(configured)) {
+                Object.keys(resolved).forEach(key => collect(configured[key], resolved[key]));
+            }
+        };
+        collect(this.description, this.getLaunchDescription());
+        return replacements
+            .filter(([resolved]) => !!resolved)
+            .sort(([left], [right]) => right.length - left.length)
+            .reduce((result, [resolved, configured]) => {
+                const pattern = escapeRegExpCharacters(resolved);
+                // Short values are only replaced as whole words, otherwise they would garble the text.
+                return result.replace(new RegExp(resolved.length < 4 ? `(?<!\\w)${pattern}(?!\\w)` : pattern, 'g'), () => configured);
+            }, text);
+    }
+
+    protected printError(error: unknown): string {
+        return this.withoutResolvedValues(inspect(error));
+    }
+
+    /** Strips the common start and end, so that `Bearer ${input:key}` also hides a key that is quoted without `Bearer`. */
+    protected differingPart(resolved: string, configured: string): [resolved: string, configured: string] {
+        const maxLength = Math.min(resolved.length, configured.length);
+        let start = 0;
+        while (start < maxLength && resolved[start] === configured[start]) {
+            start++;
+        }
+        let end = 0;
+        while (end < maxLength - start && resolved[resolved.length - 1 - end] === configured[configured.length - 1 - end]) {
+            end++;
+        }
+        return [resolved.slice(start, resolved.length - end), configured.slice(start, configured.length - end)];
     }
 
     /**
@@ -298,7 +362,7 @@ export class MCPServer {
         if (error instanceof MCPOAuthCancelledError) {
             this.error = undefined;
             await this.client.close();
-            this.setStatus(isRemoteMCPServerDescription(this.description) ? MCPServerStatus.NotConnected : MCPServerStatus.NotRunning);
+            this.setStatus(isRemoteMCPServerDescription(this.getLaunchDescription()) ? MCPServerStatus.NotConnected : MCPServerStatus.NotRunning);
             return;
         }
         if (error instanceof MCPOAuthAuthorizationServerError) {
@@ -321,11 +385,11 @@ export class MCPServer {
         }
         if (error instanceof UnauthorizedError || error instanceof MCPOAuthAuthorizationRequiredError) {
             // If the handshake already succeeded this attempt, a later failure must not contradict the user's sign-in by re-asking for authorization.
-            if (this.oauthHandshakeCompletedDuringStart && isRemoteMCPServerDescription(this.description) && this.description.oauth) {
+            if (this.oauthHandshakeCompletedDuringStart && this.usesOAuth()) {
                 this.error = nls.localize('theia/ai/mcp/oauth/postHandshakeConnectionFailed',
                     'MCP OAuth sign-in succeeded, but the connection still failed. Start the server again to retry.');
             } else {
-                this.error = isRemoteMCPServerDescription(this.description) && this.description.oauth
+                this.error = this.usesOAuth()
                     ? nls.localize('theia/ai/mcp/oauth/authorizationRequired', 'MCP OAuth authorization is required.')
                     : nls.localize('theia/ai/mcp/authenticationRequired', 'MCP server requires authentication. Configure the required authentication for this server.');
             }
@@ -333,7 +397,7 @@ export class MCPServer {
             this.setStatus(MCPServerStatus.AuthenticationRequired);
             return;
         }
-        this.error = 'Error on MCP startup: ' + error;
+        this.error = 'Error on MCP startup: ' + this.withoutResolvedValues(String(error));
         await this.client.close();
         this.setStatus(MCPServerStatus.Errored);
     }
@@ -381,11 +445,12 @@ export class MCPServer {
             this.setStatus(MCPServerStatus.AuthenticationRequired);
             // close() is async and this handler is sync, so fire-and-forget.
             this.client.close().catch(closeError =>
-                console.warn(`Failed to close MCP client after steady-state OAuth re-auth signal for "${this.description.name}"`, closeError));
+                console.warn(`Failed to close MCP client after steady-state OAuth re-auth signal for "${this.description.name}"`, this.printError(closeError)));
             return;
         }
-        console.error(errorPrefix, error);
-        this.error = errorPrefix + error;
+        // Not the error object itself: a failed spawn attaches the resolved arguments to it, which may contain secrets.
+        console.error(errorPrefix, this.withoutResolvedValues(error.stack ?? error.message));
+        this.error = errorPrefix + this.withoutResolvedValues(String(error));
         this.setStatus(MCPServerStatus.Errored);
     }
 
@@ -404,9 +469,14 @@ export class MCPServer {
         if (error instanceof OAuthError) {
             return nls.localize('theia/ai/mcp/oauth/authorizationServerError', 'Authorization server reported: {0}', this.oauthErrorDiagnostic(error));
         }
-        return isRemoteMCPServerDescription(this.description) && this.description.oauth
+        return this.usesOAuth()
             ? nls.localize('theia/ai/mcp/oauth/authorizationRequired', 'MCP OAuth authorization is required.')
             : nls.localize('theia/ai/mcp/authenticationRequired', 'MCP server requires authentication. Configure the required authentication for this server.');
+    }
+
+    protected usesOAuth(): boolean {
+        const description = this.getLaunchDescription();
+        return isRemoteMCPServerDescription(description) && !!description.oauth;
     }
 
     protected isExpectedTransportError(error: Error): boolean {
@@ -416,15 +486,16 @@ export class MCPServer {
         }
         // @modelcontextprotocol/sdk 1.29 reports normal SSE disconnects with this prefix; a wording change on an SDK bump flips the SSE-disconnect tests.
         return this.isRunning()
-            && isRemoteMCPServerDescription(this.description)
+            && isRemoteMCPServerDescription(this.getLaunchDescription())
             && error.message.startsWith('SSE stream disconnected:');
     }
 
     protected createStreamableHttpTransport(headers: Record<string, string> | undefined, authProvider: MCPOAuthClientProvider | undefined): StreamableHTTPClientTransport {
-        if (!isRemoteMCPServerDescription(this.description)) {
+        const description = this.getLaunchDescription();
+        if (!isRemoteMCPServerDescription(description)) {
             throw new Error('MCP Streamable HTTP transport can only be created for remote servers.');
         }
-        return new StreamableHTTPClientTransport(new URL(this.description.serverUrl), this.createStreamableHttpOptions(headers, authProvider));
+        return new StreamableHTTPClientTransport(new URL(description.serverUrl), this.createStreamableHttpOptions(headers, authProvider));
     }
 
     protected createStreamableHttpOptions(
@@ -441,13 +512,14 @@ export class MCPServer {
     }
 
     protected createSSETransport(headers: Record<string, string> | undefined, authProvider: MCPOAuthClientProvider | undefined): SSEClientTransport {
-        if (!isRemoteMCPServerDescription(this.description)) {
+        const description = this.getLaunchDescription();
+        if (!isRemoteMCPServerDescription(description)) {
             throw new Error('MCP SSE transport can only be created for remote servers.');
         }
         if (!headers && !authProvider) {
-            return new SSEClientTransport(new URL(this.description.serverUrl));
+            return new SSEClientTransport(new URL(description.serverUrl));
         }
-        return new SSEClientTransport(new URL(this.description.serverUrl), {
+        return new SSEClientTransport(new URL(description.serverUrl), {
             ...(headers && {
                 eventSourceInit: {
                     fetch: (url, init) =>
@@ -460,10 +532,11 @@ export class MCPServer {
     }
 
     protected async createOAuthClientProvider(interactive: boolean): Promise<MCPOAuthClientProvider> {
-        if (!isRemoteMCPServerDescription(this.description) || !this.description.oauth) {
+        const description = this.getLaunchDescription();
+        if (!isRemoteMCPServerDescription(description) || !description.oauth) {
             throw new Error(nls.localize('theia/ai/mcp/oauth/notEnabled', 'MCP OAuth is not enabled for this server.'));
         }
-        return this.oauthClientProviderFactory.create(this.description.name, this.description.serverUrl, this.description.oauth, { interactive });
+        return this.oauthClientProviderFactory.create(this.description.name, description.serverUrl, description.oauth, { interactive });
     }
 
     protected async connectTransport(authProvider: MCPOAuthClientProvider | undefined, headers?: Record<string, string>): Promise<void> {
@@ -482,7 +555,7 @@ export class MCPServer {
                         try {
                             await this.transport.terminateSession();
                         } catch (terminateError) {
-                            console.warn(`Failed to terminate previous Streamable HTTP session for MCP server "${this.description.name}"`, terminateError);
+                            console.warn(`Failed to terminate previous Streamable HTTP session for MCP server "${this.description.name}"`, this.printError(terminateError));
                         }
                     }
                     await this.client.close();
@@ -581,7 +654,7 @@ export class MCPServer {
         }
         // Cancel any in-flight OAuth flow first so the awaiting doStart unwinds before teardown; cancel() is idempotent, tolerating a concurrent reassignment.
         this.authProvider?.cancel();
-        if (isLocalMCPServerDescription(this.description)) {
+        if (isLocalMCPServerDescription(this.getLaunchDescription())) {
             console.log(`Stopping MCP server "${this.description.name}"`);
             await this.client.close();
             this.setStatus(MCPServerStatus.NotRunning);
@@ -592,7 +665,7 @@ export class MCPServer {
                 try {
                     await this.transport.terminateSession();
                 } catch (error) {
-                    console.warn(`Failed to terminate session for MCP server "${this.description.name}"`, error);
+                    console.warn(`Failed to terminate session for MCP server "${this.description.name}"`, this.printError(error));
                 }
             }
             await this.client.close();
