@@ -866,7 +866,7 @@ export class TerminalFrontendContribution implements FrontendApplicationContribu
     }
 
     protected toggleTerminal(): void {
-        const terminals = this.shell.getWidgets('bottom').filter(w => w instanceof TerminalWidget);
+        const terminals = this.shell.getWidgets('bottom').filter(w => w instanceof TerminalWidget && w.kind !== 'task');
 
         if (terminals.length === 0) {
             this.openTerminal();
