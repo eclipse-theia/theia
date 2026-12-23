@@ -154,6 +154,7 @@ export class CopilotSdkLanguageModel implements LanguageModel {
         public maxRetries: number,
         protected readonly clientProvider: () => Promise<CopilotClient>,
         protected readonly logger: ILogger,
+        protected readonly customInstructionsProvider?: () => Promise<string | undefined>
     ) { }
 
     async request(request: UserRequest, cancellationToken?: CancellationToken): Promise<LanguageModelResponse> {
@@ -163,6 +164,7 @@ export class CopilotSdkLanguageModel implements LanguageModel {
 
         const tools = this.createTools(request.tools ?? [], sink);
         this.logger.debug(`Copilot: request with ${tools.length} tools [${tools.map(tool => tool.name).join(', ')}]`);
+        const customInstructions = await this.customInstructionsProvider?.();
 
         const session = await client.createSession({
             model: this.model,
@@ -177,7 +179,10 @@ export class CopilotSdkLanguageModel implements LanguageModel {
             // would disable the declared tools as well.
             availableTools: ['custom:*'],
             // The declared tools are Theia's own and are already gated by its tool confirmation.
-            onPermissionRequest: approveTheiaTools
+            onPermissionRequest: approveTheiaTools,
+            // The custom instructions of the user, which the runtime does not discover on its own in
+            // `empty` mode. They are kept in a section of their own next to the prompt of the agent.
+            ...(customInstructions ? { organizationCustomInstructions: customInstructions } : {})
         });
 
         return { stream: this.streamResponse(client, session, prompt, attachments, sink, cancellationToken) };

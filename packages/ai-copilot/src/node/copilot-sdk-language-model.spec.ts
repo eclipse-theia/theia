@@ -21,8 +21,8 @@ import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { approveTheiaTools, CopilotSdkLanguageModel, CopilotStreamSink } from './copilot-sdk-language-model.js';
 
 class TestableCopilotSdkLanguageModel extends CopilotSdkLanguageModel {
-    constructor() {
-        super('copilot/test', 'test-model', { status: 'ready' }, 3, async () => ({} as CopilotClient), new MockLogger());
+    constructor(customInstructionsProvider?: () => Promise<string | undefined>) {
+        super('copilot/test', 'test-model', { status: 'ready' }, 3, async () => ({} as CopilotClient), new MockLogger(), customInstructionsProvider);
     }
 
     callCreateTools(tools: ToolRequest[], sink: CopilotStreamSink): Tool[] {
@@ -38,7 +38,7 @@ class TestableCopilotSdkLanguageModel extends CopilotSdkLanguageModel {
                 return { on: () => () => { }, send: async () => { }, abort: async () => { }, disconnect: async () => { } };
             }
         } as unknown as CopilotClient;
-        const model = new TestableCopilotSdkLanguageModel();
+        const model = new TestableCopilotSdkLanguageModel(this.customInstructionsProvider);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (model as any).clientProvider = async () => client;
         await model.request(request);
@@ -232,6 +232,19 @@ describe('CopilotSdkLanguageModel - session configuration', () => {
         const config = await model.captureSessionConfig(requestWith([]));
         expect(config.availableTools).to.deep.equal(['custom:*']);
         expect(config.tools).to.be.empty;
+    });
+
+    it('should pass the custom instructions of the user to the session', async () => {
+        const withInstructions = new TestableCopilotSdkLanguageModel(async () => '# My notes');
+        const config = await withInstructions.captureSessionConfig(requestWith([]));
+        expect(config.organizationCustomInstructions).to.equal('# My notes');
+    });
+
+    it('should not set custom instructions when the user has none', async () => {
+        const withoutInstructions = new TestableCopilotSdkLanguageModel(async () => undefined);
+        const config = await withoutInstructions.captureSessionConfig(requestWith([]));
+        expect(config).to.not.have.property('organizationCustomInstructions');
+        expect(await model.captureSessionConfig(requestWith([]))).to.not.have.property('organizationCustomInstructions');
     });
 });
 
