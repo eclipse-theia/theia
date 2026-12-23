@@ -133,7 +133,19 @@ export class DocumentsMainImpl implements DocumentsMain, Disposable {
                     forceMoveMarkers: edit.forceMoveMarkers
                 });
             }
-            e.model.textEditorModel.applyEdits(editOperations);
+            if (editOperations.length) {
+                const textModel = e.model.textEditorModel;
+                // Unlike `applyEdits`, `pushEditOperations` trims the indentation that Enter just added, so turn that off for these edits.
+                const { trimAutoWhitespace } = textModel.getOptions();
+                textModel.updateOptions({ trimAutoWhitespace: false });
+                try {
+                    textModel.pushStackElement();
+                    textModel.pushEditOperations([], editOperations, () => []);
+                    textModel.pushStackElement();
+                } finally {
+                    textModel.updateOptions({ trimAutoWhitespace });
+                }
+            }
         }));
         this.toDispose.push(modelService.onModelDirtyChanged(m => {
             this.proxy.$acceptDirtyStateChanged(m.textEditorModel.uri, m.dirty);

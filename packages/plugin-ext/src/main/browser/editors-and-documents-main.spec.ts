@@ -18,18 +18,22 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 let disableJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
-import { Emitter, URI } from '@theia/core';
+import { CancellationToken, Emitter, Event, URI } from '@theia/core';
+import { Listener, ListenerList } from '@theia/core/lib/common/listener';
 import { BaseWidget, Navigatable, Saveable, SaveableSource, Widget } from '@theia/core/lib/browser';
 import { SaveableService } from '@theia/core/lib/browser/saveable-service';
 import { EditorManager, EditorWidget } from '@theia/editor/lib/browser';
 import { EncodingRegistry } from '@theia/core/lib/browser/encoding-registry';
 import { NotebookCellEditorService, NotebookEditorWidgetService } from '@theia/notebook/lib/browser';
-import { MonacoEditorModel } from '@theia/monaco/lib/browser/monaco-editor-model';
+import * as monaco from '@theia/monaco-editor-core';
+import { MonacoEditorModel, WillSaveMonacoModelEvent } from '@theia/monaco/lib/browser/monaco-editor-model';
 import { MonacoTextModelService } from '@theia/monaco/lib/browser/monaco-text-model-service';
 import { MonacoWorkspace } from '@theia/monaco/lib/browser/monaco-workspace';
 import { interfaces } from '@theia/core/shared/inversify';
 import { URI as CodeURI } from '@theia/core/shared/vscode-uri';
 import { EditorsAndDocumentsMain } from './editors-and-documents-main.js';
+import { DocumentsMainImpl } from './documents-main.js';
+import type { NotebookDocumentsMainImpl } from './notebooks/notebook-documents-main.js';
 import { EditorModelService } from './text-editor-model-service.js';
 import { TabsMainImpl } from './tabs/tabs-main.js';
 import { RPCProtocol } from '../../common/rpc-protocol.js';
@@ -172,6 +176,43 @@ function createModel(uri: CodeURI, content: string): MonacoEditorModel {
     } as unknown as MonacoEditorModel;
 }
 
+interface SaveParticipantFixture {
+    readonly textModel: monaco.editor.ITextModel;
+    /** The edits that the save participant returns for the next save. */
+    readonly edits: monaco.editor.IIdentifiedSingleEditOperation[];
+    save(): Promise<unknown>;
+    dispose(): void;
+}
+
+/** Sets up a `DocumentsMainImpl` for a real text model. */
+function createSaveParticipantFixture(content: string): SaveParticipantFixture {
+    const textModel = monaco.editor.createModel(content);
+    const willSave = new ListenerList<WillSaveMonacoModelEvent, Promise<void>>();
+    const model = Object.assign(createModel(CodeURI.parse(textModel.uri.toString()), content), {
+        uri: textModel.uri.toString(), textEditorModel: textModel, onModelWillSaveModel: willSave.registration
+    });
+    const service = new EditorModelService(
+        { models: [model], onDidCreate: Event.None } as unknown as MonacoTextModelService,
+        { onDidCloseTextDocument: Event.None } as unknown as MonacoWorkspace
+    );
+    const edits: monaco.editor.IIdentifiedSingleEditOperation[] = [];
+    const proxy = { $acceptModelWillSave: async () => edits };
+    const main = new DocumentsMainImpl(
+        { onDocumentAdd: Event.None, onDocumentRemove: Event.None, dispose: () => { } } as unknown as EditorsAndDocumentsMain,
+        { onDidAddNotebookCellModel: Event.None } as unknown as NotebookDocumentsMainImpl,
+        service, { getProxy: () => proxy } as unknown as RPCProtocol,
+        undefined!, undefined!, undefined!, undefined!
+    );
+    return {
+        textModel, edits,
+        save: () => Listener.awaitAll({ model, token: CancellationToken.None }, willSave),
+        dispose: () => {
+            textModel.dispose();
+            main.dispose();
+        }
+    };
+}
+
 describe('EditorsAndDocumentsMain document synchronization', () => {
 
     before(() => {
@@ -183,6 +224,70 @@ describe('EditorsAndDocumentsMain document synchronization', () => {
     });
 
     const uri = CodeURI.parse('user-storage:/user/settings.json');
+
+    it('undoes save participant edits separately from the preceding user edit', async () => {
+        const original = 'line 1\nline 2\nline 3';
+        const edited = original + ' word';
+        const header = '<!-- x -->\n';
+        const { textModel, edits, save, dispose } = createSaveParticipantFixture(original);
+        try {
+            // A save without edits must not split the user's open undo group.
+            textModel.pushEditOperations([], [{ range: new monaco.Range(3, 7, 3, 7), text: ' wo' }], () => []);
+            await save();
+            textModel.pushEditOperations([], [{ range: new monaco.Range(3, 10, 3, 10), text: 'rd' }], () => []);
+            edits.push({ range: new monaco.Range(1, 1, 1, 1), text: header });
+            await save();
+            expect(textModel.getValue()).to.equal(header + edited);
+            await textModel.undo();
+            expect(textModel.getValue()).to.equal(edited);
+            await textModel.undo();
+            expect(textModel.getValue()).to.equal(original);
+            await textModel.redo();
+            expect(textModel.getValue()).to.equal(edited);
+            await textModel.redo();
+            expect(textModel.getValue()).to.equal(header + edited);
+        } finally {
+            dispose();
+        }
+    });
+
+    it('keeps the auto indentation when applying save participant edits', async () => {
+        const original = '    line 1\nline 2';
+        const indented = '    line 1\n    \nline 2';
+        const header = '<!-- x -->\n';
+        const { textModel, edits, save, dispose } = createSaveParticipantFixture(original);
+        try {
+            // Like Enter after an indented line: Monaco trims the new line's whitespace when it pushes the next edit.
+            const enter = { range: new monaco.Range(1, 11, 1, 11), text: '\n    ', isAutoWhitespaceEdit: true };
+            textModel.pushEditOperations([], [enter as monaco.editor.IIdentifiedSingleEditOperation], () => []);
+            edits.push({ range: new monaco.Range(1, 1, 1, 1), text: header });
+            await save();
+            expect(textModel.getValue()).to.equal(header + indented);
+            expect(textModel.getOptions().trimAutoWhitespace).to.equal(true);
+            await textModel.undo();
+            expect(textModel.getValue()).to.equal(indented);
+            await textModel.undo();
+            expect(textModel.getValue()).to.equal(original);
+        } finally {
+            dispose();
+        }
+    });
+
+    it('keeps the auto indentation of a line that a save participant edits', async () => {
+        const original = 'line 1\n    line 2';
+        const indented = 'line 1\n    line 2\n    ';
+        const { textModel, edits, save, dispose } = createSaveParticipantFixture(original);
+        try {
+            const enter = { range: new monaco.Range(2, 11, 2, 11), text: '\n    ', isAutoWhitespaceEdit: true };
+            textModel.pushEditOperations([], [enter as monaco.editor.IIdentifiedSingleEditOperation], () => []);
+            // A final newline, inserted at the end of the new last line.
+            edits.push({ range: new monaco.Range(3, 5, 3, 5), text: '\n' });
+            await save();
+            expect(textModel.getValue()).to.equal(indented + '\n');
+        } finally {
+            dispose();
+        }
+    });
 
     it('replaces a document whose model is disposed and immediately reopened', () => {
         const ext = new EditorsAndDocumentsExtImpl();
