@@ -44,8 +44,18 @@ import { AiConfigurationCategory } from '@theia/ai-core-ui/lib/browser/ai-config
 import { MCPConfigurationCommandContribution } from './mcp-configuration-command-contribution.js';
 import { MCPInstallUriConfiguration } from './mcp-install-uri-configuration.js';
 import { InstallMcpUriHandler } from './install-mcp-uri-handler.js';
+import { JsonSchemaContribution } from '@theia/core/lib/browser/json-schema-store';
+import { bindMcpJsonPreferences } from '../common/mcp-json-preferences.js';
+import { McpJsonSchemaContribution } from './mcp-json-schema-contribution.js';
+import { MCPServerConfigurationProvider, MCPServerConfigurationProviderImpl } from './mcp-server-configuration-provider.js';
 
 export default new ContainerModule(bind => {
+    bindMcpJsonPreferences(bind);
+    bind(McpJsonSchemaContribution).toSelf().inSingletonScope();
+    bind(JsonSchemaContribution).toService(McpJsonSchemaContribution);
+    bind(MCPServerConfigurationProviderImpl).toSelf().inSingletonScope();
+    bind(MCPServerConfigurationProvider).toService(MCPServerConfigurationProviderImpl);
+
     bind(McpFrontendApplicationContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(McpFrontendApplicationContribution);
     bind(WorkspaceRestrictionContribution).toService(McpFrontendApplicationContribution);

@@ -30,8 +30,11 @@ import 'reflect-metadata';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { Container } from '@theia/core/shared/inversify';
-import { MessageService, PreferenceService, ProgressMessage, ILogger } from '@theia/core';
+import { Emitter, MessageService, PreferenceChange, PreferenceService, PreferenceScope, ProgressMessage, ILogger, URI } from '@theia/core';
 import { McpFrontendApplicationContribution } from './mcp-frontend-application-contribution.js';
+import { MCPServerConfigurationProvider, MCPServerConfigurationProviderImpl } from './mcp-server-configuration-provider.js';
+import { mcpJsonPreferencesSchema, MCP_JSON_SECTION } from '../common/mcp-json-preferences.js';
+import { MCP_SERVERS_PREF } from '../common/mcp-preferences.js';
 import {
     MCPFrontendNotificationService, MCPFrontendService, MCPOAuthFrontendDelegate, MCPServerDescription, MCPServerManager, MCPServersPreference, MCPServerStatus
 } from '../common/index.js';
@@ -149,6 +152,7 @@ describe('McpFrontendApplicationContribution', () => {
         };
 
         container.bind(McpFrontendApplicationContribution).toSelf().inSingletonScope();
+        container.bind(MCPServerConfigurationProvider).to(MCPServerConfigurationProviderImpl).inSingletonScope();
         container.bind(PreferenceService).toConstantValue(mockPreferenceService as unknown as PreferenceService);
         container.bind(MCPServerManager).toConstantValue(mockManager as unknown as MCPServerManager);
         container.bind(MCPFrontendService).toConstantValue(mockFrontendMCPService as unknown as MCPFrontendService);
@@ -709,6 +713,283 @@ describe('McpFrontendApplicationContribution convertToMap', () => {
         });
 
         expect(result.get('plugin-server')?.registryMetadata).to.deep.equal({ pluginId: 'io.github.acme/devtools', version: '1.0.0' });
+    });
+});
+
+describe('McpFrontendApplicationContribution with mcp.json', () => {
+    before(() => disableJSDOM = enableJSDOM());
+    after(() => disableJSDOM());
+
+    const FOLDER = 'file:///workspace';
+    const FILE = `${FOLDER}/.vscode/mcp.json`;
+
+    /** Holds the preference and the content of the file as the preference providers report them: without the file while the workspace is untrusted. */
+    class TestPreferences {
+        protected readonly onPreferenceChangedEmitter = new Emitter<PreferenceChange>();
+        readonly onPreferenceChanged = this.onPreferenceChangedEmitter.event;
+        readonly set = sinon.stub().rejects(new Error('must not write'));
+        readonly updateValue = this.set;
+
+        constructor(protected preferenceServers: object, protected file: unknown) { }
+
+        get(name: string, options: unknown): unknown {
+            return name === MCP_SERVERS_PREF ? this.preferenceServers : options;
+        }
+        inspectInScope(name: string, scope: PreferenceScope, resource: string): unknown {
+            return name === MCP_JSON_SECTION && scope === PreferenceScope.Folder && resource === FOLDER ? this.file : undefined;
+        }
+        getConfigUri(): URI {
+            return new URI(FILE);
+        }
+        changePreference(servers: object): void {
+            this.preferenceServers = servers;
+            this.fire(MCP_SERVERS_PREF);
+        }
+        changeFile(content: unknown): void {
+            this.file = content;
+            this.fire(MCP_JSON_SECTION);
+        }
+        protected fire(preferenceName: string): void {
+            this.onPreferenceChangedEmitter.fire({ preferenceName } as PreferenceChange);
+        }
+    }
+
+    interface Setup {
+        preferences: TestPreferences;
+        provider: MCPServerConfigurationProvider;
+        /** The servers that the manager knows, by name. */
+        servers: Map<string, MCPServerDescription>;
+        started: string[];
+        warnings: string[];
+    }
+
+    const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve));
+
+    async function start(options: { preference?: object, file?: unknown, onStart?: (name: string) => Promise<void> }): Promise<Setup> {
+        const preferences = new TestPreferences(options.preference ?? {}, options.file);
+        const servers = new Map<string, MCPServerDescription>();
+        const started: string[] = [];
+        const warnings: string[] = [];
+        const logger = new MockLogger();
+        logger.warn = async message => { warnings.push(String(message)); };
+
+        const container = new Container();
+        container.bind(McpFrontendApplicationContribution).toSelf().inSingletonScope();
+        container.bind(MCPServerConfigurationProvider).to(MCPServerConfigurationProviderImpl).inSingletonScope();
+        container.bind(PreferenceService).toConstantValue(preferences as unknown as PreferenceService);
+        container.bind(ILogger).toConstantValue(logger);
+        container.bind<Partial<MCPServerManager>>(MCPServerManager).toConstantValue({
+            addOrUpdateServer: async description => { servers.set(description.name, description); },
+            removeServer: async name => { servers.delete(name); },
+            setWorkspaceRoots: () => { }
+        });
+        container.bind<Partial<MCPFrontendService>>(MCPFrontendService).toConstantValue({
+            getStartedServers: async () => [...started],
+            startServer: async name => {
+                started.push(name);
+                await options.onStart?.(name);
+            }
+        });
+        container.bind(WorkspaceTrustService).toConstantValue({
+            getWorkspaceTrust: async () => true,
+            onDidChangeWorkspaceTrust: () => ({ dispose: () => { } }),
+            refreshRestrictedModeIndicator: () => { }
+        } as unknown as WorkspaceTrustService);
+        container.bind(WorkspaceService).toConstantValue({
+            tryGetRoots: () => [{ resource: new URI(FOLDER) }],
+            onWorkspaceChanged: () => ({ dispose: () => { } })
+        } as unknown as WorkspaceService);
+        container.bind<Pick<AiConfigurationService, 'ready'>>(AiConfigurationService).toConstantValue({ ready: Promise.resolve() });
+        container.bind(MessageService).toConstantValue({ warn: async () => undefined } as unknown as MessageService);
+        container.bind(MCPOAuthFrontendDelegate).toConstantValue({ getCallbackUrl: async () => '' } as unknown as MCPOAuthFrontendDelegate);
+        container.bind(MCPFrontendNotificationService).toConstantValue({
+            onDidUpdateMCPServers: () => ({ dispose: () => { } }),
+            didUpdateMCPServers: () => { }
+        });
+
+        container.get(McpFrontendApplicationContribution).onStart();
+        await settle();
+        return { preferences, provider: container.get(MCPServerConfigurationProvider), servers, started, warnings };
+    }
+
+    it('maps local and remote servers', async () => {
+        const { servers, warnings } = await start({
+            file: {
+                servers: {
+                    local: { type: 'stdio', command: 'node', args: ['server.js'], env: { TOKEN: 'abc', PORT: 3000 }, cwd: '/tmp' },
+                    http: { type: 'http', url: 'https://example.com/mcp', headers: { 'X-Key': 'abc' } },
+                    sse: { type: 'sse', url: 'https://example.com/sse' },
+                    'local-without-type': { command: 'npx' },
+                    'remote-without-type': { url: 'https://example.com/mcp' }
+                }
+            }
+        });
+
+        expect(Array.from(servers.values())).to.deep.equal([
+            { name: 'local', command: 'node', args: ['server.js'], env: { TOKEN: 'abc', PORT: '3000' }, cwd: '/tmp', autostart: false },
+            { name: 'http', serverUrl: 'https://example.com/mcp', headers: { 'X-Key': 'abc' }, autostart: false },
+            { name: 'sse', serverUrl: 'https://example.com/sse', autostart: false },
+            { name: 'local-without-type', command: 'npx', autostart: false },
+            { name: 'remote-without-type', serverUrl: 'https://example.com/mcp', autostart: false }
+        ]);
+        expect(warnings).to.deep.equal([]);
+    });
+
+    it('replaces a preference server of the same name as a whole', async () => {
+        const { servers } = await start({
+            preference: {
+                shared: { command: 'old', args: ['--old'], env: { OLD: '1' }, deferLoading: true },
+                other: { command: 'other' }
+            },
+            file: { servers: { shared: { command: 'new' } } }
+        });
+
+        expect(servers.get('shared')).to.deep.equal({ name: 'shared', command: 'new', autostart: false });
+        expect(servers.get('other')).to.deep.equal({ name: 'other', command: 'other', autostart: true });
+    });
+
+    it('reports the origin of each server', async () => {
+        const { provider } = await start({
+            preference: { fromPreference: { command: 'node' } },
+            file: { servers: { fromFile: { command: 'node' } } }
+        });
+
+        expect(provider.getServers().get('fromPreference')?.origin).to.deep.equal({ kind: 'preference' });
+        const origin = provider.getServers().get('fromFile')?.origin;
+        expect(origin?.kind === 'file' && [origin.uri.toString(), origin.workspaceFolder?.toString()]).to.deep.equal([FILE, FOLDER]);
+    });
+
+    it('autostarts a server from the file only if it sets autostart', async () => {
+        const { started } = await start({
+            preference: { preference: { command: 'node' } },
+            file: { servers: { manual: { command: 'node' }, automatic: { command: 'node', autostart: true } } }
+        });
+
+        expect(started).to.deep.equal(['preference', 'automatic']);
+    });
+
+    const invalidEntries: Record<string, unknown> = {
+        'is not an object': 'node',
+        'has neither a command nor a url': { args: ['server.js'] },
+        'has an unknown type': { type: 'pipe', command: 'node' },
+        'has a type that needs a command': { type: 'stdio', url: 'https://example.com' },
+        'has a type that needs a url': { type: 'http', command: 'node' },
+        'has a command that is not a string': { command: 1 },
+        'has args that are not strings': { command: 'node', args: [1] },
+        'has env that is not an object': { command: 'node', env: ['A=B'] },
+        'has a cwd that is not a string': { command: 'node', cwd: 1 },
+        'has headers that are not strings': { url: 'https://example.com', headers: { 'X-Key': 1 } },
+        'has an autostart that is not a boolean': { command: 'node', autostart: 'yes' }
+    };
+    for (const [problem, entry] of Object.entries(invalidEntries)) {
+        it(`skips an entry that ${problem} with a warning and keeps the others`, async () => {
+            const { servers, warnings } = await start({ file: { servers: { broken: entry, valid: { command: 'node' } } } });
+
+            expect(Array.from(servers.keys())).to.deep.equal(['valid']);
+            expect(warnings).to.have.length(1);
+            expect(warnings[0]).to.contain('"broken"').and.to.contain(FILE);
+        });
+    }
+
+    it('keeps the preference server when the entry of the same name is invalid', async () => {
+        const { servers } = await start({ preference: { shared: { command: 'old' } }, file: { servers: { shared: {} } } });
+
+        expect(servers.get('shared')).to.deep.include({ command: 'old' });
+    });
+
+    it('ignores a file without a servers object', async () => {
+        for (const file of [{}, { servers: ['node'] }, { mcpServers: { a: { command: 'node' } } }]) {
+            const { servers } = await start({ file });
+            expect(servers.size).to.equal(0);
+        }
+    });
+
+    it('ignores unsupported fields with a warning that does not contain their values', async () => {
+        const { servers, warnings } = await start({
+            file: {
+                servers: {
+                    local: { command: 'node', envFile: 'secret.env', headers: { 'X-Key': 'secret' } },
+                    remote: { url: 'https://example.com', oauth: { clientId: 'secret' } }
+                }
+            }
+        });
+
+        expect(servers.get('local')).to.deep.equal({ name: 'local', command: 'node', autostart: false });
+        expect(servers.get('remote')).to.deep.equal({ name: 'remote', serverUrl: 'https://example.com', autostart: false });
+        expect(warnings).to.have.length(2);
+        expect(warnings[0]).to.contain('"envFile", "headers"');
+        expect(warnings[1]).to.contain('"oauth"');
+        expect(warnings.join()).to.not.contain('secret');
+    });
+
+    it('adds, updates and removes servers when the file changes', async () => {
+        const { preferences, servers } = await start({ file: { servers: { first: { command: 'a' } } } });
+
+        preferences.changeFile({ servers: { first: { command: 'b' }, second: { command: 'c' } } });
+        await settle();
+        expect(servers.get('first')).to.deep.include({ command: 'b' });
+        expect(servers.get('second')).to.deep.include({ command: 'c' });
+
+        preferences.changeFile({ servers: { second: { command: 'c' } } });
+        await settle();
+        expect(Array.from(servers.keys())).to.deep.equal(['second']);
+
+        preferences.changeFile(undefined);
+        await settle();
+        expect(servers.size).to.equal(0);
+        expect(preferences.set.called).to.be.false;
+    });
+
+    it('brings back the preference server when the entry of the same name is removed', async () => {
+        const { preferences, servers } = await start({
+            preference: { shared: { command: 'old', args: ['--old'] } },
+            file: { servers: { shared: { command: 'new' } } }
+        });
+
+        preferences.changeFile({ servers: {} });
+        await settle();
+
+        expect(servers.get('shared')).to.deep.equal({ name: 'shared', command: 'old', args: ['--old'], autostart: true });
+    });
+
+    it('keeps the server from the file when the preference changes', async () => {
+        const { preferences, servers } = await start({ file: { servers: { shared: { command: 'new' } } } });
+
+        preferences.changePreference({ shared: { command: 'old' }, added: { command: 'added' } });
+        await settle();
+
+        expect(servers.get('shared')).to.deep.include({ command: 'new' });
+        expect(servers.get('added')).to.deep.include({ command: 'added' });
+    });
+
+    it('applies the file once its content becomes available, as when the workspace is trusted', async () => {
+        const { preferences, servers, started } = await start({ file: undefined });
+        expect(servers.size).to.equal(0);
+
+        preferences.changeFile({ servers: { manual: { command: 'node' }, automatic: { command: 'node', autostart: true } } });
+        await settle();
+
+        expect(Array.from(servers.keys())).to.deep.equal(['manual', 'automatic']);
+        expect(started).to.deep.equal(['automatic']);
+    });
+
+    it('applies a change that arrives while servers are still autostarting', async () => {
+        const starting = new Deferred<void>();
+        const { preferences, servers } = await start({
+            preference: { slow: { command: 'node' } },
+            onStart: () => starting.promise
+        });
+
+        preferences.changeFile({ servers: { late: { command: 'node' } } });
+        starting.resolve();
+        await settle();
+
+        expect(servers.has('late')).to.be.true;
+    });
+
+    it('declares the section as restricted and folder-scoped, so that an untrusted workspace cannot provide servers', () => {
+        expect(mcpJsonPreferencesSchema.scope).to.equal(PreferenceScope.Folder);
+        expect(mcpJsonPreferencesSchema.properties[MCP_JSON_SECTION].restricted).to.be.true;
     });
 });
 

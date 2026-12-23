@@ -17,7 +17,7 @@
 import { FrontendApplicationContribution } from '@theia/core/lib/browser';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { isRemoteMCPServerDescription, MCPOAuthFrontendDelegate, MCPServerDescription, MCPServerManager, MCPServerStatus } from '../common/index.js';
-import { MCP_SERVERS_PREF, MCP_USE_WORKSPACE_AS_ROOT_PREF } from '../common/mcp-preferences.js';
+import { MCP_USE_WORKSPACE_AS_ROOT_PREF } from '../common/mcp-preferences.js';
 import { MCPFrontendNotificationService, MCPFrontendService } from '../common/mcp-server-manager.js';
 import { JSONObject } from '@theia/core/shared/@lumino/coreutils';
 import { MessageService, PreferenceService, PreferenceUtils, Progress, ILogger } from '@theia/core';
@@ -29,13 +29,17 @@ import {
     WorkspaceRestriction
 } from '@theia/workspace/lib/browser/workspace-trust-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
-import { filterValidValues, MCPServersPreference } from '../common/mcp-server-preference-validator.js';
+import { MCPServersPreference } from '../common/mcp-server-preference-validator.js';
+import { MCPServerConfigurationProvider } from './mcp-server-configuration-provider.js';
 
 @injectable()
 export class McpFrontendApplicationContribution implements FrontendApplicationContribution, WorkspaceRestrictionContribution {
 
     @inject(PreferenceService)
     protected preferenceService: PreferenceService;
+
+    @inject(MCPServerConfigurationProvider)
+    protected serverConfigurationProvider: MCPServerConfigurationProvider;
 
     @inject(MCPServerManager)
     protected manager: MCPServerManager;
@@ -84,25 +88,12 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
         });
 
         this.aiConfigurationService.ready.then(async () => {
-            const servers = filterValidValues(this.preferenceService.get(
-                MCP_SERVERS_PREF,
-                { fallback: {} }
-            ));
-            this.prevServers = this.convertToMap(servers);
-            await this.syncServers(this.prevServers);
-
-            // Set up workspace roots tracking
-            await this.updateWorkspaceRoots(false);
-            this.workspaceService.onWorkspaceChanged(async () => {
-                await this.updateWorkspaceRoots(false);
-            });
-
-            await this.autoStartServers(this.prevServers);
+            // Autostart can take long. A change that arrives in the meantime waits in the queue instead of being lost.
+            this.serverChangeQueue = this.initializeServers().catch(error => this.logger.error('Failed to initialize the MCP servers', error));
+            this.serverConfigurationProvider.onDidChange(() => this.enqueueServerChanges(this.getConfiguredServers()));
+            await this.serverChangeQueue;
 
             this.preferenceService.onPreferenceChanged(async event => {
-                if (event.preferenceName === MCP_SERVERS_PREF) {
-                    this.enqueueServerChanges(filterValidValues(this.preferenceService.get(MCP_SERVERS_PREF, { fallback: {} })));
-                }
                 if (event.preferenceName === MCP_USE_WORKSPACE_AS_ROOT_PREF) {
                     await this.updateWorkspaceRoots(true);
                 }
@@ -120,6 +111,23 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
                 }
             });
         });
+    }
+
+    protected async initializeServers(): Promise<void> {
+        this.prevServers = this.convertToMap(this.getConfiguredServers());
+        await this.syncServers(this.prevServers);
+
+        // Set up workspace roots tracking
+        await this.updateWorkspaceRoots(false);
+        this.workspaceService.onWorkspaceChanged(async () => {
+            await this.updateWorkspaceRoots(false);
+        });
+
+        await this.autoStartServers(this.prevServers);
+    }
+
+    protected getConfiguredServers(): MCPServersPreference {
+        return Object.fromEntries(Array.from(this.serverConfigurationProvider.getServers(), ([name, { value }]) => [name, value]));
     }
 
     protected async updateWorkspaceRoots(restart: boolean): Promise<void> {
@@ -290,9 +298,9 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
             .then(() => this.handleServerChanges(newServers))
             .catch(error => {
                 // Catch here (instead of propagating) so a single failed change does not poison the queue.
-                this.logger.error('Failed to handle MCP server preference changes', error);
+                this.logger.error('Failed to handle MCP server configuration changes', error);
                 this.messageService.warn(nls.localize('theia/ai/mcp/warn/serverPreferenceChangeFailed',
-                    'Failed to apply MCP server preference changes: {0}', error instanceof Error ? error.message : String(error)));
+                    'Failed to apply MCP server configuration changes: {0}', error instanceof Error ? error.message : String(error)));
             });
     }
 

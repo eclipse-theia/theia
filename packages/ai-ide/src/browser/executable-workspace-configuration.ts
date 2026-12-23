@@ -21,8 +21,8 @@ import { WorkspaceFileService } from '@theia/workspace/lib/common/workspace-file
 
 /**
  * Recognizes workspace configuration files whose agent-written changes wait for the user's review: `tasks.json`,
- * `launch.json` and `settings.json` in a configuration folder (`.theia`, `.vscode`), and workspace files. They can
- * define tasks and launch configurations, and `settings.json` and workspace files can also change settings such as
+ * `launch.json`, `mcp.json` and `settings.json` in a configuration folder (`.theia`, `.vscode`), and workspace files.
+ * They can define tasks, launch configurations and MCP servers that start automatically, and `settings.json` and workspace files can also change settings such as
  * tool confirmation.
  *
  * This is defense in depth, not a complete list: `runTask` also runs tasks that extensions provide from other files,
@@ -58,7 +58,7 @@ export class ExecutableWorkspaceConfiguration {
 
     /** Configuration names, i.e. file names without the `.json` extension, whose content can define commands to run. */
     protected getConfigurationNames(): string[] {
-        return ['tasks', 'launch', this.preferenceConfigurations.getConfigName()];
+        return ['tasks', 'launch', 'mcp', this.preferenceConfigurations.getConfigName()];
     }
 
     protected includesIgnoringCase(candidates: string[], value: string): boolean {
