@@ -201,6 +201,16 @@
   color: var(--theia-debugConsoleInputIcon-foreground, inherit);
 }
 
+#debug-console
+  .theia-Tree:focus-within
+  .theia-TreeNode.theia-mod-selected
+  .theia-debug-console-expression::before {
+  color: var(
+    --theia-list-activeSelectionForeground,
+    var(--theia-debugConsoleInputIcon-foreground, inherit)
+  );
+}
+
 .theia-debug-console-variable {
   display: flex;
   white-space: nowrap;
