@@ -22,6 +22,7 @@ import { TabBar, Widget } from '../../../shared/@lumino/widgets/index.cjs';
 import * as sinon from 'sinon';
 import { DisposableCollection } from '../../common/disposable.js';
 import { ApplicationShell } from './application-shell.js';
+import { WidgetAreaResolverImpl } from '../perspective-service.js';
 disableJSDOM();
 
 describe('ApplicationShell', () => {
@@ -91,5 +92,144 @@ describe('ApplicationShell', () => {
         expect(clearTimeout.firstCall.args[0]).to.equal(request);
         firstWidget.dispose();
         secondWidget.dispose();
+    });
+
+    describe('main area sections', () => {
+        const sections: ApplicationShell.MainAreaSection[] = [
+            { id: 'chat', factories: ['chat-factory'] },
+            { id: 'editors', default: true },
+            { id: 'preview', matches: widget => widget.id.startsWith('preview') }
+        ];
+        let widgetAreaResolver: WidgetAreaResolverImpl;
+        let focusNumbers: Map<Widget, number>;
+        let tabBars: TabBar<Widget>[];
+        let mainPanel: { tabBars: () => TabBar<Widget>[], currentTabBar: TabBar<Widget> | undefined };
+        let shell: ApplicationShell;
+
+        const createWidget = (id: string): Widget => {
+            const widget = new Widget();
+            widget.id = id;
+            return widget;
+        };
+
+        const addStack = (...widgets: Widget[]): TabBar<Widget> => {
+            const tabBar = new TabBar<Widget>();
+            widgets.forEach(widget => tabBar.addTab(widget.title));
+            tabBars.push(tabBar);
+            return tabBar;
+        };
+
+        beforeEach(() => {
+            widgetAreaResolver = new WidgetAreaResolverImpl();
+            Object.assign(widgetAreaResolver, {
+                widgetManager: { getDescription: (widget: Widget) => widget.id === 'chat' ? { factoryId: 'chat-factory' } : undefined }
+            });
+            widgetAreaResolver.setMainAreaSections(sections);
+            focusNumbers = new Map();
+            tabBars = [];
+            mainPanel = { tabBars: () => tabBars, currentTabBar: undefined };
+            shell = Object.create(ApplicationShell.prototype) as ApplicationShell;
+            Object.assign(shell, {
+                mainPanel,
+                widgetAreaResolver,
+                tracker: { focusNumber: (widget: Widget) => focusNumbers.get(widget) ?? -1 },
+                getAreaFor: () => 'main'
+            });
+        });
+
+        it('adds a widget to the current stack if it belongs to the same section', () => {
+            const editor = createWidget('editor');
+            mainPanel.currentTabBar = addStack(editor);
+
+            const { addOptions } = shell.getInsertionOptions({ area: 'main' }, createWidget('other-editor'));
+
+            expect(addOptions.ref).to.equal(editor);
+            expect(addOptions.mode).to.be.undefined;
+        });
+
+        it('adds a widget to a stack of its section if the current stack belongs to another section', () => {
+            const editor = createWidget('editor');
+            mainPanel.currentTabBar = addStack(createWidget('chat'));
+            addStack(editor);
+
+            const { addOptions } = shell.getInsertionOptions({ area: 'main' }, createWidget('other-editor'));
+
+            expect(addOptions.ref).to.equal(editor);
+            expect(addOptions.mode).to.be.undefined;
+        });
+
+        it('adds a widget to the most recently focused stack of its section if the current stack belongs to another section', () => {
+            const firstEditor = createWidget('first-editor');
+            const secondEditor = createWidget('second-editor');
+            mainPanel.currentTabBar = addStack(createWidget('chat'));
+            addStack(firstEditor);
+            addStack(secondEditor);
+            focusNumbers.set(firstEditor, 1);
+            focusNumbers.set(secondEditor, 2);
+
+            const { addOptions } = shell.getInsertionOptions({ area: 'main' }, createWidget('other-editor'));
+
+            expect(addOptions.ref).to.equal(secondEditor);
+        });
+
+        it('splits right of the closest section on the left if the section has no stack yet', () => {
+            const editor = createWidget('editor');
+            addStack(createWidget('chat'));
+            mainPanel.currentTabBar = addStack(editor);
+
+            const { addOptions } = shell.getInsertionOptions({ area: 'main' }, createWidget('preview'));
+
+            expect(addOptions.ref).to.equal(editor);
+            expect(addOptions.mode).to.equal('split-right');
+        });
+
+        it('splits left of the closest section on the right if there is no section on the left', () => {
+            const editor = createWidget('editor');
+            addStack(createWidget('preview'));
+            mainPanel.currentTabBar = addStack(editor);
+
+            const { addOptions } = shell.getInsertionOptions({ area: 'main' }, createWidget('chat'));
+
+            expect(addOptions.ref).to.equal(editor);
+            expect(addOptions.mode).to.equal('split-left');
+        });
+
+        it('uses the default section for widgets that are not known yet', () => {
+            const chat = createWidget('chat');
+            mainPanel.currentTabBar = addStack(chat);
+
+            const { addOptions } = shell.getInsertionOptions({ area: 'main' });
+
+            expect(addOptions.ref).to.equal(chat);
+            expect(addOptions.mode).to.equal('split-right');
+        });
+
+        it('adds a widget without a reference if the main area is empty', () => {
+            const { addOptions } = shell.getInsertionOptions({ area: 'main' }, createWidget('editor'));
+
+            expect(addOptions.ref).to.be.undefined;
+            expect(addOptions.mode).to.be.undefined;
+        });
+
+        it('keeps an explicit reference', () => {
+            const chat = createWidget('chat');
+            mainPanel.currentTabBar = addStack(chat);
+
+            const { addOptions } = shell.getInsertionOptions({ area: 'main', ref: chat }, createWidget('editor'));
+
+            expect(addOptions.ref).to.equal(chat);
+            expect(addOptions.mode).to.be.undefined;
+        });
+
+        it('adds a widget to the current stack if there are no sections', () => {
+            const chat = createWidget('chat');
+            mainPanel.currentTabBar = addStack(chat);
+            widgetAreaResolver.setMainAreaSections(undefined);
+
+            const { addOptions } = shell.getInsertionOptions({ area: 'main' }, createWidget('editor'));
+
+            expect(addOptions.ref).to.equal(chat);
+            expect(addOptions.mode).to.be.undefined;
+        });
     });
 });

@@ -61,6 +61,9 @@ describe('PerspectiveService', () => {
         setLayoutDataStub = sinon.stub().resolves();
         collapsePanelStub = sinon.stub().resolves();
         widgetAreaResolver = new WidgetAreaResolverImpl();
+        (widgetAreaResolver as unknown as Record<string, unknown>)['widgetManager'] = {
+            getDescription: (widget: Widget) => widget.id === 'chat-view' ? { factoryId: 'chat-factory' } : undefined
+        };
         getWidgetsStub = sinon.stub().returns([]);
         mockLogger = { debug: sinon.stub(), warn: sinon.stub() };
 
@@ -497,6 +500,32 @@ describe('PerspectiveService', () => {
         expect(service.getActivePerspective()?.id).to.equal('ai-first');
         expect(setLayoutDataStub.calledOnce).to.be.true;
         expect(setLayoutDataStub.calledWith(aiLayout)).to.be.true;
+    });
+
+    it('should hand the main area sections of the perspective to the resolver when switching', async () => {
+        const mainAreaSections = [{ id: 'chat', factories: ['chat-factory'] }, { id: 'editors', default: true }];
+        service.registerPerspective({ id: 'sections', label: 'Sections', viewPlacements: new Map(), mainAreaSections });
+        service.registerPerspective({ id: 'no-sections', label: 'No Sections', viewPlacements: new Map() });
+        const chat = new Widget();
+        chat.id = 'chat-view';
+
+        await service.switchPerspective('sections');
+        expect(widgetAreaResolver.resolveMainAreaSection(chat)).to.equal(0);
+        expect(widgetAreaResolver.resolveMainAreaSection(undefined)).to.equal(1);
+
+        await service.switchPerspective('no-sections');
+        expect(widgetAreaResolver.resolveMainAreaSection(chat)).to.be.undefined;
+        chat.dispose();
+    });
+
+    it('should hand the view placements and main area sections of the restored perspective to the resolver', () => {
+        const mainAreaSections = [{ id: 'editors', default: true }];
+        service.registerPerspective({ id: 'sections', label: 'Sections', viewPlacements: new Map([['explorer', 'right']]), mainAreaSections });
+
+        service.onLayoutRestored('sections');
+
+        expect(widgetAreaResolver.resolveArea('explorer', 'left')).to.equal('right');
+        expect(widgetAreaResolver.resolveMainAreaSection(undefined)).to.equal(0);
     });
 
     // --- Chrome control options tests ---
