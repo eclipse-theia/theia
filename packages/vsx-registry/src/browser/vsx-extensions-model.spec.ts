@@ -121,7 +121,6 @@ describe('VSXExtensionsModel: README resolution', () => {
     });
 });
 
-
 describe('VSX extension deprecation status', () => {
     let extension: VSXExtension;
 
