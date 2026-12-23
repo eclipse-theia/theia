@@ -20,7 +20,7 @@ import { ApplicationInfo, ApplicationServer, ExtensionInfo } from '../common/app
 import { EnvVariable, EnvVariablesServer } from './../common/env-variables/index.js';
 import { bindMessageService } from '../browser/frontend-application-bindings.js';
 import { KeyStoreService } from '../common/key-store.js';
-import { InMemoryKeyStoreService } from './in-memory-key-store-service.js';
+import { InMemoryKeyStoreService } from '../common/in-memory-key-store-service.js';
 import { QuickPickService } from '../common/quick-pick-service.js';
 import { QuickPickServiceImpl } from '../browser/quick-input/index.js';
 import { BackendRequestService, RequestService } from '@theia/request';

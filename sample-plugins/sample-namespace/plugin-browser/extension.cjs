@@ -25,7 +25,7 @@ function activate(context) {
     console.log('[plugin-browser] activated in browser worker!');
     context.subscriptions.push(
         vscode.commands.registerCommand('plugin-browser.hello', () => {
-            vscode.window.showInformationMessage('Hello from a browser-only extension!');
+            vscode.window.showInformationMessage(`Hello from a browser-only extension! VS Code API version: ${vscode.version}`);
         }),
         vscode.commands.registerCommand('plugin-browser.secret', async () => {
             const stored = new Date().toISOString();
