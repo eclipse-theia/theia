@@ -48,6 +48,10 @@ describe('WebviewWidget', () => {
         }));
         report('another-webview');
         report('preview');
+        // hiding the webview removes its iframe, so the worker is registered again when it is shown
+        (widget as unknown as { forceHide(): void }).forceHide();
+        (widget as unknown as { doShow(): void }).doShow();
+        report('preview');
 
         expect(errors).to.deep.equal(['Error loading webview: SecurityError: untrusted']);
         widget.dispose();

@@ -204,6 +204,8 @@ export class WebviewWidget extends BaseWidget implements StatefulWidget, Extract
 
     protected readonly toHide = new DisposableCollection();
     protected hideTimeout: any | number | undefined;
+    /** The last reported service worker error. The iframe is recreated whenever a hidden webview is shown again. */
+    protected lastServiceWorkerError: string | undefined;
 
     isExtractable: boolean = true;
     secondaryWindow: Window | undefined = undefined;
@@ -356,6 +358,10 @@ export class WebviewWidget extends BaseWidget implements StatefulWidget, Extract
         }));
 
         this.toHide.push(this.on(WebviewMessageChannels.serviceWorkerError, (error: string) => {
+            if (this.lastServiceWorkerError === error) {
+                return;
+            }
+            this.lastServiceWorkerError = error;
             this.messageService.error(nls.localizeByDefault('Error loading webview: {0}', error));
         }));
 
