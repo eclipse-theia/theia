@@ -24,6 +24,7 @@ import { expect } from 'chai';
 import { interfaces } from '@theia/core/shared/inversify';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { Emitter } from '@theia/core/lib/common/event';
+import { URI as Uri } from '@theia/core/shared/vscode-uri';
 import { BreakpointManager, BreakpointsChangeEvent } from '@theia/debug/lib/browser/breakpoint/breakpoint-manager';
 import { FunctionBreakpoint } from '@theia/debug/lib/browser/breakpoint/breakpoint-marker';
 import { DebugSessionManager } from '@theia/debug/lib/browser/debug-session-manager';
@@ -54,6 +55,7 @@ describe('DebugMainImpl', () => {
         const breakpointManager = {
             getBreakpoints: () => [],
             getFunctionBreakpoints: () => [],
+            getBreakpointById: (id: string) => addedFunctionBreakpoints.find(breakpoint => breakpoint.id === id),
             addFunctionBreakpoint: (breakpoint: FunctionBreakpoint) => addedFunctionBreakpoints.push(breakpoint),
             onDidChangeBreakpoints: () => Disposable.NULL,
             onDidChangeFunctionBreakpoints: onDidChangeFunctionBreakpoints.event
@@ -80,5 +82,62 @@ describe('DebugMainImpl', () => {
         onDidChangeFunctionBreakpoints.fire({ uri: BreakpointManager.FUNCTION_URI, added: [{ origin: functionBreakpoint }], removed: [], changed: [] });
 
         expect(reportedBreakpoints).to.deep.equal([functionBreakpointDto]);
+    });
+
+    describe('adding breakpoints of an extension', () => {
+
+        let breakpointManager: BreakpointManager;
+        let removedIds: string[][];
+        let debugMainWithManager: DebugMainImpl;
+
+        beforeEach(() => {
+            breakpointManager = new BreakpointManager();
+            removedIds = [];
+            const sessionManager = new Proxy({}, { get: () => () => Disposable.NULL });
+            const container = {
+                get: (id: unknown) => id === BreakpointManager ? breakpointManager : id === DebugSessionManager ? sessionManager : {}
+            } as unknown as interfaces.Container;
+            const proxy = {
+                $breakpointsDidChange: (_added: Breakpoint[], removed: string[]) => {
+                    if (removed.length) {
+                        removedIds.push(removed);
+                    }
+                }
+            };
+            debugMainWithManager = new DebugMainImpl({ getProxy: () => proxy } as unknown as RPCProtocol, {} as ConnectionImpl, container);
+        });
+
+        afterEach(() => debugMainWithManager.dispose());
+
+        /** @param line the zero-based line */
+        function sourceBreakpoint(id: string, line: number, condition?: string): Breakpoint {
+            const range = { startLineNumber: line, startColumn: 0, endLineNumber: line, endColumn: 0 };
+            return { id, enabled: true, condition, location: { uri: Uri.parse('file:///test.js'), range } };
+        }
+
+        it('should report a source breakpoint at an occupied position as removed', async () => {
+            await debugMainWithManager.$addBreakpoints([sourceBreakpoint('existing', 4)]);
+            await debugMainWithManager.$addBreakpoints([sourceBreakpoint('duplicate', 4, 'x > 1'), sourceBreakpoint('other', 5)]);
+
+            expect(breakpointManager.getBreakpoints().map(({ id }) => id)).to.deep.equal(['existing', 'other']);
+            expect(removedIds).to.deep.equal([['duplicate']]);
+        });
+
+        it('should report a function breakpoint for an occupied name as removed', async () => {
+            await debugMainWithManager.$addBreakpoints([{ id: 'existing', enabled: true, functionName: 'main' }]);
+            await debugMainWithManager.$addBreakpoints([
+                { id: 'duplicate', enabled: true, functionName: 'main', condition: 'x > 1' },
+                { id: 'other', enabled: true, functionName: 'other' }
+            ]);
+
+            expect(breakpointManager.getFunctionBreakpoints().map(({ id }) => id)).to.deep.equal(['existing', 'other']);
+            expect(removedIds).to.deep.equal([['duplicate']]);
+        });
+
+        it('should not report breakpoints at free positions as removed', async () => {
+            await debugMainWithManager.$addBreakpoints([sourceBreakpoint('first', 4), sourceBreakpoint('second', 5), { id: 'third', enabled: true, functionName: 'main' }]);
+
+            expect(removedIds).to.deep.equal([]);
+        });
     });
 });
