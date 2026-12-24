@@ -39,7 +39,7 @@ import {
     LanguageModelTextResponse,
     UserRequest
 } from '@theia/ai-core';
-import { CancellationToken, ILogger } from '@theia/core';
+import { CancellationToken, Disposable, ILogger } from '@theia/core';
 import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
 import { ChatRequest, Message, Ollama, Options, Tool, ToolCall as OllamaToolCall } from 'ollama';
 import { createProxyFetch } from '@theia/ai-core/lib/node';
@@ -182,7 +182,7 @@ export class OllamaModel implements LanguageModel {
             think: thinkParam
         });
 
-        cancellation?.onCancellationRequested(() => {
+        const cancellationDisposable = cancellation?.onCancellationRequested(() => {
             responseStream.abort();
         });
 
@@ -261,6 +261,10 @@ export class OllamaModel implements LanguageModel {
                 } catch (error) {
                     that.logger.error('Error in Ollama streaming:', error.message);
                     throw error;
+                } finally {
+                    // This round's stream is done; drop its cancellation listener
+                    // so recursive rounds do not accumulate one per round.
+                    cancellationDisposable?.dispose();
                 }
             }
         };
@@ -325,6 +329,7 @@ export class OllamaModel implements LanguageModel {
         cancellation?: CancellationToken,
         reasoning?: ReasoningSettings
     ): Promise<LanguageModelResponse> {
+        let cancellationDisposable: Disposable | undefined;
         try {
             // even though we have a non-streaming request, we still use the streaming version for two reasons:
             // 1. we can abort the stream if the request is cancelled instead of having to wait for the entire response
@@ -332,7 +337,7 @@ export class OllamaModel implements LanguageModel {
             const supportsThinking = await this.checkThinkingSupport(ollama, chatRequest.model);
             const thinkParam = supportsThinking ? this.getThinkingParameter(reasoning, chatRequest.model) : false;
             const responseStream = await ollama.chat({ ...chatRequest, stream: true, think: thinkParam });
-            cancellation?.onCancellationRequested(() => {
+            cancellationDisposable = cancellation?.onCancellationRequested(() => {
                 responseStream.abort();
             });
 
@@ -393,6 +398,10 @@ export class OllamaModel implements LanguageModel {
         } catch (error) {
             this.logger.error('Error in ollama call:', error.message);
             throw error;
+        } finally {
+            // This round's stream is done; drop its cancellation listener
+            // so recursive rounds do not accumulate one per round.
+            cancellationDisposable?.dispose();
         }
     }
 
