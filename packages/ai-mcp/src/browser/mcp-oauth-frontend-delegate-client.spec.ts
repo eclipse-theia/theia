@@ -71,7 +71,9 @@ describe('MCPOAuthFrontendDelegateClientImpl', () => {
         const serverUpdateEmitter = options.serverUpdateEmitter ?? new Emitter<void>();
         (client as unknown as { mcpNotificationService: MCPFrontendNotificationService }).mcpNotificationService = {
             onDidUpdateMCPServers: serverUpdateEmitter.event,
-            didUpdateMCPServers: () => serverUpdateEmitter.fire()
+            didUpdateMCPServers: () => serverUpdateEmitter.fire(),
+            onDidChangeMCPServerTools: new Emitter<string>().event,
+            didChangeMCPServerTools: () => { /* not used */ }
         };
         // `@postConstruct` only runs under an inversify container; wire the subscription manually.
         (client as unknown as { init(): void }).init();

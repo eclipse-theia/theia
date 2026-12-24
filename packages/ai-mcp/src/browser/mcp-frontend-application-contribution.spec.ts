@@ -39,6 +39,7 @@ import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-tr
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { Deferred } from '@theia/core/lib/common/promise-util';
+import { Emitter } from '@theia/core/lib/common/event';
 import { AiConfigurationService } from '@theia/ai-core/lib/common/ai-configuration-service';
 
 disableJSDOM();
@@ -55,6 +56,7 @@ interface MockFrontendMCPService {
     stopServer: sinon.SinonStub;
     hasServer: sinon.SinonStub;
     isServerStarted: sinon.SinonStub;
+    registerTools: sinon.SinonStub;
     registerToolsForAllStartedServers: sinon.SinonStub;
     addOrUpdateServer: sinon.SinonStub;
     getStartedServers: sinon.SinonStub;
@@ -89,16 +91,19 @@ describe('McpFrontendApplicationContribution', () => {
     let mockFrontendMCPService: MockFrontendMCPService;
     let mockManager: MockMCPServerManager;
     let aiConfigurationReady: Deferred<void>;
+    let toolsChanged: Emitter<string>;
 
     beforeEach(() => {
         const container = new Container();
         aiConfigurationReady = new Deferred();
+        toolsChanged = new Emitter<string>();
 
         mockFrontendMCPService = {
             startServer: sinon.stub().resolves(),
             stopServer: sinon.stub().resolves(),
             hasServer: sinon.stub().resolves(false),
             isServerStarted: sinon.stub().resolves(false),
+            registerTools: sinon.stub().resolves(),
             registerToolsForAllStartedServers: sinon.stub().resolves(),
             addOrUpdateServer: sinon.stub().resolves(),
             getStartedServers: sinon.stub().resolves([]),
@@ -162,7 +167,8 @@ describe('McpFrontendApplicationContribution', () => {
         } as unknown as MCPOAuthFrontendDelegate);
         container.bind(MCPFrontendNotificationService).toConstantValue({
             onDidUpdateMCPServers: () => ({ dispose: () => { } }),
-            didUpdateMCPServers: () => { /* not used */ }
+            didUpdateMCPServers: () => { /* not used */ },
+            onDidChangeMCPServerTools: toolsChanged.event
         } as unknown as MCPFrontendNotificationService);
 
         contribution = container.get<McpFrontendApplicationContribution>(McpFrontendApplicationContribution) as TestableContribution;
@@ -183,6 +189,46 @@ describe('McpFrontendApplicationContribution', () => {
             await new Promise(resolve => setTimeout(resolve));
             expect(mockManager.addOrUpdateServer.calledOnce).to.be.true;
             expect(mockManager.addOrUpdateServer.firstCall.args[0].name).to.equal('test-server');
+        });
+    });
+
+    describe('tool list changes', () => {
+        const settle = () => new Promise(resolve => setTimeout(resolve));
+
+        it('registers the tools of a running server again', async () => {
+            mockFrontendMCPService.isServerStarted.resolves(true);
+            contribution.onStart();
+
+            toolsChanged.fire('dynamic');
+            await settle();
+
+            expect(mockFrontendMCPService.registerTools.args).to.deep.equal([['dynamic']]);
+        });
+
+        it('runs one refresh at a time, so an earlier one cannot overwrite a later one', async () => {
+            mockFrontendMCPService.isServerStarted.resolves(true);
+            const first = new Deferred<void>();
+            mockFrontendMCPService.registerTools.onFirstCall().returns(first.promise);
+            contribution.onStart();
+
+            toolsChanged.fire('dynamic');
+            toolsChanged.fire('dynamic');
+            await settle();
+            expect(mockFrontendMCPService.registerTools.callCount).to.equal(1);
+
+            first.resolve();
+            await settle();
+            expect(mockFrontendMCPService.registerTools.callCount).to.equal(2);
+        });
+
+        it('does not register tools for a server that is no longer running', async () => {
+            mockFrontendMCPService.isServerStarted.resolves(false);
+            contribution.onStart();
+
+            toolsChanged.fire('dynamic');
+            await settle();
+
+            expect(mockFrontendMCPService.registerTools.called).to.be.false;
         });
     });
 

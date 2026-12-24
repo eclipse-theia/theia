@@ -54,6 +54,10 @@ export class MCPServer {
     protected readonly onDidUpdateStatusEmitter = new Emitter<MCPServerStatus>();
     readonly onDidUpdateStatus = this.onDidUpdateStatusEmitter.event;
 
+    protected readonly onDidChangeToolsEmitter = new Emitter<void>();
+    /** Fires when the server reports that its tool list changed. */
+    readonly onDidChangeTools = this.onDidChangeToolsEmitter.event;
+
     constructor(
         description: MCPServerDescription,
         protected readonly oauthClientProviderFactory: MCPOAuthClientProviderFactory
@@ -344,14 +348,20 @@ export class MCPServer {
                 name: 'theia-client',
                 version: '1.0.0',
             },
-            this.workspaceRoots ? {
-                capabilities: {
+            {
+                capabilities: this.workspaceRoots ? {
                     roots: {
                         listChanged: true
                     }
+                } : {},
+                // Applies only if the server declares `tools.listChanged`; the SDK debounces bursts of notifications.
+                // No automatic refresh: the frontend fetches the tools when it registers them again.
+                listChanged: {
+                    tools: {
+                        autoRefresh: false,
+                        onChanged: () => this.onDidChangeToolsEmitter.fire()
+                    }
                 }
-            } : {
-                capabilities: {}
             }
         );
         if (this.workspaceRoots) {

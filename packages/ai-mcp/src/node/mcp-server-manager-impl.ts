@@ -16,7 +16,7 @@
 import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { isRemoteMCPServerDescription, MCPServerDescription, MCPServerManager, MCPFrontendNotificationService, RemoteMCPServerDescription } from '../common/mcp-server-manager.js';
 import { MCPServer } from './mcp-server.js';
-import { Disposable } from '@theia/core/lib/common/disposable';
+import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import { CallToolResult, ListResourcesResult, ReadResourceResult } from '@modelcontextprotocol/sdk/types.js';
 import { MCPOAuthClientProviderFactory } from './mcp-oauth-client-provider-factory.js';
 import { deriveCredentialScope, MCPOAuthCredentialStore, normalizeOAuthUrl } from './mcp-oauth-credential-store.js';
@@ -169,10 +169,17 @@ export class MCPServerManagerImpl implements MCPServerManager {
             const newServer = new MCPServer(description, this.oauthClientProviderFactory);
             newServer.setWorkspaceRoots(this.roots);
             this.servers.set(description.name, newServer);
-            const listener = newServer.onDidUpdateStatus(() => {
-                this.notifyClients();
-            });
-            this.serverListeners.set(description.name, listener);
+            const listeners = new DisposableCollection(
+                newServer.onDidUpdateStatus(() => {
+                    this.notifyClients();
+                }),
+                newServer.onDidChangeTools(() => {
+                    this.notifyToolsChanged(description.name);
+                    // Views that list tools themselves reload on this one.
+                    this.notifyClients();
+                })
+            );
+            this.serverListeners.set(description.name, listeners);
         }
         this.notifyClients();
     }
@@ -320,6 +327,14 @@ export class MCPServerManagerImpl implements MCPServerManager {
         }
         try {
             this.client.didUpdateMCPServers();
+        } catch (error) {
+            this.logger.error('Failed to notify MCP frontend client', error);
+        }
+    }
+
+    protected notifyToolsChanged(serverName: string): void {
+        try {
+            this.client?.didChangeMCPServerTools(serverName);
         } catch (error) {
             this.logger.error('Failed to notify MCP frontend client', error);
         }

@@ -19,6 +19,7 @@ import { MCPServerManagerImpl } from './mcp-server-manager-impl.js';
 import { MCPOAuthCredentialStore } from './mcp-oauth-credential-store.js';
 import { MCPServer } from './mcp-server.js';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
+import { Emitter } from '@theia/core/lib/common/event';
 
 describe('MCPServerManagerImpl OAuth cleanup', () => {
     it('stops a running server before clearing OAuth credentials', async () => {
@@ -621,5 +622,30 @@ describe('MCPServerManagerImpl OAuth cleanup', () => {
         await manager.signOut('asana');
 
         expect(calls).to.deep.equal(['stop', 'clear']);
+    });
+});
+
+describe('MCPServerManagerImpl tool list changes', () => {
+    it('tells the frontend which server changed its tools, until that server is removed', async () => {
+        const calls: string[] = [];
+        const manager = new MCPServerManagerImpl();
+        (manager as unknown as { logger: MockLogger }).logger = new MockLogger();
+        (manager as unknown as { credentialStore: Partial<MCPOAuthCredentialStore> }).credentialStore = { clear: async () => { } };
+        manager.setClient({
+            didUpdateMCPServers: () => { calls.push('update'); },
+            didChangeMCPServerTools: (name: string) => { calls.push(`tools:${name}`); }
+        } as never);
+        await manager.addOrUpdateServer({ name: 'dynamic', command: 'node' });
+        const server = (manager as unknown as { servers: Map<string, MCPServer> }).servers.get('dynamic');
+        const emitter = (server as unknown as { onDidChangeToolsEmitter: Emitter<void> }).onDidChangeToolsEmitter;
+        calls.length = 0;
+
+        emitter.fire();
+        expect(calls).to.deep.equal(['tools:dynamic', 'update']);
+
+        await manager.removeServer('dynamic');
+        calls.length = 0;
+        emitter.fire();
+        expect(calls).to.deep.equal([]);
     });
 });

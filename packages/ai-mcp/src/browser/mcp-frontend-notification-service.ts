@@ -23,7 +23,14 @@ export class MCPFrontendNotificationServiceImpl implements MCPFrontendNotificati
     protected readonly onDidUpdateMCPServersEmitter = new Emitter<void>();
     public readonly onDidUpdateMCPServers: Event<void> = this.onDidUpdateMCPServersEmitter.event;
 
+    protected readonly onDidChangeMCPServerToolsEmitter = new Emitter<string>();
+    public readonly onDidChangeMCPServerTools: Event<string> = this.onDidChangeMCPServerToolsEmitter.event;
+
     didUpdateMCPServers(): void {
         this.onDidUpdateMCPServersEmitter.fire();
+    }
+
+    didChangeMCPServerTools(serverName: string): void {
+        this.onDidChangeMCPServerToolsEmitter.fire(serverName);
     }
 }
