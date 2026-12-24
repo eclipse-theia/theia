@@ -325,9 +325,12 @@ export class DefaultAIVariableService implements AIVariableService {
     unregisterResolver(variable: AIVariable, resolver: AIVariableResolver): void {
         const key = this.getKey(variable.name);
         const registeredResolvers = this.resolvers.get(key);
-        registeredResolvers?.splice(registeredResolvers.indexOf(resolver), 1);
-        if (registeredResolvers?.length === 0) {
-            this.unregisterVariable(variable.name);
+        const index = registeredResolvers?.indexOf(resolver);
+        if (index !== undefined && index !== -1) {
+            registeredResolvers.splice(index, 1);
+            if (registeredResolvers.length === 0) {
+                this.unregisterVariable(variable.name);
+            }
         }
     }
 

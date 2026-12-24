@@ -149,6 +149,20 @@ describe('DefaultAIVariableService', () => {
         variableService.registerResolver(varD, resolverD);
     });
 
+    describe('unregisterResolver', () => {
+        it('does not remove another resolver when the same disposable is disposed twice', async () => {
+            const disposable = variableService.registerResolver(varA, {
+                canResolve: () => 1,
+                resolve: async () => ({ variable: varA, value: 'second' })
+            });
+            disposable.dispose();
+            // Disposable.create has no double-dispose guard, so a second
+            // dispose must not splice(-1, 1) and drop the last resolver.
+            disposable.dispose();
+            expect(await variableService.getResolver('a', undefined, {})).to.not.be.undefined;
+        });
+    });
+
     describe('resolveVariable', () => {
         it('should handle recursive variable resolution and detect cycles', async () => {
             // Try to resolve variable A, which has a cycle with B and also depends on C which depends on D
