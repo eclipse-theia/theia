@@ -202,6 +202,7 @@ export class DebugMainImpl implements DebugMain, Disposable {
                 newBreakpoints.delete(breakpoint.id);
             }
         }
+        const dropped: string[] = [];
         for (const breakpoint of newBreakpoints.values()) {
             if (breakpoint.location) {
                 const location = breakpoint.location;
@@ -228,7 +229,16 @@ export class DebugMainImpl implements DebugMain, Disposable {
                         hitCondition: breakpoint.hitCondition
                     }
                 });
+            } else {
+                continue;
             }
+            // The manager keeps the existing breakpoint if there already is one at the same position or for the same function.
+            if (!this.breakpointsManager.getBreakpointById(breakpoint.id)) {
+                dropped.push(breakpoint.id);
+            }
+        }
+        if (dropped.length) {
+            this.debugExt.$breakpointsDidChange([], dropped, []);
         }
     }
 
