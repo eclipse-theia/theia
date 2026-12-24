@@ -90,17 +90,27 @@ export class LanguageModelFrontendDelegateImpl implements LanguageModelFrontendD
             cancellationToken = tokenSource.token;
             this.requestCancellationTokenMap.set(requestId, tokenSource);
         }
-        const response = await this.requestAndFlattenErrors(model, request, cancellationToken);
+        let response: LanguageModelResponse;
+        try {
+            response = await this.requestAndFlattenErrors(model, request, cancellationToken);
+        } catch (error) {
+            // Only delete the entry. Disposing the source would cancel the token,
+            // which must not happen here (see the finally block in sendTokens).
+            this.requestCancellationTokenMap.delete(requestId);
+            throw error;
+        }
         if (isLanguageModelTextResponse(response) || isLanguageModelParsedResponse(response)) {
+            this.requestCancellationTokenMap.delete(requestId);
             return response;
         }
         if (isLanguageModelStreamResponse(response)) {
             const delegate = {
                 streamId: generateUuid(),
             };
-            this.sendTokens(delegate.streamId, response.stream, cancellationToken);
+            this.sendTokens(delegate.streamId, response.stream, cancellationToken, requestId);
             return delegate;
         }
+        this.requestCancellationTokenMap.delete(requestId);
         this.logger.error(
             `Received unexpected response from language model ${modelId}. Trying to continue without touching the response.`,
             response
@@ -146,7 +156,7 @@ export class LanguageModelFrontendDelegateImpl implements LanguageModelFrontendD
         return Object.assign(new Error(enrichedMessage), { stack: error.stack, name: error.name });
     }
 
-    protected sendTokens(id: string, stream: AsyncIterable<LanguageModelStreamResponsePart>, cancellationToken?: CancellationToken): void {
+    protected sendTokens(id: string, stream: AsyncIterable<LanguageModelStreamResponsePart>, cancellationToken?: CancellationToken, requestId?: string): void {
         (async () => {
             try {
                 for await (const token of stream) {
@@ -159,6 +169,12 @@ export class LanguageModelFrontendDelegateImpl implements LanguageModelFrontendD
                     this.frontendDelegateClient.error(id, this.flattenError(e) as Error);
                 }
             } finally {
+                if (requestId) {
+                    // Only delete the entry, do not dispose the token source:
+                    // dispose() cancels the token, which would make a failed
+                    // stream look cancelled and fire remaining listeners.
+                    this.requestCancellationTokenMap.delete(requestId);
+                }
                 this.frontendDelegateClient.send(id, undefined);
             }
         })();
