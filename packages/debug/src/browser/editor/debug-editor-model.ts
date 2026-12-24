@@ -289,6 +289,22 @@ export class DebugEditorModel implements Disposable {
         }
     }
 
+    /**
+     * Stores the current range of each breakpoint decoration, so that the next edit is compared with it.
+     *
+     * The breakpoint of a decoration is kept, even if the {@link BreakpointManager} no longer has it because an edit moved it
+     * onto another one. It is added again if a later edit, e.g. an undo, separates them.
+     */
+    protected refreshBreakpointRanges(): void {
+        const model = this.editor.getControl().getModel();
+        for (const [decoration, [, breakpoint]] of this.breakpointRanges) {
+            const range = model?.getDecorationRange(decoration);
+            if (range) {
+                this.breakpointRanges.set(decoration, [range, breakpoint]);
+            }
+        }
+    }
+
     protected renderCurrentBreakpoints(): void {
         const decorations = this.createCurrentBreakpointDecorations();
         this.currentBreakpointDecorations = this.deltaDecorations(this.currentBreakpointDecorations, decorations);
@@ -328,6 +344,8 @@ export class DebugEditorModel implements Disposable {
     protected updateBreakpoints(): void {
         if (this.areBreakpointsAffected()) {
             const breakpoints = this.createBreakpoints();
+            // Before `setBreakpoints`, as another editor of the same file renders on its event. That changes decorations and calls this method again.
+            this.refreshBreakpointRanges();
             this.ignoreBreakpointsChangeEvent = true;
             try {
                 this.breakpoints.setBreakpoints(this.uri, breakpoints);
