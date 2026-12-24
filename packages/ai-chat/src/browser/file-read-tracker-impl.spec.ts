@@ -47,12 +47,15 @@ class TestFileReadTracker extends FileReadTrackerImpl {
     /** The encoding the files are stored in: `read` decodes with it, `readFile` hands back their bytes. */
     encoding: BufferEncoding = 'utf8';
     protected override readonly maxFilesPerSession = 2;
+    protected override readonly maxSyncTime = 20;
     /** The workspace roots labels are built against. */
     readonly roots = [ROOT];
     protected override readonly workspaceService = withWorkspaceServiceDefaults({
         tryGetRoots: () => this.roots.map(resource => ({ resource } as FileStat))
     });
-    protected override readonly monacoWorkspace = { getTextDocument: () => undefined } as unknown as MonacoWorkspace;
+    /** The open editor documents: their text is what the agent is handed instead of `contents`. */
+    readonly documents = new Map<string, TestDocument>();
+    protected override readonly monacoWorkspace = { getTextDocument: (uri: string) => this.documents.get(uri) } as unknown as MonacoWorkspace;
     /** Both decoders, so that a test can tell which one the tracker reads through. */
     protected override readonly fileService = {
         read: async (uri: URI) => ({ value: this.contentOf(uri) }),
@@ -90,9 +93,22 @@ class TestFileReadTracker extends FileReadTrackerImpl {
         return content;
     }
 
-    /** Records what the agent saw, as `getFileContent` does. */
+    /** Records what the agent saw, as `getFileContent` does: the open document's text, else the file. */
     agentRead(uri = FILE, sessionId = SESSION): Promise<void> {
-        return this.recordRead(sessionId, uri, this.contents.get(uri.toString()));
+        const document = this.documents.get(uri.toString());
+        return this.recordRead(sessionId, uri, document ? document.getText() : this.contents.get(uri.toString()));
+    }
+
+    /** Opens `uri` in an editor showing its current content, which then only changes when synced or typed into. */
+    openEditor(uri = FILE): TestDocument {
+        const document = new TestDocument(() => this.contentOf(uri), this.contentOf(uri));
+        this.documents.set(uri.toString(), document);
+        return document;
+    }
+
+    /** Changes the file on disk before the file watcher reports it, if it ever does. */
+    somebodyElseChangesUnnoticed(content: string, uri = FILE): void {
+        this.contents.set(uri.toString(), content);
     }
 
     /** Changes content behind the agent's back and notifies the tracker, as the workspace would. */
@@ -112,6 +128,42 @@ class TestFileReadTracker extends FileReadTrackerImpl {
 
     documentChanged(uri = FILE): void {
         this.documentChangeEmitter.fire(uri.toString());
+    }
+}
+
+/** An open editor document: holds its own text, synced from the file only on request, as `MonacoEditorModel` does. */
+class TestDocument {
+    dirty = false;
+    valid = true;
+    syncs = 0;
+    /** Replaces the outcome of a sync, which then leaves the text as it is. */
+    syncResult?: () => Promise<boolean>;
+    constructor(protected readonly readFile: () => string, protected text: string) { }
+
+    getText(): string {
+        return this.text;
+    }
+
+    getEncoding(): string | undefined {
+        return undefined;
+    }
+
+    /** The user types into the document, leaving unsaved changes. */
+    type(text: string): void {
+        this.text = text;
+        this.dirty = true;
+    }
+
+    /** Like `MonacoEditorModel.sync`: takes the file's content unless there are unsaved changes, and never rejects. */
+    async sync(): Promise<boolean> {
+        this.syncs++;
+        if (this.syncResult) {
+            return this.syncResult();
+        }
+        if (!this.dirty) {
+            this.text = this.readFile();
+        }
+        return true;
     }
 }
 
@@ -214,6 +266,15 @@ describe('FileReadTrackerImpl', () => {
         expect(await tracker.isStale(SESSION, FILE)).to.be.true;
     });
 
+    it('allows writing a file it can no longer read when no change was reported, as reading it again would not help', async () => {
+        const tracker = new TestFileReadTracker();
+        await tracker.agentRead();
+        tracker.readFails = true;
+
+        expect(await tracker.isStale(SESSION, FILE)).to.be.false;
+        expect(await tracker.getChangedFiles(SESSION)).to.be.empty;
+    });
+
     it('reports a change made while the read recording it was still in flight', async () => {
         const tracker = new TestFileReadTracker();
         tracker.duringNextRead = () => {
@@ -257,6 +318,154 @@ describe('FileReadTrackerImpl', () => {
         tracker.fileChanged(FILE);
 
         expect(await tracker.getChangedFiles(SESSION)).to.be.empty;
+    });
+
+    describe('a change the file watcher has not reported yet', () => {
+
+        it('does not allow overwriting a file changed on disk before the change is reported', async () => {
+            const tracker = new TestFileReadTracker();
+            await tracker.agentRead();
+
+            tracker.somebodyElseChangesUnnoticed('a script appended a line');
+
+            expect(await tracker.isStale(SESSION, FILE)).to.be.true;
+        });
+
+        it('allows writing a file that is unchanged, without any change reported', async () => {
+            const tracker = new TestFileReadTracker();
+            await tracker.agentRead();
+
+            expect(await tracker.isStale(SESSION, FILE)).to.be.false;
+        });
+
+        it('keeps reporting a change found by a write check until the file is read again', async () => {
+            const tracker = new TestFileReadTracker();
+            await tracker.agentRead();
+            tracker.somebodyElseChangesUnnoticed('a script appended a line');
+            expect(await tracker.isStale(SESSION, FILE)).to.be.true;
+
+            // the agent hears of it, and the loop guard can name it, as for a change the watcher reported
+            expect(await tracker.getChangedFiles(SESSION)).to.deep.equal([FILE_LABEL]);
+            expect(await tracker.forceRefresh(SESSION, FILE)).to.deep.equal([FILE_LABEL]);
+            expect(await tracker.isStale(SESSION, FILE)).to.be.true;
+
+            await tracker.agentRead();
+            expect(await tracker.isStale(SESSION, FILE)).to.be.false;
+            expect(await tracker.getChangedFiles(SESSION)).to.be.empty;
+        });
+
+        it('allows writing while the read recording the file is still in flight', async () => {
+            const tracker = new TestFileReadTracker();
+            let isStale: Promise<boolean> | undefined;
+            tracker.duringNextRead = () => isStale = tracker.isStale(SESSION, FILE);
+
+            // no content handed in, so the tracker reads it itself
+            await tracker.recordRead(SESSION, FILE);
+
+            expect(await isStale).to.be.false;
+        });
+    });
+
+    describe('a file open in an editor', () => {
+
+        it('does not allow overwriting a file whose editor has not picked up a change on disk yet', async () => {
+            const tracker = new TestFileReadTracker();
+            const document = tracker.openEditor();
+            await tracker.agentRead();
+
+            tracker.somebodyElseChanges('a script appended a line');
+
+            expect(await tracker.isStale(SESSION, FILE)).to.be.true;
+            // the editor shows the file as it is now, so the agent's next read sees the change
+            expect(document.getText()).to.equal('a script appended a line');
+            await tracker.agentRead();
+            expect(await tracker.isStale(SESSION, FILE)).to.be.false;
+        });
+
+        it('does not allow overwriting a change neither the watcher nor the editor has noticed yet', async () => {
+            const tracker = new TestFileReadTracker();
+            tracker.openEditor();
+            await tracker.agentRead();
+
+            tracker.somebodyElseChangesUnnoticed('a script appended a line');
+
+            expect(await tracker.isStale(SESSION, FILE)).to.be.true;
+        });
+
+        it('allows writing a file whose editor and disk are unchanged, without syncing the editor', async () => {
+            const tracker = new TestFileReadTracker();
+            const document = tracker.openEditor();
+            await tracker.agentRead();
+
+            expect(await tracker.isStale(SESSION, FILE)).to.be.false;
+            expect(document.syncs).to.equal(0);
+        });
+
+        it('does not sync an editor whose file can no longer be read as text, which would ask the user', async () => {
+            const tracker = new TestFileReadTracker();
+            const document = tracker.openEditor();
+            await tracker.agentRead();
+
+            tracker.readFails = true;
+            tracker.fileChanged(FILE);
+
+            expect(await tracker.isStale(SESSION, FILE)).to.be.true;
+            expect(document.syncs).to.equal(0);
+            await tracker.agentRead();
+            expect(await tracker.isStale(SESSION, FILE)).to.be.false;
+        });
+
+        /** An editor still showing what the agent saw, although the file changed, as syncing it ends in `syncResult`. */
+        async function outdatedEditor(syncResult: (document: TestDocument) => Promise<boolean>): Promise<{ tracker: TestFileReadTracker, document: TestDocument }> {
+            const tracker = new TestFileReadTracker();
+            const document = tracker.openEditor();
+            await tracker.agentRead();
+            tracker.somebodyElseChangesUnnoticed('a script appended a line');
+            document.syncResult = () => syncResult(document);
+            return { tracker, document };
+        }
+
+        it('does not allow overwriting when the sync is abandoned, until it succeeds and the file is read again', async () => {
+            const { tracker, document } = await outdatedEditor(async () => false);
+
+            expect(await tracker.isStale(SESSION, FILE)).to.be.true;
+            expect(await tracker.getChangedFiles(SESSION)).to.deep.equal([FILE_LABEL]);
+
+            document.syncResult = undefined;
+            expect(await tracker.isStale(SESSION, FILE)).to.be.true;
+            await tracker.agentRead();
+            expect(await tracker.isStale(SESSION, FILE)).to.be.false;
+        });
+
+        it('does not wait for a file that keeps changing, and does not allow overwriting it', async () => {
+            const { tracker } = await outdatedEditor(() => new Promise(() => { }));
+
+            expect(await tracker.isStale(SESSION, FILE)).to.be.true;
+            expect(await tracker.getChangedFiles(SESSION)).to.deep.equal([FILE_LABEL]);
+        });
+
+        it('does not allow overwriting when the editor failed to load the file', async () => {
+            const { tracker } = await outdatedEditor(async document => {
+                document.valid = false;
+                return true;
+            });
+
+            expect(await tracker.isStale(SESSION, FILE)).to.be.true;
+        });
+
+        it('compares unsaved changes as they are, without taking the file on disk', async () => {
+            const tracker = new TestFileReadTracker();
+            const document = tracker.openEditor();
+            document.type('the user typed something');
+            await tracker.agentRead();
+
+            tracker.somebodyElseChanges('a script appended a line');
+
+            // the unsaved text is what the agent saw and what a write would replace
+            expect(await tracker.isStale(SESSION, FILE)).to.be.false;
+            expect(document.getText()).to.equal('the user typed something');
+            expect(document.syncs).to.equal(0);
+        });
     });
 
     describe('naming changed files', () => {

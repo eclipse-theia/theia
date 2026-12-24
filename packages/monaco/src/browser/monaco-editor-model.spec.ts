@@ -19,6 +19,7 @@ let disableJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import URI from '@theia/core/lib/common/uri';
+import { Emitter } from '@theia/core/lib/common/event';
 import { Resource } from '@theia/core/lib/common/resource';
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { StandaloneServices } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneServices.js';
@@ -29,7 +30,7 @@ import type { ProtocolToMonacoConverter as ProtocolToMonacoConverterType } from 
 
 disableJSDOM();
 
-describe('MonacoEditorModel save', () => {
+describe('MonacoEditorModel', () => {
     let MonacoEditorModel: typeof MonacoEditorModelType;
     let MonacoToProtocolConverter: typeof MonacoToProtocolConverterType;
     let ProtocolToMonacoConverter: typeof ProtocolToMonacoConverterType;
@@ -50,9 +51,24 @@ describe('MonacoEditorModel save', () => {
         content = '';
         writing?: Deferred<void>;
         readonly writeStarted = new Deferred<void>();
+        /** Holds reads until resolved; `readStarted` resolves once one waits on it. */
+        reading?: Deferred<void>;
+        readStarted = new Deferred<void>();
 
         async readContents(): Promise<string> {
-            return this.content;
+            const content = this.content;
+            const reading = this.reading;
+            if (reading) {
+                this.readStarted.resolve();
+                await reading.promise;
+            }
+            return content;
+        }
+
+        /** Holds the reads that start from now on, until the returned deferred is resolved. */
+        holdReads(): Deferred<void> {
+            this.readStarted = new Deferred<void>();
+            return this.reading = new Deferred<void>();
         }
 
         async saveContents(content: string): Promise<void> {
@@ -153,5 +169,159 @@ describe('MonacoEditorModel save', () => {
         expect(model.dirty).to.be.false;
         expect(saves).to.equal(0);
         model.dispose();
+    });
+
+    describe('sync', () => {
+
+        it('resolves once the model is synced when a later sync cancels it', async () => {
+            const resource = new SlowResource();
+            resource.content = 'one';
+            const model = await createModel(resource);
+            resource.content = 'one\ntwo';
+            resource.reading = new Deferred<void>();
+
+            const first = model.sync();
+            await resource.readStarted.promise;
+            // as the file resource does when the file watcher reports the change
+            const second = model.sync();
+            resource.reading.resolve();
+
+            expect(await first).to.be.true;
+            expect(model.textEditorModel.getValue()).to.equal('one\ntwo');
+            await second;
+            model.dispose();
+        });
+
+        it('reverts when a sync starts during the revert', async () => {
+            const resource = new SlowResource();
+            resource.content = 'one';
+            const model = await createModel(resource);
+            type(model, 'x');
+            resource.reading = new Deferred<void>();
+
+            const reverting = model.revert();
+            await resource.readStarted.promise;
+            const syncing = model.sync();
+            resource.reading.resolve();
+            await reverting;
+
+            expect(model.textEditorModel.getValue()).to.equal('one');
+            expect(model.dirty).to.be.false;
+            await syncing;
+            model.dispose();
+        });
+
+        it('waits for as long as the resource keeps changing', async () => {
+            const resource = new SlowResource();
+            resource.content = 'one';
+            const model = await createModel(resource);
+            resource.content = 'one\ntwo';
+            const firstRead = resource.holdReads();
+
+            let resolved = false;
+            const first = model.sync().finally(() => resolved = true);
+            await resource.readStarted.promise;
+            // the resource changes again before the read completes
+            resource.content = 'one\ntwo\nthree';
+            const secondRead = resource.holdReads();
+            const second = model.sync();
+            firstRead.resolve();
+            await resource.readStarted.promise;
+
+            expect(resolved).to.be.false;
+            expect(model.textEditorModel.getValue()).to.equal('one');
+            secondRead.resolve();
+            expect(await first).to.be.true;
+            expect(model.textEditorModel.getValue()).to.equal('one\ntwo\nthree');
+            expect(await second).to.be.true;
+            model.dispose();
+        });
+
+        it('waits for the later sync when it was skipped for it', async () => {
+            const resource = new SlowResource();
+            resource.content = 'one';
+            const model = await createModel(resource);
+            const read = resource.holdReads();
+
+            const running = model.sync();
+            await resource.readStarted.promise;
+            const skipped = model.sync();
+            resource.content = 'one\ntwo';
+            const latest = model.sync();
+            read.resolve();
+
+            expect(await skipped).to.be.true;
+            expect(model.textEditorModel.getValue()).to.equal('one\ntwo');
+            await Promise.all([running, latest]);
+            model.dispose();
+        });
+
+        it('keeps text appended to the model while a resource backed by the model is read', async () => {
+            // as the output channels do
+            class ModelBackedResource extends SlowResource {
+                model?: MonacoEditorModelType;
+                readonly onDidChangeContentsEmitter = new Emitter<void>();
+                readonly onDidChangeContents = this.onDidChangeContentsEmitter.event;
+                override async readContents(): Promise<string> {
+                    this.content = this.model?.textEditorModel.getValue() ?? this.content;
+                    return super.readContents();
+                }
+            }
+            class NeverDirtyModel extends MonacoEditorModel {
+                protected override setDirty(): void { }
+            }
+            const resource = new ModelBackedResource();
+            resource.content = 'one';
+            const model = new NeverDirtyModel(resource, new MonacoToProtocolConverter(), new ProtocolToMonacoConverter());
+            await model.load();
+            resource.model = model;
+            model.textEditorModel.onDidChangeContent(() => resource.onDidChangeContentsEmitter.fire());
+            const read = resource.holdReads();
+
+            const syncing = model.sync();
+            await resource.readStarted.promise;
+            type(model, '\ntwo');
+            read.resolve();
+            const synced = await syncing;
+
+            expect(model.textEditorModel.getValue()).to.equal('one\ntwo');
+            expect(synced).to.be.true;
+            model.dispose();
+        });
+
+        it('resolves to false when the model is edited meanwhile, and keeps the edit', async () => {
+            const resource = new SlowResource();
+            resource.content = 'one';
+            const model = await createModel(resource);
+            resource.content = 'one\ntwo';
+            const read = resource.holdReads();
+
+            const syncing = model.sync();
+            await resource.readStarted.promise;
+            type(model, 'x');
+            read.resolve();
+
+            expect(await syncing).to.be.false;
+            // runs after the abandoned sync
+            await model.sync();
+            expect(model.textEditorModel.getValue()).to.equal('onex');
+            expect(model.dirty).to.be.true;
+            model.dispose();
+        });
+
+        it('resolves to false when the model is disposed during a read that never settles', async () => {
+            const resource = new SlowResource();
+            const model = await createModel(resource);
+            resource.holdReads();
+
+            const superseded = model.sync();
+            await resource.readStarted.promise;
+            const latest = model.sync();
+            model.dispose();
+
+            expect(await superseded).to.be.false;
+            expect(await latest).to.be.false;
+            expect(await model.sync()).to.be.false;
+        });
     });
 });
