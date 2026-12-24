@@ -18,6 +18,7 @@ import { Position, Range, TextDocumentSaveReason } from '@theia/core/shared/vsco
 import { TextEditorDocument, EncodingMode, FindMatchesOptions, FindMatch } from '@theia/editor/lib/browser';
 import { DisposableCollection, Disposable } from '@theia/core/lib/common/disposable';
 import { Emitter, Event } from '@theia/core/lib/common/event';
+import { Deferred } from '@theia/core/lib/common/promise-util';
 import { CancellationTokenSource, CancellationToken } from '@theia/core/lib/common/cancellation';
 import { Resource, ResourceError, ResourceVersion } from '@theia/core/lib/common/resource';
 import { Saveable, SaveOptions, SaveReason } from '@theia/core/lib/browser/saveable';
@@ -153,7 +154,7 @@ export class MonacoEditorModel implements IResolvedTextEditorModel, TextEditorDo
             return Promise.resolve();
         }
         if (mode === EncodingMode.Decode) {
-            return this.sync();
+            return this.sync().then(() => undefined);
         }
         return this.scheduleSave(this.cancelSave(), true, { saveReason: SaveReason.Manual });
     }
@@ -415,9 +416,36 @@ export class MonacoEditorModel implements IResolvedTextEditorModel, TextEditorDo
         return this.syncCancellationTokenSource.token;
     }
 
-    async sync(): Promise<void> {
+    /** The last sync requested. */
+    protected lastSync = Promise.resolve(false);
+
+    /**
+     * Resolves to `true` once a sync requested at the call or later has completed, or to `false` if syncing was
+     * abandoned because the model was edited or disposed. A sync cancelled by a later one waits for that one, so this
+     * does not resolve while the resource keeps changing faster than it can be read.
+     *
+     * A completed sync leaves the model as it is if the model was dirty already or the resource could not be read,
+     * see {@link dirty} and {@link valid}.
+     */
+    async sync(): Promise<boolean> {
         const token = this.cancelSync();
-        return this.run(() => this.doSync(token));
+        let sync = this.lastSync = this.runSync(token);
+        let synced = await sync;
+        while (!synced && sync !== this.lastSync) {
+            sync = this.lastSync;
+            synced = await sync;
+        }
+        return synced;
+    }
+    /** Resolves to whether the sync completed without being cancelled. */
+    protected async runSync(token: CancellationToken): Promise<boolean> {
+        const done = new Deferred<void>();
+        // A cancelled sync no longer updates the model, so there is no need to wait for its read, which may never settle.
+        const listener = token.onCancellationRequested(() => done.resolve());
+        this.run(() => this.doSync(token)).then(() => done.resolve());
+        await done.promise;
+        listener.dispose();
+        return !token.isCancellationRequested && !this.toDispose.disposed;
     }
     protected async doSync(token: CancellationToken): Promise<void> {
         this.trace(log => log('MonacoEditorModel.doSync - enter'));
