@@ -70,6 +70,15 @@ export class LanguageModelFrontendDelegateImpl implements LanguageModelFrontendD
         this.requestCancellationTokenMap.get(requestId)?.cancel();
     }
 
+    /**
+     * Drops the cancellation token source stored for a finished request, so
+     * the map does not retain one entry (and every listener registered on
+     * its token) per request for the lifetime of the delegate.
+     */
+    private releaseCancellationToken(requestId: string): void {
+        this.requestCancellationTokenMap.delete(requestId);
+    }
+
     async request(
         modelId: string,
         request: UserRequest,
@@ -90,17 +99,25 @@ export class LanguageModelFrontendDelegateImpl implements LanguageModelFrontendD
             cancellationToken = tokenSource.token;
             this.requestCancellationTokenMap.set(requestId, tokenSource);
         }
-        const response = await this.requestAndFlattenErrors(model, request, cancellationToken);
+        let response: LanguageModelResponse;
+        try {
+            response = await this.requestAndFlattenErrors(model, request, cancellationToken);
+        } catch (error) {
+            this.releaseCancellationToken(requestId);
+            throw error;
+        }
         if (isLanguageModelTextResponse(response) || isLanguageModelParsedResponse(response)) {
+            this.releaseCancellationToken(requestId);
             return response;
         }
         if (isLanguageModelStreamResponse(response)) {
             const delegate = {
                 streamId: generateUuid(),
             };
-            this.sendTokens(delegate.streamId, response.stream, cancellationToken);
+            this.sendTokens(delegate.streamId, response.stream, cancellationToken, requestId);
             return delegate;
         }
+        this.releaseCancellationToken(requestId);
         this.logger.error(
             `Received unexpected response from language model ${modelId}. Trying to continue without touching the response.`,
             response
@@ -146,7 +163,7 @@ export class LanguageModelFrontendDelegateImpl implements LanguageModelFrontendD
         return Object.assign(new Error(enrichedMessage), { stack: error.stack, name: error.name });
     }
 
-    protected sendTokens(id: string, stream: AsyncIterable<LanguageModelStreamResponsePart>, cancellationToken?: CancellationToken): void {
+    protected sendTokens(id: string, stream: AsyncIterable<LanguageModelStreamResponsePart>, cancellationToken?: CancellationToken, requestId?: string): void {
         (async () => {
             try {
                 for await (const token of stream) {
@@ -160,6 +177,9 @@ export class LanguageModelFrontendDelegateImpl implements LanguageModelFrontendD
                 }
             } finally {
                 this.frontendDelegateClient.send(id, undefined);
+                if (requestId !== undefined) {
+                    this.releaseCancellationToken(requestId);
+                }
             }
         })();
     }
