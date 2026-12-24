@@ -47,6 +47,7 @@ class TestFileReadTracker extends FileReadTrackerImpl {
     /** The encoding the files are stored in: `read` decodes with it, `readFile` hands back their bytes. */
     encoding: BufferEncoding = 'utf8';
     protected override readonly maxFilesPerSession = 2;
+    protected override readonly maxSyncTime = 20;
     /** The workspace roots labels are built against. */
     readonly roots = [ROOT];
     protected override readonly workspaceService = withWorkspaceServiceDefaults({
@@ -133,7 +134,10 @@ class TestFileReadTracker extends FileReadTrackerImpl {
 /** An open editor document: holds its own text, synced from the file only on request, as `MonacoEditorModel` does. */
 class TestDocument {
     dirty = false;
+    valid = true;
     syncs = 0;
+    /** Replaces the outcome of a sync, which then leaves the text as it is. */
+    syncResult?: () => Promise<boolean>;
     constructor(protected readonly readFile: () => string, protected text: string) { }
 
     getText(): string {
@@ -151,11 +155,15 @@ class TestDocument {
     }
 
     /** Like `MonacoEditorModel.sync`: takes the file's content unless there are unsaved changes, and never rejects. */
-    async sync(): Promise<void> {
+    async sync(): Promise<boolean> {
         this.syncs++;
+        if (this.syncResult) {
+            return this.syncResult();
+        }
         if (!this.dirty) {
             this.text = this.readFile();
         }
+        return true;
     }
 }
 
@@ -405,6 +413,44 @@ describe('FileReadTrackerImpl', () => {
             expect(document.syncs).to.equal(0);
             await tracker.agentRead();
             expect(await tracker.isStale(SESSION, FILE)).to.be.false;
+        });
+
+        /** An editor still showing what the agent saw, although the file changed, as syncing it ends in `syncResult`. */
+        async function outdatedEditor(syncResult: (document: TestDocument) => Promise<boolean>): Promise<{ tracker: TestFileReadTracker, document: TestDocument }> {
+            const tracker = new TestFileReadTracker();
+            const document = tracker.openEditor();
+            await tracker.agentRead();
+            tracker.somebodyElseChangesUnnoticed('a script appended a line');
+            document.syncResult = () => syncResult(document);
+            return { tracker, document };
+        }
+
+        it('does not allow overwriting when the sync is abandoned, until it succeeds and the file is read again', async () => {
+            const { tracker, document } = await outdatedEditor(async () => false);
+
+            expect(await tracker.isStale(SESSION, FILE)).to.be.true;
+            expect(await tracker.getChangedFiles(SESSION)).to.deep.equal([FILE_LABEL]);
+
+            document.syncResult = undefined;
+            expect(await tracker.isStale(SESSION, FILE)).to.be.true;
+            await tracker.agentRead();
+            expect(await tracker.isStale(SESSION, FILE)).to.be.false;
+        });
+
+        it('does not wait for a file that keeps changing, and does not allow overwriting it', async () => {
+            const { tracker } = await outdatedEditor(() => new Promise(() => { }));
+
+            expect(await tracker.isStale(SESSION, FILE)).to.be.true;
+            expect(await tracker.getChangedFiles(SESSION)).to.deep.equal([FILE_LABEL]);
+        });
+
+        it('does not allow overwriting when the editor failed to load the file', async () => {
+            const { tracker } = await outdatedEditor(async document => {
+                document.valid = false;
+                return true;
+            });
+
+            expect(await tracker.isStale(SESSION, FILE)).to.be.true;
         });
 
         it('compares unsaved changes as they are, without taking the file on disk', async () => {

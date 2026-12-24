@@ -16,6 +16,7 @@
 
 import { Event, URI } from '@theia/core';
 import { hash } from '@theia/core/lib/common/hash';
+import { Deferred } from '@theia/core/lib/common/promise-util';
 import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { FileChangesEvent, FileOperationError, FileOperationResult } from '@theia/filesystem/lib/common/files';
@@ -54,6 +55,9 @@ export class FileReadTrackerImpl implements FileReadTracker {
 
     /** A file grown past this is not read to compare, so a flagged one stays reported as changed. The read tools hand an agent far less. */
     protected readonly maxComparedFileSize: number = 4 * 1024 * 1024;
+
+    /** How long to wait for an open document to be synced, in milliseconds: that takes as long as its file keeps changing. */
+    protected readonly maxSyncTime: number = 2000;
 
     /** Only flags entries; reading and hashing happens when they are checked. */
     @postConstruct()
@@ -156,7 +160,11 @@ export class FileReadTrackerImpl implements FileReadTracker {
         const uri = new URI(key);
         let current: string;
         try {
-            await this.syncOpenDocument(uri);
+            if (!await this.syncOpenDocument(uri)) {
+                // The document's text may be outdated, so it must not pass for the file's current content.
+                tracked.maybeStale = true;
+                return 'changed';
+            }
             current = await this.readCurrentContent(uri);
         } catch (error) {
             if (this.isFileNotFound(error)) {
@@ -184,19 +192,30 @@ export class FileReadTrackerImpl implements FileReadTracker {
      * The file is read here first, and the document synced only when it differs: a file that is no longer text, or
      * too large, then fails this read instead of making the editor ask whether to open it as text, which an agent
      * run waits on with nobody there to answer.
+     *
+     * Resolves to `false` if the document could not be brought up to date: it was edited or closed meanwhile, its file
+     * could not be loaded, or keeps changing for longer than {@link maxSyncTime}.
      */
-    protected async syncOpenDocument(uri: URI): Promise<void> {
+    protected async syncOpenDocument(uri: URI): Promise<boolean> {
         const document = this.monacoWorkspace.getTextDocument(uri.toString());
         if (!document || document.dirty) {
-            return;
+            return true;
         }
         const onDisk = await this.fileService.read(uri, {
             encoding: document.getEncoding(),
             acceptTextOnly: true,
             limits: { size: this.maxComparedFileSize }
         });
-        if (onDisk.value !== document.getText()) {
-            await document.sync();
+        if (onDisk.value === document.getText()) {
+            return true;
+        }
+        const timedOut = new Deferred<boolean>();
+        const timer = setTimeout(() => timedOut.resolve(false), this.maxSyncTime);
+        try {
+            // A sync that failed to load the file completes too, and leaves the document invalid.
+            return await Promise.race([document.sync(), timedOut.promise]) && document.valid;
+        } finally {
+            clearTimeout(timer);
         }
     }
 
