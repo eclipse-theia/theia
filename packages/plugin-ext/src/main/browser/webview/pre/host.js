@@ -94,6 +94,11 @@
             };
             navigator.serviceWorker.addEventListener('message', versionHandler);
             registration.active.postMessage({ channel: 'version' });
+        }).catch(error => {
+            // Without the worker local resources cannot be loaded, but the content can still be shown
+            console.error('Could not register the service worker. Webviews will not work properly', error);
+            hostMessaging.postMessage('service-worker-error', String(error));
+            resolveWorkerReady();
         });
 
         const forwardFromHostToWorker = (channel) => {
