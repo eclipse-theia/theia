@@ -44,6 +44,7 @@ import {
     LanguageModelRegistryFrontendDelegate,
     LanguageModelRequest,
     LanguageModelResponse,
+    LanguageModelResponseDelegate,
     LanguageModelSelector,
     LanguageModelStreamResponsePart,
     ToolCallResult,
@@ -239,13 +240,20 @@ export class FrontendLanguageModelRegistryImpl
                 cancellationToken?.onCancellationRequested(() => {
                     this.providerDelegate.cancel(requestId);
                 });
-                const response = await this.providerDelegate.request(
-                    description.id,
-                    request,
-                    requestId,
-                    cancellationToken
-                );
+                let response: LanguageModelResponseDelegate;
+                try {
+                    response = await this.providerDelegate.request(
+                        description.id,
+                        request,
+                        requestId,
+                        cancellationToken
+                    );
+                } catch (error) {
+                    this.requests.delete(requestId);
+                    throw error;
+                }
                 if (isLanguageModelTextResponse(response) || isLanguageModelParsedResponse(response)) {
+                    this.requests.delete(requestId);
                     return response;
                 }
                 if (isLanguageModelStreamResponseDelegate(response)) {
@@ -261,6 +269,7 @@ export class FrontendLanguageModelRegistryImpl
                         stream: this.getIterable(streamState),
                     };
                 }
+                this.requests.delete(requestId);
                 this.logger.error(
                     `Received unknown response in frontend for request to language model ${description.id}. Trying to continue without touching the response.`,
                     response
@@ -308,6 +317,13 @@ export class FrontendLanguageModelRegistryImpl
             this.streams.set(id, newStreamState);
         }
         const streamState = this.streams.get(id)!;
+        if (token === undefined) {
+            // The backend runs every tool call before ending the stream, so
+            // the request is no longer needed once the end marker arrives.
+            // Without this, `requests` retains every prompt (and its tool
+            // handlers) for the lifetime of the window.
+            this.requests.delete(id);
+        }
         streamState.tokens.push(token);
         if (streamState.resolve) {
             streamState.resolve(token);
