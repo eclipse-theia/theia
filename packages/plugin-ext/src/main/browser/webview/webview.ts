@@ -50,7 +50,7 @@ import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { FileOperationError, FileOperationResult } from '@theia/filesystem/lib/common/files';
 import { BinaryBufferReadableStream } from '@theia/core/lib/common/buffer';
 import { ExtractableWidget } from '@theia/core/lib/browser/widgets/extractable-widget';
-import { MenuPath, ILogger } from '@theia/core';
+import { MenuPath, ILogger, MessageService, nls } from '@theia/core';
 import { ContextMenuRenderer } from '@theia/core/lib/browser';
 import { ContextKeyService } from '@theia/core/lib/browser/context-key-service';
 import { PluginViewWidget } from '../view/plugin-view-widget.js';
@@ -78,7 +78,8 @@ export enum WebviewMessageChannels {
     didMouseDown = 'did-mousedown',
     didMouseUp = 'did-mouseup',
     onconsole = 'onconsole',
-    didcontextmenu = 'did-context-menu'
+    didcontextmenu = 'did-context-menu',
+    serviceWorkerError = 'service-worker-error'
 }
 
 export interface WebviewContentOptions {
@@ -167,6 +168,9 @@ export class WebviewWidget extends BaseWidget implements StatefulWidget, Extract
 
     @inject(ContextKeyService)
     protected readonly contextKeyService: ContextKeyService;
+
+    @inject(MessageService)
+    protected readonly messageService: MessageService;
 
     @inject(ILogger) @named('plugin-ext:WebviewWidget')
     protected readonly logger: ILogger;
@@ -349,6 +353,10 @@ export class WebviewWidget extends BaseWidget implements StatefulWidget, Extract
 
         this.toHide.push(this.on(WebviewMessageChannels.didcontextmenu, (event: { clientX: number, clientY: number, context: any }) => {
             this.handleContextMenu(event);
+        }));
+
+        this.toHide.push(this.on(WebviewMessageChannels.serviceWorkerError, (error: string) => {
+            this.messageService.error(nls.localizeByDefault('Error loading webview: {0}', error));
         }));
 
         this.style();
