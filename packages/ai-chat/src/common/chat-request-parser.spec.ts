@@ -403,6 +403,7 @@ describe('ChatRequestParserImpl', () => {
             getAgent: sinon.stub().withArgs('agentA').returns(createAgent('agentA')),
             getAgents: sinon.stub().returns([createAgent('agentA')]),
         });
+        (tool as unknown as { aiSettingsService: unknown }).aiSettingsService = { getAgentSettings: async () => undefined };
 
         const sendRequest = sinon.stub().callsFake(async (_sessionId: string, request: ChatRequest) => {
             const parseResult = await parser.parseChatRequest(request, ChatAgentLocation.Panel, { variables: [] });

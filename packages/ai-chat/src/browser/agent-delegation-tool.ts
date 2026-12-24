@@ -15,7 +15,7 @@
 // *****************************************************************************
 
 import { inject, injectable, named } from '@theia/core/shared/inversify';
-import { AGENT_DELEGATION_FUNCTION_ID, ToolInvocationContext, ToolProvider, ToolRequest } from '@theia/ai-core';
+import { AGENT_DELEGATION_FUNCTION_ID, AISettingsService, ToolInvocationContext, ToolProvider, ToolRequest } from '@theia/ai-core';
 import { Disposable, ILogger } from '@theia/core';
 import {
     assertChatContext,
@@ -50,6 +50,9 @@ export class AgentDelegationTool implements ToolProvider {
 
     @inject(ChatServiceFactory)
     protected readonly getChatService: () => ChatService;
+
+    @inject(AISettingsService)
+    protected readonly aiSettingsService: AISettingsService;
 
     @inject(ILogger) @named('ai-chat:AgentDelegationTool')
     protected readonly logger: ILogger;
@@ -246,8 +249,14 @@ export class AgentDelegationTool implements ToolProvider {
             // session is long-lived, so leaking a listener per failed round would forward its events
             // into stale parent responses.
             try {
+                // In a direct chat the chat input adds the agent's saved capability settings to the request.
+                // Delegated requests bypass it, so add the settings of the delegated agent here.
+                const agentSettings = await this.aiSettingsService.getAgentSettings(agentId);
                 const chatRequest: ChatRequest = {
                     text: `@${agentId} ${prompt}`,
+                    capabilityOverrides: agentSettings?.capabilityOverrides,
+                    genericCapabilitySelections: agentSettings?.genericCapabilitySelections,
+                    serverToolSelections: agentSettings?.serverToolSelections,
                 };
 
                 let response: ChatRequestInvocation | undefined;

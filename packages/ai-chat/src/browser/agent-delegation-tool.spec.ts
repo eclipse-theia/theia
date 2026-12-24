@@ -19,13 +19,14 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 let disableJSDOM = enableJSDOM();
 FrontendApplicationConfigProvider.set({});
 
-import { AIVariableResolutionRequest } from '@theia/ai-core';
+import { AgentSettings, AISettingsService, AIVariableResolutionRequest } from '@theia/ai-core';
 import { CancellationTokenSource, Event } from '@theia/core';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import {
     ActiveSessionChangedEvent,
     ChatAgentService,
+    ChatRequest,
     ChatResponseContent,
     ChatService,
     SessionCreatedEvent,
@@ -54,11 +55,26 @@ function makeStubLogger(): StubLogger {
     return { error: sinon.stub(), warn: sinon.stub(), info: sinon.stub(), debug: sinon.stub() };
 }
 
-function makeAgentDelegationTool(chatAgentService: ChatAgentService, chatService: ChatService, logger: StubLogger = makeStubLogger()): AgentDelegationTool {
+function makeAISettingsService(settings: Record<string, AgentSettings> = {}): AISettingsService {
+    return {
+        getAgentSettings: async agentId => settings[agentId],
+        getSettings: async () => settings,
+        updateAgentSettings: async () => { },
+        onDidChange: Event.None
+    };
+}
+
+function makeAgentDelegationTool(
+    chatAgentService: ChatAgentService,
+    chatService: ChatService,
+    logger: StubLogger = makeStubLogger(),
+    aiSettingsService: AISettingsService = makeAISettingsService()
+): AgentDelegationTool {
     const tool = new AgentDelegationTool();
     Object.defineProperty(tool, 'getChatAgentService', { value: () => chatAgentService });
     Object.defineProperty(tool, 'getChatService', { value: () => chatService });
     Object.defineProperty(tool, 'logger', { value: logger });
+    Object.defineProperty(tool, 'aiSettingsService', { value: aiSettingsService });
     return tool;
 }
 
@@ -305,6 +321,40 @@ describe('AgentDelegationTool', () => {
             const result = await tool.getTool().handler(argString, ctx);
 
             expect(result).to.equal('agent response\n\n[delegation sessionId: new-session-id]');
+        });
+    });
+
+    describe('delegateToAgent() — saved capability settings', () => {
+        const savedSettings: AgentSettings = {
+            capabilityOverrides: { 'default-on-capability': false },
+            genericCapabilitySelections: { mcpFunctions: ['mcp_server_tool'], skills: ['my-skill'] },
+            serverToolSelections: { anthropic: ['web_search'] }
+        };
+
+        async function delegate(settings: Record<string, AgentSettings>, sessionId?: string): Promise<ChatRequest> {
+            const chatService = makeChatService(makeNewSession());
+            (chatService.getOrRestoreSession as sinon.SinonStub).withArgs('existing-session-id').resolves(makeExistingSession());
+            const tool = makeAgentDelegationTool(makeChatAgentService(), chatService, undefined, makeAISettingsService(settings));
+
+            await tool.getTool().handler(JSON.stringify({ agentId: 'test-agent', prompt: 'do something', sessionId }), makeChatContext());
+
+            return (chatService.sendRequest as sinon.SinonStub).firstCall.args[1];
+        }
+
+        it('sends the saved capability settings of the delegated agent with the request', async () => {
+            expect(await delegate({ 'test-agent': savedSettings })).to.deep.equal({ text: '@test-agent do something', ...savedSettings });
+        });
+
+        it('sends the saved capability settings when resuming a delegation session', async () => {
+            expect(await delegate({ 'test-agent': savedSettings }, 'existing-session-id')).to.deep.equal({ text: '@test-agent do something', ...savedSettings });
+        });
+
+        it('does not send the capability settings of another agent', async () => {
+            const request = await delegate({ 'delegating-agent': savedSettings });
+
+            expect(request.capabilityOverrides).to.be.undefined;
+            expect(request.genericCapabilitySelections).to.be.undefined;
+            expect(request.serverToolSelections).to.be.undefined;
         });
     });
 
