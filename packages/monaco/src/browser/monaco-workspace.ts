@@ -86,6 +86,12 @@ export interface WorkspaceFolder {
     readonly index: number;
 }
 
+export interface PreparedTextEdits {
+    readonly reference: Awaited<ReturnType<MonacoTextModelService['createModelReference']>>;
+    readonly editOperations: monaco.editor.IIdentifiedSingleEditOperation[];
+    readonly eol?: EndOfLineSequence;
+}
+
 @injectable()
 export class MonacoWorkspace {
 
@@ -245,14 +251,10 @@ export class MonacoWorkspace {
                 await this.performFileEdits(<MonacoResourceFileEdit[]>fileEdits);
             }
 
-            if (textEdits.length > 0) {
-                const result = await this.performTextEdits(<MonacoResourceTextEdit[]>textEdits);
+            if (textEdits.length > 0 || snippetEdits.length > 0) {
+                const result = await this.performTextEdits(textEdits, snippetEdits);
                 totalEdits += result.totalEdits;
                 totalFiles += result.totalFiles;
-            }
-
-            if (snippetEdits.length > 0) {
-                await this.performSnippetEdits(<MonacoResourceTextEdit[]>snippetEdits);
             }
 
             // when enabled (option AND setting) loop over all dirty working copies and trigger save
@@ -291,7 +293,10 @@ export class MonacoWorkspace {
         return nls.localizeByDefault('Made {0} text edits in one file', totalEdits);
     }
 
-    protected async performTextEdits(edits: MonacoResourceTextEdit[]): Promise<{
+    /**
+     * Applies all edits or, if a document has changed since they were computed, none of them.
+     */
+    protected async performTextEdits(edits: MonacoResourceTextEdit[], snippetEdits: MonacoResourceTextEdit[] = []): Promise<{
         totalEdits: number,
         totalFiles: number
     }> {
@@ -299,12 +304,6 @@ export class MonacoWorkspace {
         let totalFiles = 0;
         const resourceEdits = new Map<string, MonacoResourceTextEdit[]>();
         for (const edit of edits) {
-            if (typeof edit.versionId === 'number') {
-                const model = this.textModelService.get(edit.resource.toString());
-                if (model && model.textEditorModel.getVersionId() !== edit.versionId) {
-                    throw new Error(`${model.uri} has changed in the meantime`);
-                }
-            }
             const key = edit.resource.toString();
             let array = resourceEdits.get(key);
             if (!array) {
@@ -313,58 +312,85 @@ export class MonacoWorkspace {
             }
             array.push(edit);
         }
-        const pending: Promise<void>[] = [];
-        for (const [key, value] of resourceEdits) {
-            pending.push((async () => {
-                const uri = monaco.Uri.parse(key);
-                let eol: EndOfLineSequence | undefined;
-                const editOperations: monaco.editor.IIdentifiedSingleEditOperation[] = [];
-                const minimalEdits = await StandaloneServices.get(IEditorWorkerService)
-                    .computeMoreMinimalEdits(uri, value.map(edit => this.transformSnippetStringToInsertText(edit)));
-                if (minimalEdits) {
-                    for (const textEdit of minimalEdits) {
-                        if (typeof textEdit.eol === 'number') {
-                            eol = textEdit.eol;
-                        }
-                        if (monaco.Range.isEmpty(textEdit.range) && !textEdit.text) {
-                            // skip no-op
-                            continue;
-                        }
-                        editOperations.push({
-                            forceMoveMarkers: false,
-                            range: monaco.Range.lift(textEdit.range),
-                            text: textEdit.text
-                        });
-                    }
-                }
-                if (!editOperations.length && eol === undefined) {
-                    return;
-                }
-                const reference = await this.textModelService.createModelReference(uri);
-                try {
-                    const document = reference.object as MonacoEditorModel;
-                    const model = document.textEditorModel;
-                    const editor = MonacoEditor.findByDocument(this.editorManager, document)[0];
-                    const cursorState = editor?.getControl().getSelections() ?? [];
-                    // start a fresh operation
-                    model.pushStackElement();
-                    if (editOperations.length) {
-                        model.pushEditOperations(cursorState, editOperations, () => cursorState);
-                    }
-                    if (eol !== undefined) {
-                        model.pushEOL(eol);
-                    }
-                    // push again to make this change an undoable operation
-                    model.pushStackElement();
-                    totalFiles += 1;
-                    totalEdits += editOperations.length;
-                } finally {
-                    reference.dispose();
-                }
-            })());
+        const preparations = await Promise.allSettled(Array.from(resourceEdits, ([key, value]) => this.prepareTextEdits(monaco.Uri.parse(key), value)));
+        const preparedEdits = preparations.flatMap(preparation => preparation.status === 'fulfilled' && preparation.value ? [preparation.value] : []);
+        try {
+            const failure = preparations.find(preparation => preparation.status === 'rejected');
+            if (failure) {
+                throw failure.reason;
+            }
+            // Do not await between this check and the last write: a document could change in the meantime.
+            this.checkVersions([...edits, ...snippetEdits]);
+            for (const preparedEdit of preparedEdits) {
+                this.writeTextEdits(preparedEdit);
+                totalFiles += 1;
+                totalEdits += preparedEdit.editOperations.length;
+            }
+            if (snippetEdits.length > 0) {
+                await this.performSnippetEdits(snippetEdits);
+            }
+        } finally {
+            preparedEdits.forEach(({ reference }) => reference.dispose());
         }
-        await Promise.all(pending);
         return { totalEdits, totalFiles };
+    }
+
+    protected checkVersions(edits: MonacoResourceTextEdit[]): void {
+        for (const edit of edits) {
+            if (typeof edit.versionId === 'number') {
+                const model = this.textModelService.get(edit.resource.toString());
+                if (model && model.textEditorModel.getVersionId() !== edit.versionId) {
+                    throw new Error(`${model.uri} has changed in the meantime`);
+                }
+            }
+        }
+    }
+
+    /**
+     * Resolves to `undefined` if the edits change nothing. Otherwise the caller has to dispose the model reference.
+     */
+    protected async prepareTextEdits(uri: monaco.Uri, edits: MonacoResourceTextEdit[]): Promise<PreparedTextEdits | undefined> {
+        let eol: EndOfLineSequence | undefined;
+        const editOperations: monaco.editor.IIdentifiedSingleEditOperation[] = [];
+        const minimalEdits = await StandaloneServices.get(IEditorWorkerService)
+            .computeMoreMinimalEdits(uri, edits.map(edit => this.transformSnippetStringToInsertText(edit)));
+        if (minimalEdits) {
+            for (const textEdit of minimalEdits) {
+                if (typeof textEdit.eol === 'number') {
+                    eol = textEdit.eol;
+                }
+                if (monaco.Range.isEmpty(textEdit.range) && !textEdit.text) {
+                    // skip no-op
+                    continue;
+                }
+                editOperations.push({
+                    forceMoveMarkers: false,
+                    range: monaco.Range.lift(textEdit.range),
+                    text: textEdit.text
+                });
+            }
+        }
+        if (!editOperations.length && eol === undefined) {
+            return undefined;
+        }
+        return { reference: await this.textModelService.createModelReference(uri), editOperations, eol };
+    }
+
+    protected writeTextEdits({ reference, editOperations, eol }: PreparedTextEdits): void {
+        const document = reference.object as MonacoEditorModel;
+        const model = document.textEditorModel;
+        const editor = MonacoEditor.findByDocument(this.editorManager, document)[0];
+        const cursorState = editor?.getControl().getSelections() ?? [];
+        // start a fresh operation
+        model.pushStackElement();
+        if (editOperations.length) {
+            model.pushEditOperations(cursorState, editOperations, () => cursorState);
+        }
+        if (eol !== undefined) {
+            model.pushEOL(eol);
+        }
+        // push again to make this change an undoable operation
+        model.pushStackElement();
     }
 
     protected async performFileEdits(edits: MonacoResourceFileEdit[]): Promise<void> {
