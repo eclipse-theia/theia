@@ -41,12 +41,22 @@ describe('replaceFfmpeg', () => {
         ffmpegName = ffmpegNameAndLocation().name;
         downloadCount = 0;
 
+        const env = { ...process.env };
+        delete env.ELECTRON_INSTALL_ARCH;
+        delete env.ELECTRON_INSTALL_PLATFORM;
+        delete env.npm_config_arch;
+        delete env.npm_config_platform;
+        sinon.replace(process, 'env', env);
+
         let archiveContent = '';
         sinon.stub(os, 'tmpdir').returns(cacheTmpDir);
         sinon.stub(console, 'warn');
-        sinon.stub(electronGet, 'downloadArtifact').callsFake(async () => {
+        sinon.stub(electronGet, 'downloadArtifact').callsFake(async options => {
             downloadCount++;
-            archiveContent = `ffmpeg-${process.arch}`;
+            if (!('arch' in options)) {
+                throw new Error('Expected a platform-specific FFmpeg archive');
+            }
+            archiveContent = `ffmpeg-${options.arch}`;
             return path.join(tempRoot, 'ffmpeg.zip');
         });
         sinon.stub(unzipper.Open, 'file').callsFake(async () => ({
@@ -79,6 +89,9 @@ describe('replaceFfmpeg', () => {
             throw new Error('Unable to override process.arch');
         }
         Object.defineProperty(process, 'arch', { ...archDescriptor, value: arch });
+        if (process.platform === 'darwin') {
+            process.env.npm_config_arch = arch;
+        }
         try {
             await replaceFfmpeg({ electronVersion, ffmpegPath });
         } finally {
@@ -103,5 +116,27 @@ describe('replaceFfmpeg', () => {
         const arm64Cache = path.join(cacheDirectory, `electron-v${electronVersion}-${process.platform}-arm64`, ffmpegName);
         expect(await fs.promises.readFile(x64Cache, 'utf8')).to.equal('ffmpeg-x64');
         expect(await fs.promises.readFile(arm64Cache, 'utf8')).to.equal('ffmpeg-arm64');
+    });
+
+    it('uses the requested platform and Electron target architecture for the archive and cache', async () => {
+        process.env.ELECTRON_INSTALL_PLATFORM = 'linux';
+        process.env.npm_config_arch = 'x64';
+        process.env.ELECTRON_INSTALL_ARCH = 'arm64';
+        ffmpegName = 'libffmpeg.dylib';
+        const ffmpegPath = await createFfmpegTarget('cross');
+        const options = { platform: 'darwin' as const, electronVersion, ffmpegPath };
+
+        await replaceFfmpeg(options);
+        await replaceFfmpeg(options);
+
+        expect(downloadCount).to.equal(1);
+        sinon.assert.calledWithMatch(electronGet.downloadArtifact as sinon.SinonStub, { platform: 'darwin', arch: 'arm64' });
+        const cache = path.join(cacheTmpDir, 'theia-cli/cache', `electron-v${electronVersion}-darwin-arm64`, ffmpegName);
+        expect(await fs.promises.readFile(cache, 'utf8')).to.equal('ffmpeg-arm64');
+
+        delete process.env.ELECTRON_INSTALL_ARCH;
+        await replaceFfmpeg(options);
+        expect(downloadCount).to.equal(2);
+        expect(await fs.promises.readFile(ffmpegPath, 'utf8')).to.equal('ffmpeg-x64');
     });
 });
