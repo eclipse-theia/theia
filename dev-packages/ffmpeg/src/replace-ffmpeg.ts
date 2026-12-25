@@ -15,6 +15,7 @@
 // *****************************************************************************
 
 import electronGet = require('@electron/get');
+import { execFileSync } from 'child_process';
 import fs = require('fs-extra');
 import os = require('os');
 import path = require('path');
@@ -25,16 +26,18 @@ import { hashFile } from './hash';
 export async function replaceFfmpeg(options: ffmpeg.FfmpegOptions = {}): Promise<void> {
     let shouldDownload = true;
     let shouldReplace = true;
+    const platform = options.platform || process.env.ELECTRON_INSTALL_PLATFORM || process.env.npm_config_platform || process.platform;
     const {
         name: ffmpegName,
         location: ffmpegLocation,
-    } = ffmpeg.ffmpegNameAndLocation(options);
+    } = ffmpeg.ffmpegNameAndLocation({ ...options, platform: platform as NodeJS.Platform });
     const {
         electronDist = path.resolve(require.resolve('electron/package.json'), '..', 'dist'),
         electronVersion = await readElectronVersion(electronDist),
         ffmpegPath = path.resolve(electronDist, ffmpegLocation, ffmpegName),
     } = options;
-    const ffmpegCachedPath = path.join(os.tmpdir(), `theia-cli/cache/electron-v${electronVersion}`, ffmpegName);
+    const arch = electronArch(platform);
+    const ffmpegCachedPath = path.join(os.tmpdir(), `theia-cli/cache/electron-v${electronVersion}-${platform}-${arch}`, ffmpegName);
     if (await fs.pathExists(ffmpegCachedPath)) {
         shouldDownload = false; // If the file is already cached, do not download.
         console.warn('Found cached ffmpeg library.');
@@ -50,7 +53,9 @@ export async function replaceFfmpeg(options: ffmpeg.FfmpegOptions = {}): Promise
     if (shouldDownload) {
         const ffmpegZipPath = await electronGet.downloadArtifact({
             version: electronVersion,
-            artifactName: 'ffmpeg'
+            artifactName: 'ffmpeg',
+            platform,
+            arch
         });
         const ffmpegZip = await unzipper.Open.file(ffmpegZipPath);
         const file = ffmpegZip.files.find(f => f.path.endsWith(ffmpegName));
@@ -71,6 +76,21 @@ export async function replaceFfmpeg(options: ffmpeg.FfmpegOptions = {}): Promise
         await fs.copy(ffmpegCachedPath, ffmpegPath);
         console.warn(`Successfully replaced "${ffmpegPath}".`);
     }
+}
+
+function electronArch(platform: string): string {
+    const arch = process.env.ELECTRON_INSTALL_ARCH || process.env.npm_config_arch || electronGet.getHostArch();
+    // Match Electron's installer when Node runs under Rosetta on Apple Silicon.
+    if (platform === 'darwin' && process.platform === 'darwin' && arch === 'x64' && process.env.npm_config_arch === undefined) {
+        try {
+            if (execFileSync('sysctl', ['-in', 'sysctl.proc_translated'], { encoding: 'utf8' }).trim() === '1') {
+                return 'arm64';
+            }
+        } catch {
+            // Native Intel Macs may not expose this sysctl.
+        }
+    }
+    return arch;
 }
 
 export async function readElectronVersion(electronDist: string): Promise<string> {
