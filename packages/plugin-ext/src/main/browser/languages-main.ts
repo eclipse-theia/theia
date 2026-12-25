@@ -1489,6 +1489,7 @@ export function toMonacoWorkspaceEdit(data: WorkspaceEditDto | undefined): monac
                 return <monaco.languages.IWorkspaceTextEdit>{
                     resource: monaco.Uri.revive(edit.resource),
                     textEdit: edit.textEdit,
+                    versionId: edit.modelVersionId,
                     metadata: edit.metadata
                 };
             } else {

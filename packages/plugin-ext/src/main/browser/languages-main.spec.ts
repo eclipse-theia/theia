@@ -26,7 +26,7 @@ import { expectThrowsAsync } from '@theia/core/lib/common/test/expect';
 import { CellEditType, CellUri } from '@theia/notebook/lib/common';
 import { CellEditOperation } from '@theia/notebook/lib/browser/notebook-types';
 import type { NotebookModel } from '@theia/notebook/lib/browser/view-model/notebook-model';
-import { LanguagesMainImpl } from './languages-main.js';
+import { LanguagesMainImpl, toMonacoWorkspaceEdit } from './languages-main.js';
 
 after(() => disableJSDOM());
 
@@ -97,5 +97,17 @@ describe('LanguagesMainImpl#$changeLanguage', () => {
 
         await expectThrowsAsync(languagesMain.$changeLanguage(cellComponents, 'no-such-language'), /Unknown language ID/);
         expect(notebook.edits).to.be.empty;
+    });
+});
+
+describe('toMonacoWorkspaceEdit', () => {
+
+    it('keeps the document version a text edit was computed on', () => {
+        const resource = new URI('file:///document.txt').toComponents();
+        const textEdit = { range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1 }, text: 'a' };
+
+        const workspaceEdit = toMonacoWorkspaceEdit({ edits: [{ resource, modelVersionId: 4, textEdit }] });
+
+        expect((workspaceEdit.edits[0] as monaco.languages.IWorkspaceTextEdit).versionId).to.equal(4);
     });
 });

@@ -36,6 +36,7 @@ import { MarkdownString as MarkdownStringDTO } from '@theia/core/lib/common/mark
 
 import { TestItemDTO, TestMessageDTO, TestMessageStackFrameDTO } from '../common/test-types.js';
 import { PluginIconPath } from './plugin-icon-path.js';
+import type { EditorsAndDocumentsExtImpl } from './editors-and-documents.js';
 
 const SIDE_GROUP = -2;
 const ACTIVE_GROUP = -1;
@@ -608,26 +609,35 @@ export namespace SignatureHelp {
     }
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function fromWorkspaceEdit(value: theia.WorkspaceEdit, documents?: any): WorkspaceEditDto {
+export function fromWorkspaceEdit(value: theia.WorkspaceEdit, documents?: Pick<EditorsAndDocumentsExtImpl, 'getDocument'>): WorkspaceEditDto {
     const result: WorkspaceEditDto = {
         edits: []
     };
-    for (const entry of (value as types.WorkspaceEdit)._allEntries()) {
+    const entries = (value as types.WorkspaceEdit)._allEntries();
+    // Creating a file over an open document changes its version before the text edits are applied.
+    const createdFiles = new Set<string>();
+    for (const entry of entries) {
+        if (entry?._type === types.FileEditType.File && entry.to && !entry.from) {
+            createdFiles.add(entry.to.toString());
+        }
+    }
+    const getVersion = (uri: theia.Uri): number | undefined => {
+        const key = uri.toString();
+        return createdFiles.has(key) ? undefined : documents?.getDocument(key)?.document.version;
+    };
+    for (const entry of entries) {
         if (entry?._type === types.FileEditType.Text) {
-            const doc = documents ? documents.getDocument(entry.uri.toString()) : undefined;
             const workspaceTextEditDto: WorkspaceTextEditDto = {
                 resource: entry.uri,
-                modelVersionId: doc?.version,
+                modelVersionId: getVersion(entry.uri),
                 textEdit: fromTextEdit(entry.edit),
                 metadata: entry.metadata
             };
             result.edits.push(workspaceTextEditDto);
         } else if (entry?._type === types.FileEditType.Snippet) {
-            const doc = documents ? documents.getDocument(entry.uri.toString()) : undefined;
             const workspaceTextEditDto: WorkspaceTextEditDto = {
                 resource: entry.uri,
-                modelVersionId: doc?.version,
+                modelVersionId: getVersion(entry.uri),
                 textEdit: fromSnippetTextEdit(entry.edit),
                 metadata: entry.metadata
             };

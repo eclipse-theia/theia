@@ -21,7 +21,8 @@ import * as types from './types-impl.js';
 import * as model from '../common/plugin-api-rpc-model.js';
 import { MarkdownString } from './markdown-string.js';
 import { MarkdownString as MarkdownStringInterface } from '@theia/core/lib/common/markdown-rendering';
-import { TaskDto } from '../common/plugin-api-rpc.js';
+import { DocumentsMain, TaskDto, WorkspaceEditDto, WorkspaceTextEditDto } from '../common/plugin-api-rpc.js';
+import { DocumentDataExt } from './document-data.js';
 
 describe('Type converters:', () => {
 
@@ -402,6 +403,39 @@ describe('Type converters:', () => {
             // then
             assert.notStrictEqual(result, undefined);
             assert.deepStrictEqual(result, customTaskDtoWithCommandLine);
+        });
+    });
+
+    describe('#fromWorkspaceEdit', () => {
+        const uri = types.URI.file('/document.txt');
+        const start = new types.Position(0, 0);
+        const openDocument = new DocumentDataExt({} as DocumentsMain, uri, ['text'], '\n', 'plaintext', 4, false, 'utf8');
+        const documents = { getDocument: (id: string) => id === uri.toString() ? openDocument : undefined };
+
+        function textEditVersions(dto: WorkspaceEditDto): (number | undefined)[] {
+            return dto.edits.filter(edit => 'textEdit' in edit).map(edit => (edit as WorkspaceTextEditDto).modelVersionId);
+        }
+
+        it('sends the version of an open document with text and snippet edits', () => {
+            const edit = new types.WorkspaceEdit();
+            edit.set(uri, [types.TextEdit.insert(start, 'a'), types.SnippetTextEdit.insert(start, new types.SnippetString('b'))]);
+
+            assert.deepStrictEqual(textEditVersions(Converter.fromWorkspaceEdit(edit, documents)), [4, 4]);
+        });
+
+        it('sends no version for a document that is not open', () => {
+            const edit = new types.WorkspaceEdit();
+            edit.insert(types.URI.file('/closed.txt'), start, 'a');
+
+            assert.deepStrictEqual(textEditVersions(Converter.fromWorkspaceEdit(edit, documents)), [undefined]);
+        });
+
+        it('sends no version for a file the same edit creates', () => {
+            const edit = new types.WorkspaceEdit();
+            edit.createFile(uri, { overwrite: true });
+            edit.set(uri, [types.TextEdit.insert(start, 'a'), types.SnippetTextEdit.insert(start, new types.SnippetString('b'))]);
+
+            assert.deepStrictEqual(textEditVersions(Converter.fromWorkspaceEdit(edit, documents)), [undefined, undefined]);
         });
     });
 
