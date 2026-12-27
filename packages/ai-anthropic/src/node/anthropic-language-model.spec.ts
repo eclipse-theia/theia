@@ -16,7 +16,7 @@
 
 import { expect } from 'chai';
 import { Container, injectable } from '@theia/core/shared/inversify';
-import { ILogger } from '@theia/core';
+import { CancellationToken, CancellationTokenSource, Disposable, ILogger } from '@theia/core';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import {
     ANTHROPIC_MESSAGE_ID_DATA_KEY, ANTHROPIC_RESULT_BLOCK_DATA_KEY, AnthropicModel, AnthropicModelParams, DEFAULT_MAX_TOKENS, addCacheControlToLastMessage,
@@ -1642,3 +1642,83 @@ async function collectParts(model: AnthropicModel, text: string): Promise<Langua
     }
     return parts;
 }
+
+function trackedToken(): { source: CancellationTokenSource, token: CancellationToken, live: Set<Disposable> } {
+    const source = new CancellationTokenSource();
+    const live = new Set<Disposable>();
+    const token: CancellationToken = {
+        get isCancellationRequested(): boolean { return source.token.isCancellationRequested; },
+        onCancellationRequested: listener => {
+            const registration = source.token.onCancellationRequested(listener);
+            live.add(registration);
+            return { dispose: () => { live.delete(registration); registration.dispose(); } };
+        }
+    };
+    return { source, token, live };
+}
+
+describe('AnthropicModel - cancellation listeners', () => {
+
+    const toolRound = [
+        { type: 'message_start', message: { role: 'assistant', content: [], usage: { input_tokens: 1, output_tokens: 0 } } },
+        { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'call_1', name: 'myTool', input: {} } },
+        { type: 'content_block_stop', index: 0 }
+    ];
+    async function run(rounds: (object[] | Error)[], onEvent: (round: number, source: CancellationTokenSource) => boolean | void = () => { }): Promise<{
+        liveAtStart: number[], aborted: number[], live: number
+    }> {
+        const { source, token, live } = trackedToken();
+        const liveAtStart: number[] = [];
+        const aborted: number[] = [];
+        const ModelClass = injectable()(class extends AnthropicModel {
+            protected override initializeAnthropic(): Anthropic {
+                const stream = () => {
+                    const round = liveAtStart.push(live.size);
+                    const events = rounds[round - 1] ?? [];
+                    async function* iterate(): AsyncGenerator<object> {
+                        if (events instanceof Error) {
+                            throw events;
+                        }
+                        yield* events;
+                    }
+                    return Object.assign(iterate(), { on: () => { }, abort: () => aborted.push(round) });
+                };
+                return { baseURL: 'https://api.anthropic.com', messages: { stream }, beta: { messages: { stream } } } as unknown as Anthropic;
+            }
+        });
+        const model = buildModel(ModelClass, {
+            id: 'test-id', model: 'claude-opus-4-5', status: { status: 'ready' }, enableStreaming: true, useCaching: false,
+            apiKey: () => 'test-key', url: undefined
+        });
+        const response = await model.request({
+            messages: [{ actor: 'user', type: 'text', text: 'go' }],
+            tools: [{ id: 'myTool', name: 'myTool', parameters: { type: 'object', properties: {} }, handler: async () => 'ok' }],
+            agentId: 'test', sessionId: 'session', requestId: 'req'
+        }, token);
+        try {
+            if ('stream' in response) {
+                for await (const _part of response.stream) {
+                    if (onEvent(liveAtStart.length, source)) {
+                        break;
+                    }
+                }
+            }
+        } catch { /* the failing-stream case only looks at the listeners */ }
+        return { liveAtStart, aborted, live: live.size };
+    }
+
+    it('keeps no listener from earlier tool rounds', async () => {
+        expect(await run([toolRound, toolRound])).to.deep.equal({ liveAtStart: [0, 0, 0], aborted: [], live: 0 });
+    });
+
+    it('aborts only the running round when cancelled', async () => {
+        expect((await run([toolRound, toolRound], (round, source) => { if (round === 2) { source.cancel(); } })).aborted).to.deep.equal([2]);
+    });
+
+    it('removes the listener on a stream error, an early stop and a thinking retry', async () => {
+        const mismatch = Object.assign(new Error('The block is bound to a different conversation.'), { status: 400 });
+        expect((await run([new Error('boom')])).live).to.equal(0);
+        expect((await run([toolRound], () => true)).live).to.equal(0);
+        expect((await run([mismatch])).liveAtStart).to.deep.equal([0, 0]);
+    });
+});

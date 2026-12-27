@@ -650,7 +650,7 @@ export class AnthropicModel implements LanguageModel {
                 { maxRetries: this.maxRetries }) as unknown as ReturnType<Anthropic['messages']['stream']>
             : anthropic.messages.stream(params, { maxRetries: this.maxRetries });
 
-        cancellationToken?.onCancellationRequested(() => {
+        const abortListener = cancellationToken?.onCancellationRequested(() => {
             stream.abort();
         });
         const that = this;
@@ -815,6 +815,8 @@ export class AnthropicModel implements LanguageModel {
                         throw error;
                     }
                 } finally {
+                    // This round's stream is done: drop its listener before a retry or the next tool round adds one.
+                    abortListener?.dispose();
                     // Yield partial usage data when stream is aborted before message_stop
                     if (!usageYielded && currentMessage) {
                         yield {
