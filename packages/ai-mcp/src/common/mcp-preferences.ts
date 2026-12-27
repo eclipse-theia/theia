@@ -84,7 +84,9 @@ Example configuration:\n\
                     env: {
                         type: 'object',
                         title: nls.localize('theia/ai/mcp/servers/env/title', 'Environment variables'),
-                        markdownDescription: nls.localize('theia/ai/mcp/servers/env/mdDescription', 'Optional environment variables to set for the server, such as an API key.'),
+                        markdownDescription: nls.localize('theia/ai/mcp/servers/env/mdDescription',
+                            'Optional environment variables to set for the server. Values may reference backend environment variables using ${env:NAME} or ${env.NAME}. ' +
+                            'Missing variables resolve to an empty string.'),
                         additionalProperties: {
                             type: 'string'
                         }
@@ -135,8 +137,8 @@ Example configuration:\n\
                         type: 'object',
                         title: nls.localizeByDefault('Headers'),
                         markdownDescription: nls.localize('theia/ai/mcp/servers/headers/mdDescription',
-                            'Optional additional headers included with each request to the server. Header values are stored in preferences as plain text; ' +
-                            'avoid workspace settings if they contain sensitive values.'),
+                            'Optional additional headers included with each request to the server. Use ${env:NAME} or ${env.NAME} to reference a backend environment variable. ' +
+                            'Literal values are stored in preferences as plain text; avoid workspace settings if they contain sensitive values.'),
                         additionalProperties: {
                             type: 'string'
                         }
