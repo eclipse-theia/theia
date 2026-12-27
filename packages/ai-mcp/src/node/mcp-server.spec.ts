@@ -864,6 +864,36 @@ describe('MCPServer stdio spawn parameters', () => {
         }
     });
 
+    it('does not resolve inherited properties as environment variables', () => {
+        const name = 'toString';
+        const hadOwnValue = Object.hasOwn(process.env, name);
+        const previous = process.env[name];
+        delete process.env[name];
+        try {
+            expect(parametersFor({ env: { TOKEN: '${env:toString}' } }).env?.TOKEN).to.equal('');
+        } finally {
+            if (hadOwnValue && previous !== undefined) {
+                process.env[name] = previous;
+            }
+        }
+    });
+
+    it('resolves environment variables whose names match inherited properties', () => {
+        const name = 'toString';
+        const hadOwnValue = Object.hasOwn(process.env, name);
+        const previous = process.env[name];
+        process.env[name] = 'configured-value';
+        try {
+            expect(parametersFor({ env: { TOKEN: '${env.toString}' } }).env?.TOKEN).to.equal('configured-value');
+        } finally {
+            if (hadOwnValue && previous !== undefined) {
+                process.env[name] = previous;
+            } else {
+                delete process.env[name];
+            }
+        }
+    });
+
     it('resolves remote headers and authorization when connecting', async () => {
         const previous = process.env.THEIA_MCP_SPEC_REMOTE_TOKEN;
         process.env.THEIA_MCP_SPEC_REMOTE_TOKEN = 'remote-token';

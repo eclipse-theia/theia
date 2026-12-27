@@ -260,7 +260,8 @@ export class MCPServer {
     }
 
     protected resolveEnvironmentVariables(value: string): string {
-        return value.replace(/\$\{env[.:]([^}]+)\}/g, (match, name: string) => process.env[name] ?? '');
+        return value.replace(/\$\{env[.:]([^}]+)\}/g, (match, name: string) =>
+            Object.hasOwn(process.env, name) ? process.env[name] ?? '' : '');
     }
 
     /**
