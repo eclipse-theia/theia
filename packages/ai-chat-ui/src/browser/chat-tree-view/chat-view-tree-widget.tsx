@@ -197,6 +197,9 @@ export class ChatViewTreeWidget extends TreeWidget {
      */
     protected _showScrollButton = false;
 
+    protected touchStartY: number | undefined;
+    protected activeScrollbarDrag: { scroller: HTMLElement, lastScrollTop: number, pointerId: number } | undefined;
+
     onScrollLockChange?: (temporaryLocked: boolean) => void;
 
     set shouldScrollToEnd(shouldScrollToEnd: boolean) {
@@ -362,6 +365,11 @@ export class ChatViewTreeWidget extends TreeWidget {
                 requestAnimationFrame(settle);
                 return;
             }
+            if (expanded) {
+                // Expansion can make Virtuoso report that the viewport left the bottom. Cancel any debounced
+                // auto-follow from that layout change before placing the find result in view.
+                this.scheduleUpdateScrollToRow.cancel();
+            }
             this.findHighlighter.scrollCurrentIntoView(this.node);
         };
         if (this.findHighlighter.findRow(this.node, match.nodeId)) {
@@ -382,6 +390,29 @@ export class ChatViewTreeWidget extends TreeWidget {
         // stuck and every keybinding scoped to it dead until the page is reloaded.
         this.addEventListener(this.node, 'focusin', () => this.chatResponseFocusKey.set(true));
         this.addEventListener(this.node, 'focusout', () => this.chatResponseFocusKey.set(false));
+        this.addEventListener(this.node, 'wheel', this.handleWheelIntent.bind(this), true);
+        this.addEventListener(this.node, 'keydown', this.handleScrollKeydown.bind(this), true);
+        this.addEventListener(this.node, 'touchstart', this.handleTouchStart.bind(this), true);
+        this.addEventListener(this.node, 'touchmove', this.handleTouchMove.bind(this), true);
+        this.addEventListener(this.node, 'touchend', this.clearTouchStart.bind(this), true);
+        this.addEventListener(this.node, 'touchcancel', this.clearTouchStart.bind(this), true);
+        this.addEventListener(this.node, 'pointerdown', this.handlePointerDown.bind(this), true);
+        this.addEventListener(this.node, 'pointerup', this.clearScrollbarDrag.bind(this), true);
+        this.addEventListener(this.node, 'pointercancel', this.clearScrollbarDrag.bind(this), true);
+        this.addEventListener(this.node, 'scroll', this.handleScrollDuringScrollbarDrag.bind(this), true);
+        this.addEventListener(this.node, 'blur', this.clearScrollIntent.bind(this), true);
+        this.addEventListener(this.node, 'click', this.handleDetailsExpansion.bind(this), true);
+        const view = this.node.ownerDocument.defaultView;
+        if (view) {
+            const clearScrollbarDrag = this.clearScrollbarDrag.bind(this);
+            view.addEventListener('pointerup', clearScrollbarDrag, true);
+            view.addEventListener('pointercancel', clearScrollbarDrag, true);
+            this.toDisposeOnDetach.push(Disposable.create(() => {
+                view.removeEventListener('pointerup', clearScrollbarDrag, true);
+                view.removeEventListener('pointercancel', clearScrollbarDrag, true);
+                this.clearScrollIntent();
+            }));
+        }
         // The tree node is a React root, so the find bar is attached as a sibling right before it,
         // the same way the core TreeWidget hosts its SearchBox.
         if (this.findWidget.isAttached) {
@@ -393,6 +424,7 @@ export class ChatViewTreeWidget extends TreeWidget {
     }
 
     protected override onBeforeDetach(msg: Message): void {
+        this.clearScrollIntent();
         this.chatResponseFocusKey.set(false);
         if (this.findWidget.isAttached) {
             Widget.detach(this.findWidget);
@@ -409,12 +441,138 @@ export class ChatViewTreeWidget extends TreeWidget {
                 this._showScrollButton = false;
                 this.setTemporaryScrollLock(false);
             } else {
-                // Left the bottom — lock auto-scroll and show the button
-                this._showScrollButton = true;
-                this.setTemporaryScrollLock(true);
+                // The viewport may leave the bottom because its size or the content changed. Only a user
+                // action locks auto-scroll; otherwise ask the tree to follow the new end position.
+                this._showScrollButton = !this.shouldScrollToEnd;
+                if (this.shouldScrollToEnd && !this.findWidget.currentMatch) {
+                    this.scheduleUpdateScrollToRow();
+                }
             }
             this.update();
         }
+    }
+
+    protected handleWheelIntent(event: WheelEvent): void {
+        const target = event.target;
+        if (event.deltaY < 0 && !this.isEditableScrollTarget(target) && this.canChatScrollerConsumeUpwardScroll(target)) {
+            this.lockAutoScrollForUserAction();
+        }
+    }
+
+    protected handleScrollKeydown(event: KeyboardEvent): void {
+        const target = event.target;
+        if (this.isEditableScrollTarget(target)) {
+            return;
+        }
+        const scrollsUp = event.key === 'ArrowUp' || event.key === 'PageUp' || event.key === 'Home' || (event.key === ' ' && event.shiftKey);
+        if (scrollsUp && this.canChatScrollerConsumeUpwardScroll(event.target)) {
+            this.lockAutoScrollForUserAction();
+        }
+    }
+
+    protected handleTouchStart(event: TouchEvent): void {
+        this.touchStartY = event.touches[0]?.clientY;
+    }
+
+    protected handleTouchMove(event: TouchEvent): void {
+        const currentY = event.touches[0]?.clientY;
+        if (currentY !== undefined && this.touchStartY !== undefined && currentY > this.touchStartY &&
+            this.canChatScrollerConsumeUpwardScroll(event.target)) {
+            this.lockAutoScrollForUserAction();
+        }
+        this.touchStartY = currentY;
+    }
+
+    protected clearTouchStart(): void {
+        this.touchStartY = undefined;
+    }
+
+    protected handlePointerDown(event: PointerEvent): void {
+        const scrollers = this.getScrollableAncestors(event.target);
+        const scroller = scrollers[scrollers.length - 1];
+        if (!scroller || event.target !== scroller) {
+            return;
+        }
+        const bounds = scroller.getBoundingClientRect();
+        // A scrollbar occupies the right edge of the scroller. Allow for overlay scrollbars, whose width is zero.
+        const scrollbarWidth = Math.max(12, bounds.width - scroller.clientWidth);
+        if (event.clientX >= bounds.right - scrollbarWidth) {
+            this.activeScrollbarDrag = { scroller, lastScrollTop: scroller.scrollTop, pointerId: event.pointerId };
+        }
+    }
+
+    protected handleScrollDuringScrollbarDrag(event: globalThis.Event): void {
+        const drag = this.activeScrollbarDrag;
+        if (drag && event.target === drag.scroller) {
+            const scrollTop = drag.scroller.scrollTop;
+            if (scrollTop < drag.lastScrollTop) {
+                this.lockAutoScrollForUserAction();
+            }
+            drag.lastScrollTop = scrollTop;
+        }
+    }
+
+    protected clearScrollbarDrag(event?: PointerEvent): void {
+        if (!event || this.activeScrollbarDrag?.pointerId === event.pointerId) {
+            this.activeScrollbarDrag = undefined;
+        }
+    }
+
+    protected clearScrollIntent(): void {
+        this.touchStartY = undefined;
+        this.activeScrollbarDrag = undefined;
+    }
+
+    protected handleDetailsExpansion(event: MouseEvent): void {
+        const target = event.target;
+        if (!(target instanceof Element) || target.closest('button, a, input, select, textarea, [contenteditable="true"]')) {
+            return;
+        }
+        const summary = target.closest('summary');
+        if (summary?.parentElement instanceof HTMLDetailsElement && !summary.parentElement.open) {
+            this.lockAutoScrollForUserAction();
+        }
+    }
+
+    protected lockAutoScrollForUserAction(): void {
+        if (!this.shouldScrollToEnd && this._showScrollButton) {
+            return;
+        }
+        this.setTemporaryScrollLock(true);
+        this._showScrollButton = true;
+        this.update();
+    }
+
+    protected canChatScrollerConsumeUpwardScroll(target: EventTarget | null): boolean {
+        const scrollers = this.getScrollableAncestors(target);
+        const chatScroller = scrollers[scrollers.length - 1] ?? (target === this.node ? this.findChatScroller() : undefined);
+        return !!chatScroller && chatScroller.scrollTop > 0 && !scrollers.slice(0, -1).some(scroller => scroller.scrollTop > 0);
+    }
+
+    protected isEditableScrollTarget(target: EventTarget | null): boolean {
+        return target instanceof Element && !!target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .theia-ChatInput');
+    }
+
+    protected findChatScroller(): HTMLElement | undefined {
+        const scroller = this.node.querySelector<HTMLElement>('[data-virtuoso-scroller]');
+        return scroller && this.isScrollable(scroller) ? scroller : undefined;
+    }
+
+    protected getScrollableAncestors(target: EventTarget | null): HTMLElement[] {
+        const scrollers: HTMLElement[] = [];
+        let element = target instanceof Element ? target : undefined;
+        while (element && element !== this.node) {
+            if (element instanceof HTMLElement && this.isScrollable(element)) {
+                scrollers.push(element);
+            }
+            element = element.parentElement ?? undefined;
+        }
+        return scrollers;
+    }
+
+    protected isScrollable(element: HTMLElement): boolean {
+        const overflowY = window.getComputedStyle(element).overflowY || element.style.overflowY;
+        return (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') && element.scrollHeight > element.clientHeight;
     }
 
     protected setTemporaryScrollLock(enabled: boolean): void {
@@ -805,6 +963,7 @@ export class ChatViewTreeWidget extends TreeWidget {
             return;
         }
         if (this.collapsedNodeIds.delete(node.id)) {
+            this.lockAutoScrollForUserAction();
             this.update();
             return;
         }
