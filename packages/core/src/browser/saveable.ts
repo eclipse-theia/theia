@@ -364,11 +364,11 @@ export interface SaveAsOptions extends SaveOptions {
  */
 const DIRTY_CLASS = 'theia-mod-dirty';
 export function setDirty(widget: Widget, dirty: boolean): void {
-    const dirtyClass = ` ${DIRTY_CLASS}`;
-    widget.title.className = widget.title.className.replace(dirtyClass, '');
+    const classes = widget.title.className.split(/[\t\n\f\r ]+/).filter(name => name && name !== DIRTY_CLASS);
     if (dirty) {
-        widget.title.className += dirtyClass;
+        classes.push(DIRTY_CLASS);
     }
+    widget.title.className = classes.join(' ');
 }
 
 export class ShouldSaveDialog extends AbstractDialog<boolean> {
