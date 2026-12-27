@@ -532,7 +532,10 @@ export class WorkspaceFunctionScope {
             return false;
         }
         const relativePath = workspaceRoot.relative(stat.resource);
-        if (!relativePath) {
+        // An empty relative path means `stat` is the root itself. It is not a valid input for the
+        // matcher (which rejects empty and absolute paths), and the root cannot be ignored by its
+        // own .gitignore rules.
+        if (!relativePath || relativePath.toString() === '') {
             return false;
         }
         const relativePathStr = relativePath.toString() + (stat.isDirectory ? '/' : '');
@@ -1014,6 +1017,9 @@ export class GetWorkspaceFileList implements ToolProvider {
     @inject(WorkspaceFunctionScope)
     protected workspaceScope: WorkspaceFunctionScope;
 
+    @inject(ILogger) @named('ai-ide:GetWorkspaceFileList')
+    protected readonly logger: ILogger;
+
     async getProjectFileList(path?: string, cancellationToken?: CancellationToken): Promise<string> {
         if (cancellationToken?.isCancellationRequested) {
             return JSON.stringify({ error: 'Operation cancelled by user' });
@@ -1050,7 +1056,10 @@ export class GetWorkspaceFileList implements ToolProvider {
             }
             return await this.listFilesDirectly(stat, cancellationToken);
         } catch (error) {
-            return JSON.stringify({ error: 'Directory not found' });
+            // Do not mask unexpected failures as "Directory not found": that is only correct when the
+            // directory really does not exist, which is handled above and by resolveAccessiblePath.
+            this.logger.error(`Failed to list the contents of '${path}':`, error);
+            return JSON.stringify({ error: error instanceof Error ? error.message : 'Directory not found' });
         }
     }
 
