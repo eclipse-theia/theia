@@ -39,7 +39,7 @@ import {
     LanguageModelTextResponse,
     UserRequest
 } from '@theia/ai-core';
-import { CancellationToken, ILogger } from '@theia/core';
+import { CancellationToken, Disposable, ILogger } from '@theia/core';
 import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
 import { ChatRequest, Message, Ollama, Options, Tool, ToolCall as OllamaToolCall } from 'ollama';
 import { createProxyFetch } from '@theia/ai-core/lib/node';
@@ -182,7 +182,7 @@ export class OllamaModel implements LanguageModel {
             think: thinkParam
         });
 
-        cancellation?.onCancellationRequested(() => {
+        const abortListener = cancellation?.onCancellationRequested(() => {
             responseStream.abort();
         });
 
@@ -198,6 +198,7 @@ export class OllamaModel implements LanguageModel {
 
                 // Ollama does not have ids, so we use the most recent chunk.created_at timestamp as repalcement
                 let lastUpdated: Date = new Date();
+                let streamRead = false;
 
                 try {
                     for await (const chunk of responseStream) {
@@ -227,6 +228,8 @@ export class OllamaModel implements LanguageModel {
                             }
                         }
                     }
+                    streamRead = true;
+                    abortListener?.dispose();
 
                     if (toolCalls && toolCalls.length > 0) {
                         chatRequest.messages.push({
@@ -261,6 +264,11 @@ export class OllamaModel implements LanguageModel {
                 } catch (error) {
                     that.logger.error('Error in Ollama streaming:', error.message);
                     throw error;
+                } finally {
+                    if (!streamRead) {
+                        responseStream.abort();
+                    }
+                    abortListener?.dispose();
                 }
             }
         };
@@ -325,6 +333,7 @@ export class OllamaModel implements LanguageModel {
         cancellation?: CancellationToken,
         reasoning?: ReasoningSettings
     ): Promise<LanguageModelResponse> {
+        let abortListener: Disposable | undefined;
         try {
             // even though we have a non-streaming request, we still use the streaming version for two reasons:
             // 1. we can abort the stream if the request is cancelled instead of having to wait for the entire response
@@ -332,7 +341,7 @@ export class OllamaModel implements LanguageModel {
             const supportsThinking = await this.checkThinkingSupport(ollama, chatRequest.model);
             const thinkParam = supportsThinking ? this.getThinkingParameter(reasoning, chatRequest.model) : false;
             const responseStream = await ollama.chat({ ...chatRequest, stream: true, think: thinkParam });
-            cancellation?.onCancellationRequested(() => {
+            abortListener = cancellation?.onCancellationRequested(() => {
                 responseStream.abort();
             });
 
@@ -365,6 +374,7 @@ export class OllamaModel implements LanguageModel {
                     }
                 }
             }
+            abortListener?.dispose();
 
             // process any tool calls by adding all of them to the messages of the conversation
             if (toolCalls && toolCalls.length > 0) {
@@ -393,6 +403,8 @@ export class OllamaModel implements LanguageModel {
         } catch (error) {
             this.logger.error('Error in ollama call:', error.message);
             throw error;
+        } finally {
+            abortListener?.dispose();
         }
     }
 

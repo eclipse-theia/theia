@@ -16,7 +16,7 @@
 
 import { expect } from 'chai';
 import { Container, injectable } from '@theia/core/shared/inversify';
-import { ILogger } from '@theia/core';
+import { CancellationToken, CancellationTokenSource, Disposable, ILogger } from '@theia/core';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { LanguageModelMessage, ToolCallExecutor, ToolCallExecutorImpl } from '@theia/ai-core';
 import { Message, Ollama } from 'ollama';
@@ -28,12 +28,12 @@ class TestableOllamaModel extends OllamaModel {
         return this.mergeConsecutiveAssistantMessages(messages);
     }
 
-    public callHandleStreamingRequest(ollama: Ollama, messages: Message[]): ReturnType<OllamaModel['handleStreamingRequest']> {
+    public callHandleStreamingRequest(ollama: Ollama, messages: Message[], cancellation?: CancellationToken): ReturnType<OllamaModel['handleStreamingRequest']> {
         return this.handleStreamingRequest(ollama, {
             model: 'test-model',
             messages,
             stream: true
-        });
+        }, cancellation);
     }
 
     public callToOllamaMessage(message: LanguageModelMessage): Message | undefined {
@@ -259,5 +259,95 @@ describe('OllamaModel - proxy fetch caching', () => {
         model.proxy = 'http://proxy:3128';
         model.callInitializeOllama();
         expect(model.getProxyFetch()).to.not.equal(first);
+    });
+});
+
+/** A real cancellation token that also tracks which listeners are still registered. */
+function trackedToken(): { source: CancellationTokenSource, token: CancellationToken, live: Set<Disposable> } {
+    const source = new CancellationTokenSource();
+    const live = new Set<Disposable>();
+    const token: CancellationToken = {
+        get isCancellationRequested(): boolean { return source.token.isCancellationRequested; },
+        onCancellationRequested: listener => {
+            const registration = source.token.onCancellationRequested(listener);
+            live.add(registration);
+            return { dispose: () => { live.delete(registration); registration.dispose(); } };
+        }
+    };
+    return { source, token, live };
+}
+
+describe('OllamaModel - cancellation listeners', () => {
+
+    const chunk = (toolCall: boolean) => ({
+        created_at: new Date(), done: true, done_reason: 'stop',
+        message: { role: 'assistant', content: toolCall ? '' : 'answer', tool_calls: toolCall ? [{ function: { name: 'myTool', arguments: {} } }] : [] }
+    });
+
+    /** Mock client that requests a tool for the given number of rounds, then answers or throws. */
+    function mockClient(toolRounds: number, live: Set<Disposable>, onRound = (_round: number) => { }, error?: Error): { ollama: Ollama, liveAtStart: number[], aborted: number[] } {
+        const liveAtStart: number[] = [];
+        const aborted: number[] = [];
+        const chat = async () => {
+            const round = liveAtStart.push(live.size);
+            return {
+                async *[Symbol.asyncIterator](): AsyncGenerator<object> {
+                    onRound(round);
+                    if (error && round > toolRounds) {
+                        throw error;
+                    }
+                    yield chunk(round <= toolRounds);
+                },
+                abort: () => aborted.push(round)
+            };
+        };
+        return { ollama: { show: async () => ({ capabilities: [] }), chat } as unknown as Ollama, liveAtStart, aborted };
+    }
+
+    async function drain(ollama: Ollama, token: CancellationToken, streaming: boolean, model = createModel()): Promise<void> {
+        if (!streaming) {
+            await model['handleNonStreamingRequest'](ollama, { model: 'test-model', messages: [], stream: false }, token);
+            return;
+        }
+        for await (const _part of (await model.callHandleStreamingRequest(ollama, [], token)).stream) { /* drain */ }
+    }
+
+    for (const streaming of [true, false]) {
+        const mode = streaming ? 'streaming' : 'non-streaming';
+        it(`keeps no listener from earlier ${mode} tool rounds`, async () => {
+            const { token, live } = trackedToken();
+            const { ollama, liveAtStart } = mockClient(2, live);
+            const model = createModel();
+            const liveAtTool: number[] = [];
+            model['processToolCalls'] = async () => { liveAtTool.push(live.size); return []; };
+            await drain(ollama, token, streaming, model);
+            expect(liveAtTool).to.deep.equal([0, 0]);
+            expect(liveAtStart).to.deep.equal([0, 0, 0]);
+            expect(live.size).to.equal(0);
+        });
+
+        it(`aborts only the running ${mode} round when cancelled`, async () => {
+            const { source, token, live } = trackedToken();
+            const { ollama, aborted } = mockClient(1, live, round => { if (round === 2) { source.cancel(); } });
+            await drain(ollama, token, streaming);
+            expect(aborted).to.deep.equal([2]);
+        });
+
+        it(`removes the listener when a ${mode} response fails`, async () => {
+            const { token, live } = trackedToken();
+            const { ollama } = mockClient(0, live, undefined, new Error('boom'));
+            const failure = await drain(ollama, token, streaming).then(() => undefined, error => error.message);
+            expect(failure).to.equal('boom');
+            expect(live.size).to.equal(0);
+        });
+    }
+
+    it('aborts a stream the consumer abandons', async () => {
+        const { token, live } = trackedToken();
+        const { ollama, aborted } = mockClient(0, live);
+        for await (const _part of (await createModel().callHandleStreamingRequest(ollama, [], token)).stream) {
+            break;
+        }
+        expect([aborted, live.size]).to.deep.equal([[1], 0]);
     });
 });
