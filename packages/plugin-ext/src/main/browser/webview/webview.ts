@@ -339,8 +339,10 @@ export class WebviewWidget extends BaseWidget implements StatefulWidget, Extract
             this.keybindings.dispatchKeyDown(data, this.element, true);
         }));
         this.toHide.push(this.on(WebviewMessageChannels.didMouseDown, (data: MouseEvent) => {
-            // We have to dispatch mousedown events so menus will be closed when clicking inside webviews.
+            // We have to dispatch pointerdown events so menus will be closed when clicking inside webviews.
             // See: https://github.com/eclipse-theia/theia/issues/7752
+            this.dispatchMouseEvent('pointerdown', data);
+            // Other listeners, e.g. the `HoverService`, react to mousedown events.
             this.dispatchMouseEvent('mousedown', data);
         }));
         this.toHide.push(this.on(WebviewMessageChannels.didMouseUp, (data: MouseEvent) => {
@@ -367,7 +369,8 @@ export class WebviewWidget extends BaseWidget implements StatefulWidget, Extract
 
     protected dispatchMouseEvent(type: string, data: MouseEvent): void {
         const domRect = this.node.getBoundingClientRect();
-        document.dispatchEvent(new MouseEvent(type, {
+        // The webview may be in a secondary window, which has its own document.
+        this.node.ownerDocument.dispatchEvent(new MouseEvent(type, {
             ...data,
             clientX: domRect.x + data.clientX,
             clientY: domRect.y + data.clientY
