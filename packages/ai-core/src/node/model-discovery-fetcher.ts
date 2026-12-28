@@ -38,7 +38,7 @@ export interface ModelDiscoveryRequest {
     /**
      * Whether a failure means that the provider refused the credential, for example an invalid or revoked
      * API key. Such a failure is returned with {@link ModelDiscoveryResult.credentialsRejected} rather than
-     * thrown: an error loses everything but its message on its way to the frontend.
+     * thrown: on its way to the frontend, an error loses the SDK's error class and its HTTP `status`.
      */
     isCredentialError?(error: unknown): boolean;
 }

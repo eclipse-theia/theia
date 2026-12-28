@@ -76,7 +76,8 @@ export interface OpenAiLanguageModelsManager {
      * Fetches the ids of the text-chat models OpenAI currently offers from its `/v1/models` endpoint,
      * retrying transient connection failures and caching a snapshot for offline use. The endpoint
      * exposes no capability metadata, so non-chat models are filtered out heuristically. Returns an
-     * empty result when no key is configured; falls back to the cached snapshot on failure.
+     * empty result when no key is configured; falls back to the cached snapshot on failure. Sets
+     * `credentialsRejected` when the key was refused.
      */
     fetchAvailableModels(): Promise<ModelDiscoveryResult>;
     /** Reports where the effective API key comes from (preference, environment, or none). */

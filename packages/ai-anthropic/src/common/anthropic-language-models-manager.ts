@@ -60,8 +60,9 @@ export interface AnthropicLanguageModelsManager {
      * transient connection failures and persisting a snapshot for offline use.
      *
      * Requires an API key. Returns an empty result when no key is configured. On a live-fetch
-     * failure it falls back to the cached snapshot (`fromCache: true`) when one exists, and only
-     * throws when there is no cache to fall back to.
+     * failure it falls back to the cached snapshot (`fromCache: true`) when one exists. Without a
+     * cache, it returns an empty result with `credentialsRejected` set when the key was refused,
+     * and throws otherwise.
      */
     fetchAvailableModels(): Promise<ModelDiscoveryResult>;
     /** Reports where the effective API key comes from (preference, environment, or none). */
