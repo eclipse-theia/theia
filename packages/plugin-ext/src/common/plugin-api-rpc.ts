@@ -268,6 +268,14 @@ export interface PluginManagerInitializeParams {
      * @experimental
      */
     telemetryLevel?: TelemetryLevel
+    /**
+     * The global log level the plugin host starts with, a value of the `LogLevel` enum of the plugin API. Defaults to `Info` when absent.
+     */
+    logLevel?: number
+    /**
+     * The own log levels of the log channels by name that the plugin host starts with. A channel without one follows the global log level.
+     */
+    channelLogLevels?: { [channelName: string]: number }
 }
 
 export interface PluginManagerStartParams {
@@ -348,6 +356,11 @@ export interface TerminalServiceExt {
 export interface OutputChannelRegistryExt {
     createOutputChannel(name: string, pluginInfo: PluginInfo): theia.OutputChannel,
     createOutputChannel(name: string, pluginInfo: PluginInfo, options: { log: true }): theia.LogOutputChannel
+    /**
+     * Sets the own log level of the log channels of the given name. Without one they follow the global log level.
+     */
+    $setLogLevel(channelName: string, logLevel: number | undefined): void;
+    $setGlobalLogLevel(logLevel: number): void;
 }
 
 export interface ConnectionMain {
@@ -1613,6 +1626,7 @@ export interface OutputChannelRegistryMain {
     $dispose(channelName: string): PromiseLike<void>;
     $reveal(channelName: string, preserveFocus: boolean): PromiseLike<void>;
     $close(channelName: string): PromiseLike<void>;
+    $registerLogChannel(channelName: string): PromiseLike<void>;
 }
 
 export type CharacterPair = [string, string];
@@ -1933,7 +1947,7 @@ export interface LanguagesMainFactory {
 
 export const OutputChannelRegistryFactory = Symbol('OutputChannelRegistryFactory');
 export interface OutputChannelRegistryFactory {
-    (): OutputChannelRegistryMain;
+    (rpc: RPCProtocol): OutputChannelRegistryMain;
 }
 
 export interface LanguagesMain {
