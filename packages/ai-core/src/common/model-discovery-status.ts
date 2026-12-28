@@ -80,6 +80,12 @@ export interface ModelDiscoveryResult {
     readonly fromCache: boolean;
     /** Failure reason when the live fetch failed (even if a cached result was returned). */
     readonly error?: string;
+    /**
+     * Set when the live fetch failed because the provider refused the credential, for example an
+     * invalid or revoked API key. That is a matter of configuration for the user to settle rather
+     * than a fault, so it is reported as the provider's state instead of being raised as an error.
+     */
+    readonly credentialsRejected?: boolean;
 }
 
 /**

@@ -176,16 +176,38 @@ export abstract class DiscoveringProviderContribution<T> implements FrontendAppl
             return;
         }
         this.discoveryStatus.updateStatus(this.providerId, { state: 'fetching', message: undefined });
-        const { models, fromCache, error } = await this.manager.fetchAvailableModels();
+        const { models, fromCache, error, credentialsRejected } = await this.manager.fetchAvailableModels();
+        if (credentialsRejected && !fromCache) {
+            this.removeAllDiscoveredModels();
+            this.discoveryStatus.updateStatus(this.providerId, {
+                state: 'error',
+                message: this.credentialsRejectedMessage(error ?? ''),
+                discovered: [],
+                lastFetch: undefined,
+                fromCache: false
+            });
+            return;
+        }
         await this.applyDiscoveredModels(models);
         this.discoveryStatus.updateStatus(this.providerId, {
             state: 'ready',
             discovered: models,
-            // When served from cache after a failed refresh, keep the models usable but flag staleness.
-            message: fromCache && error ? this.discoveryMessages.cached(error) : undefined,
+            // When served from cache after a failed refresh, keep the models usable but say why the refresh failed.
+            message: fromCache && error ? this.cachedMessage(error, credentialsRejected === true) : undefined,
             lastFetch: fromCache ? undefined : Date.now(),
             fromCache
         });
+    }
+
+    /** What the provider's page says when the provider refused the credential with `reason`. */
+    protected credentialsRejectedMessage(reason: string): string {
+        return nls.localize('theia/ai/core/discovery/credentialsRejected',
+            '{0} did not accept the API key. Check the key and its access, then refresh the models. Reason: {1}', this.providerLabel, reason);
+    }
+
+    /** What the provider's page says when cached models are served because the refresh failed with `error`. */
+    protected cachedMessage(error: string, credentialsRejected: boolean): string {
+        return credentialsRejected ? this.credentialsRejectedMessage(error) : this.discoveryMessages.cached(error);
     }
 
     /** Registers the discovered models and unregisters the ones that are no longer offered. */

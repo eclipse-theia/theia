@@ -19,7 +19,7 @@ import {
 } from '@theia/ai-core';
 import { getProxyUrl, ModelDiscoveryFetcher } from '@theia/ai-core/lib/node';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
-import { APIConnectionError } from '@anthropic-ai/sdk';
+import { APIConnectionError, AuthenticationError, PermissionDeniedError } from '@anthropic-ai/sdk';
 import type { ModelInfo } from '@anthropic-ai/sdk/resources/models';
 import { AnthropicLanguageModelFactory, AnthropicModel, createAnthropicClient, DEFAULT_MAX_TOKENS } from './anthropic-language-model.js';
 import { ANTHROPIC_SERVER_TOOLS } from './anthropic-server-tools.js';
@@ -98,7 +98,8 @@ export class AnthropicLanguageModelsManagerImpl implements AnthropicLanguageMode
             providerLabel: 'Anthropic',
             listModels: async () => this.toDiscoveredModels(await this.listModels(apiKey, proxyUrl)),
             // Retry only transient connection errors; auth/HTTP errors fail fast.
-            isRetryable: error => error instanceof APIConnectionError
+            isRetryable: error => error instanceof APIConnectionError,
+            isCredentialError: error => error instanceof AuthenticationError || error instanceof PermissionDeniedError
         });
     }
 

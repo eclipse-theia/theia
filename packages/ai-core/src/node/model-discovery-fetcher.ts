@@ -35,6 +35,12 @@ export interface ModelDiscoveryRequest {
      * knows which of its SDK's errors are a connection giving out and which are an answer.
      */
     isRetryable?(error: unknown): boolean;
+    /**
+     * Whether a failure means that the provider refused the credential, for example an invalid or revoked
+     * API key. Such a failure is returned with {@link ModelDiscoveryResult.credentialsRejected} rather than
+     * thrown: on its way to the frontend, an error loses the SDK's error class and its HTTP `status`.
+     */
+    isCredentialError?(error: unknown): boolean;
 }
 
 /**
@@ -44,7 +50,8 @@ export interface ModelDiscoveryRequest {
 export interface ModelDiscoveryFetcher {
     /**
      * Discovers the models of one provider. Returns the snapshot with `fromCache` set when the fetch
-     * failed and there is one, and rejects with the fetch's own error when there is not.
+     * failed and there is one. Without a snapshot, returns no models when the provider refused the
+     * credential, and rejects with the fetch's own error otherwise.
      */
     fetch(request: ModelDiscoveryRequest): Promise<ModelDiscoveryResult>;
 }
@@ -70,10 +77,16 @@ export class ModelDiscoveryFetcherImpl implements ModelDiscoveryFetcher {
             return { models, fromCache: false };
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
+            const credentialsRejected = request.isCredentialError?.(error) === true;
             const cached = await this.snapshotStore.read(request.snapshotFile);
             if (cached) {
                 this.logger.warn(`${request.providerLabel}: model discovery failed (${message}); using cached snapshot.`);
-                return { models: cached, fromCache: true, error: message };
+                return { models: cached, fromCache: true, error: message, ...(credentialsRejected ? { credentialsRejected } : {}) };
+            }
+            if (credentialsRejected) {
+                // A matter of configuration, not a fault: one line here, and the user sees it in the provider's status.
+                this.logger.warn(`${request.providerLabel}: model discovery failed (${message}); the API key was not accepted.`);
+                return { models: [], fromCache: false, error: message, credentialsRejected };
             }
             // A run that never succeeded has no snapshot to fall back on, so record the failure here.
             this.logger.error(`${request.providerLabel}: model discovery failed; no cached snapshot to fall back on.`, error);

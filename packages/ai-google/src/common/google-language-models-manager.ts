@@ -67,6 +67,7 @@ export interface GoogleLanguageModelsManager {
      * Fetches the ids of the Gemini models that currently support content generation from the
      * `/v1beta/models` endpoint, retrying transient failures and caching a snapshot for offline use.
      * Returns an empty result when no key is configured; falls back to the cached snapshot on failure.
+     * Sets `credentialsRejected` when the key was refused.
      */
     fetchAvailableModels(): Promise<ModelDiscoveryResult>;
     /** Reports where the effective API key comes from (preference, environment, or none). */
