@@ -15,7 +15,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import type { Model } from '@google/genai';
+import { ApiError, type Model } from '@google/genai';
 import { DiscoveredModel, ReasoningApi } from '@theia/ai-core';
 import { GoogleLanguageModelsManagerImpl, reasoningApiFromModelId, reasoningSupportFromModelId } from './google-language-models-manager-impl.js';
 import { GoogleModelDescription } from '../common/index.js';
@@ -347,6 +347,36 @@ describe('GoogleLanguageModelsManagerImpl - fetchAvailableModels', () => {
         }
         expect(threw).to.be.true;
         expect(manager.listCalls).to.equal(1);
+    });
+
+    it('reports an invalid key as a rejected credential, although the API answers it with a 400', async () => {
+        manager.failTimes = 99;
+        manager.failWith = new ApiError({
+            status: 400,
+            message: JSON.stringify({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', details: [{ reason: 'API_KEY_INVALID' }] } })
+        });
+        const result = await manager.fetchAvailableModels();
+        expect(result).to.deep.equal({ models: [], fromCache: false, error: manager.failWith.message, credentialsRejected: true });
+        expect(manager.listCalls).to.equal(1);
+    });
+
+    it('reports a refused key as a rejected credential', async () => {
+        manager.failTimes = 99;
+        manager.failWith = new ApiError({ status: 403, message: 'permission denied' });
+        const result = await manager.fetchAvailableModels();
+        expect(result.credentialsRejected).to.equal(true);
+    });
+
+    it('still throws a bad request that is not about the key', async () => {
+        manager.failTimes = 99;
+        manager.failWith = new ApiError({ status: 400, message: JSON.stringify({ error: { code: 400, message: 'Invalid page size' } }) });
+        let threw = false;
+        try {
+            await manager.fetchAvailableModels();
+        } catch {
+            threw = true;
+        }
+        expect(threw).to.be.true;
     });
 });
 

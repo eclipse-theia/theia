@@ -18,7 +18,7 @@ import { expect } from 'chai';
 import { OpenAiModelDescription } from '../common/index.js';
 import { OpenAiLanguageModelsManagerImpl } from './openai-language-models-manager-impl.js';
 import { OPENAI_SERVER_TOOLS, OPENAI_WEB_SEARCH } from './openai-server-tools.js';
-import { APIConnectionError } from 'openai';
+import { APIConnectionError, AuthenticationError, PermissionDeniedError } from 'openai';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { DiscoveredModel } from '@theia/ai-core';
 import { TestModelDiscoveryFetcher } from '@theia/ai-core/lib/node/test/test-model-discovery-fetcher';
@@ -203,6 +203,22 @@ describe('OpenAiLanguageModelsManagerImpl - fetchAvailableModels', () => {
         }
         expect(threw).to.be.true;
         expect(manager.listCalls).to.equal(1);
+    });
+
+    it('reports a rejected key as such, without retrying or throwing', async () => {
+        manager.failTimes = 99;
+        manager.failWith = new AuthenticationError(401, undefined, 'Incorrect API key provided', new Headers());
+        const result = await manager.fetchAvailableModels();
+        expect(result).to.deep.equal({ models: [], fromCache: false, error: manager.failWith.message, credentialsRejected: true });
+        expect(manager.listCalls).to.equal(1);
+    });
+
+    it('falls back to the cached snapshot when the key is refused, saying why', async () => {
+        manager.snapshot = [{ id: 'gpt-5.5' }];
+        manager.failTimes = 99;
+        manager.failWith = new PermissionDeniedError(403, undefined, 'not allowed', new Headers());
+        const result = await manager.fetchAvailableModels();
+        expect(result).to.deep.equal({ models: [{ id: 'gpt-5.5' }], fromCache: true, error: manager.failWith.message, credentialsRejected: true });
     });
 });
 

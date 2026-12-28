@@ -15,7 +15,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { APIConnectionError } from '@anthropic-ai/sdk';
+import { APIConnectionError, AuthenticationError, PermissionDeniedError } from '@anthropic-ai/sdk';
 import type { ModelInfo } from '@anthropic-ai/sdk/resources/models';
 import { DiscoveredModel, ReasoningApi } from '@theia/ai-core';
 import { AnthropicLanguageModelsManagerImpl } from './anthropic-language-models-manager-impl.js';
@@ -427,6 +427,22 @@ describe('AnthropicLanguageModelsManagerImpl - fetchAvailableModels', () => {
         }
         expect(threw).to.be.true;
         expect(manager.listCalls).to.equal(1);
+    });
+
+    it('reports a rejected key as such, without retrying or throwing', async () => {
+        manager.failTimes = 99;
+        manager.failWith = new AuthenticationError(401, undefined, 'invalid x-api-key', new Headers());
+        const result = await manager.fetchAvailableModels();
+        expect(result).to.deep.equal({ models: [], fromCache: false, error: manager.failWith.message, credentialsRejected: true });
+        expect(manager.listCalls).to.equal(1);
+    });
+
+    it('falls back to the cached snapshot when the key is refused, saying why', async () => {
+        manager.snapshot = [{ id: 'claude-opus-4-8' }];
+        manager.failTimes = 99;
+        manager.failWith = new PermissionDeniedError(403, undefined, 'not allowed', new Headers());
+        const result = await manager.fetchAvailableModels();
+        expect(result).to.deep.equal({ models: [{ id: 'claude-opus-4-8' }], fromCache: true, error: manager.failWith.message, credentialsRejected: true });
     });
 });
 

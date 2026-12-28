@@ -278,6 +278,35 @@ describe('DiscoveringProviderContribution', () => {
         expect(status.getStatus('test')?.message).to.equal('the endpoint is gone');
     });
 
+    it('drops the models and says so when the provider rejects the credential', async () => {
+        const { contribution, manager, status } = createContribution();
+        manager.resultQueue.push(
+            { models: [discovered('a')], fromCache: false },
+            { models: [], fromCache: false, error: '401 invalid key', credentialsRejected: true }
+        );
+
+        await contribution.discover();
+        await contribution.discover();
+
+        expect(manager.calls).to.deep.equal(['remove:', 'register:test/a', 'remove:test/a']);
+        const reported = status.getStatus('test');
+        expect(reported?.state).to.equal('error');
+        expect(reported?.message).to.equal('Test Provider did not accept the API key. Check the key and its access, then refresh the models. Reason: 401 invalid key');
+    });
+
+    it('keeps cached models and says the credential was refused when the provider rejects it', async () => {
+        const { contribution, manager, status } = createContribution();
+        manager.result = { models: [discovered('a')], fromCache: true, error: '403 forbidden', credentialsRejected: true };
+
+        await contribution.discover();
+
+        const reported = status.getStatus('test');
+        expect(manager.calls).to.deep.equal(['remove:', 'register:test/a']);
+        expect(reported?.state).to.equal('ready');
+        expect(reported?.fromCache).to.equal(true);
+        expect(reported?.message).to.equal('Test Provider did not accept the API key. Check the key and its access, then refresh the models. Reason: 403 forbidden');
+    });
+
     it('queues overlapping runs so they cannot compute what to unregister from the same list', async () => {
         const { contribution, manager } = createContribution();
         // The runs start before either has fetched, so what they see has to come from the queue.

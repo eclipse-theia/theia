@@ -19,7 +19,7 @@ import {
 } from '@theia/ai-core';
 import { getProxyUrl, ModelDiscoveryFetcher } from '@theia/ai-core/lib/node';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
-import { APIConnectionError } from 'openai';
+import { APIConnectionError, AuthenticationError, PermissionDeniedError } from 'openai';
 import { createOpenAiClient, DeveloperMessageSettings, OpenAiLanguageModelFactory, OpenAiModel } from './openai-language-model.js';
 import { getOpenAiModelDefaults } from './openai-model-defaults.js';
 import { OpenAiLanguageModelsManager, OpenAiModelDescription } from '../common/index.js';
@@ -94,7 +94,8 @@ export class OpenAiLanguageModelsManagerImpl implements OpenAiLanguageModelsMana
             providerLabel: 'OpenAI',
             listModels: async () => this.toDiscoveredModels(await this.listModels(apiKey, proxyUrl)),
             // Retry only transient connection errors; auth/HTTP errors fail fast.
-            isRetryable: error => error instanceof APIConnectionError
+            isRetryable: error => error instanceof APIConnectionError,
+            isCredentialError: error => error instanceof AuthenticationError || error instanceof PermissionDeniedError
         });
     }
 

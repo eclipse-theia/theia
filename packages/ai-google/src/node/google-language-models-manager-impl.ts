@@ -19,7 +19,7 @@ import {
 } from '@theia/ai-core';
 import { ModelDiscoveryFetcher } from '@theia/ai-core/lib/node';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
-import { Model } from '@google/genai';
+import { ApiError, Model } from '@google/genai';
 import { createGoogleClient, GoogleLanguageModelFactory, GoogleModel } from './google-language-model.js';
 import { GOOGLE_SERVER_TOOLS } from './google-server-tools.js';
 import { GoogleLanguageModelsManager, GoogleModelDescription } from '../common/index.js';
@@ -131,7 +131,8 @@ export class GoogleLanguageModelsManagerImpl implements GoogleLanguageModelsMana
             snapshotFile: GOOGLE_SNAPSHOT_FILE,
             providerLabel: 'Google',
             listModels: async () => this.toDiscoveredModels(await this.listModels(apiKey)),
-            isRetryable: error => this.isRetryableError(error)
+            isRetryable: error => this.isRetryableError(error),
+            isCredentialError: error => this.isCredentialError(error)
         });
     }
 
@@ -186,6 +187,17 @@ export class GoogleLanguageModelsManagerImpl implements GoogleLanguageModelsMana
     protected isRetryableError(error: unknown): boolean {
         const message = (error instanceof Error ? `${error.name} ${error.message}` : String(error)).toLowerCase();
         return /econn|etimedout|enotfound|network|fetch failed|socket|timeout|aborted/.test(message);
+    }
+
+    /**
+     * Whether the API refused the key. Besides 401 and 403, the Gemini API answers an invalid or expired
+     * key with a 400 whose body gives `API_KEY_INVALID` as the reason.
+     */
+    protected isCredentialError(error: unknown): boolean {
+        if (!(error instanceof ApiError)) {
+            return false;
+        }
+        return error.status === 401 || error.status === 403 || (error.status === 400 && error.message.includes('API_KEY_INVALID'));
     }
 
     /** Iterates the (auto-paginated) `/v1beta/models` endpoint. Overridable for testing. */
