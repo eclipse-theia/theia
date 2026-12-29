@@ -612,10 +612,22 @@ export class MonacoEditorModel implements IResolvedTextEditorModel, TextEditorDo
         if (soft !== true) {
             const dirty = this._dirty;
             this._dirty = false;
+            let modifiedDuringSync = false;
+            const listener = this.model.onDidChangeContent(() => {
+                if (!this.ignoreDirtyEdits && this.model.getAlternativeVersionId() !== this.bufferSavedVersionId) {
+                    modifiedDuringSync = true;
+                }
+            });
             try {
                 await this.sync();
             } finally {
+                listener.dispose();
                 this._dirty = dirty;
+            }
+            if (modifiedDuringSync && this.model.getAlternativeVersionId() !== this.bufferSavedVersionId) {
+                this.setDirty(true);
+                this.trace(log => log('MonacoEditorModel.revert - exit - modified during sync'));
+                return;
             }
         }
         this.setDirty(false);
