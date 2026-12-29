@@ -30,7 +30,7 @@ import {
     ToolCallErrorResult,
     ToolRequest
 } from '../common/index.js';
-
+import { FrontendLanguageModelRegistryImpl } from './frontend-language-model-registry.js';
 disableJSDOM();
 
 function getFirstErrorMessage(result: ToolCallContent): string | undefined {
@@ -303,5 +303,95 @@ describe('FrontendLanguageModelRegistryImpl toolCall functionality', () => {
                 expect(resultErrorMessage).to.include('Tool \'any-tool\' not found in the available tools for this request');
             }
         });
+    });
+});
+
+describe('FrontendLanguageModelRegistryImpl request cleanup', () => {
+
+    it('should remove a request after a text response', async () => {
+        const registry = new FrontendLanguageModelRegistryImpl();
+        Object.assign(registry, {
+            providerDelegate: {
+                request: async () => ({ text: 'Hello' })
+            }
+        });
+        const model = registry.createFrontendLanguageModel({ id: 'test-model', status: { status: 'ready' } });
+        await model.request({ messages: [], sessionId: 'test-session', requestId: 'test-request' });
+        expect(registry['requests'].size).to.equal(0);
+    });
+
+    it('should remove a request when the backend throws', async () => {
+        const registry = new FrontendLanguageModelRegistryImpl();
+        Object.assign(registry, {
+            providerDelegate: {
+                request: async () => { throw new Error('Backend failed'); }
+            }
+        });
+        const model = registry.createFrontendLanguageModel({ id: 'test-model', status: { status: 'ready' } });
+        await model.request({ messages: [], sessionId: 'test-session', requestId: 'test-request' }).then(
+            () => expect.fail('Expected request to fail'),
+            error => expect(error.message).to.equal('Backend failed')
+        );
+        expect(registry['requests'].size).to.equal(0);
+    });
+
+    it('should keep the request until the stream finishes', async () => {
+        const registry = new FrontendLanguageModelRegistryImpl();
+        Object.assign(registry, {
+            providerDelegate: {
+                request: async () => ({ streamId: 'test-stream' })
+            }
+        });
+        const model = registry.createFrontendLanguageModel({ id: 'test-model', status: { status: 'ready' } });
+        const response = await model.request({ messages: [], sessionId: 'test-session', requestId: 'test-request' });
+        expect(registry['requests'].size).to.equal(1);
+        if (!('stream' in response)) {
+            throw new Error('Expected streaming response');
+        }
+        registry.send('test-stream', { content: 'Hello' });
+        registry.send('test-stream', undefined);
+        const parts = [];
+        for await (const part of response.stream) {
+            parts.push(part);
+        }
+        expect(parts).to.deep.equal([{ content: 'Hello' }]);
+        expect(registry['requests'].size).to.equal(0);
+    });
+
+    it('should remove a request when the consumer stops early', async () => {
+        const registry = new FrontendLanguageModelRegistryImpl();
+        Object.assign(registry, {
+            providerDelegate: { request: async () => ({ streamId: 'test-stream' }) }
+        });
+        const model = registry.createFrontendLanguageModel({ id: 'test-model', status: { status: 'ready' } });
+        const response = await model.request({ messages: [], sessionId: 'test-session', requestId: 'test-request' });
+        if (!('stream' in response)) {
+            throw new Error('Expected streaming response');
+        }
+        registry.send('test-stream', { content: 'Hello' });
+        for await (const part of response.stream) {
+            expect(part).to.deep.equal({ content: 'Hello' });
+            break;
+        }
+        expect(registry['requests'].size).to.equal(0);
+    });
+
+    it('should remove a request when the stream fails', async () => {
+        const registry = new FrontendLanguageModelRegistryImpl();
+        Object.assign(registry, {
+            providerDelegate: { request: async () => ({ streamId: 'test-stream' }) }
+        });
+        const model = registry.createFrontendLanguageModel({ id: 'test-model', status: { status: 'ready' } });
+        const response = await model.request({ messages: [], sessionId: 'test-session', requestId: 'test-request' });
+        if (!('stream' in response)) {
+            throw new Error('Expected streaming response');
+        }
+        const pending = response.stream[Symbol.asyncIterator]().next();
+        registry.error('test-stream', new Error('Stream failed'));
+        await pending.then(
+            () => expect.fail('Expected stream to fail'),
+            error => expect(error.message).to.equal('Stream failed')
+        );
+        expect(registry['requests'].size).to.equal(0);
     });
 });

@@ -236,36 +236,48 @@ export class FrontendLanguageModelRegistryImpl
             request: async (request: LanguageModelRequest, cancellationToken?: CancellationToken) => {
                 const requestId = `${FrontendLanguageModelRegistryImpl.requestCounter++}`;
                 this.requests.set(requestId, request);
-                cancellationToken?.onCancellationRequested(() => {
+                const cancellationListener = cancellationToken?.onCancellationRequested(() => {
                     this.providerDelegate.cancel(requestId);
                 });
-                const response = await this.providerDelegate.request(
-                    description.id,
-                    request,
-                    requestId,
-                    cancellationToken
-                );
-                if (isLanguageModelTextResponse(response) || isLanguageModelParsedResponse(response)) {
-                    return response;
-                }
-                if (isLanguageModelStreamResponseDelegate(response)) {
-                    if (!this.streams.has(response.streamId)) {
-                        const newStreamState = {
-                            id: response.streamId,
-                            tokens: [],
-                        };
-                        this.streams.set(response.streamId, newStreamState);
+                const cleanup = (): void => {
+                    this.requests.delete(requestId);
+                    cancellationListener?.dispose();
+                };
+                let streamOwnsCleanup = false;
+                try {
+                    const response = await this.providerDelegate.request(
+                        description.id,
+                        request,
+                        requestId,
+                        cancellationToken
+                    );
+                    if (isLanguageModelTextResponse(response) || isLanguageModelParsedResponse(response)) {
+                        return response;
                     }
-                    const streamState = this.streams.get(response.streamId)!;
-                    return {
-                        stream: this.getIterable(streamState),
-                    };
+                    if (isLanguageModelStreamResponseDelegate(response)) {
+                        if (!this.streams.has(response.streamId)) {
+                            const newStreamState = {
+                                id: response.streamId,
+                                tokens: [],
+                            };
+                            this.streams.set(response.streamId, newStreamState);
+                        }
+                        const streamState = this.streams.get(response.streamId)!;
+                        streamOwnsCleanup = true;
+                        return {
+                            stream: this.getIterable(streamState, cleanup),
+                        };
+                    }
+                    this.logger.error(
+                        `Received unknown response in frontend for request to language model ${description.id}. Trying to continue without touching the response.`,
+                        response
+                    );
+                    return response;
+                } finally {
+                    if (!streamOwnsCleanup) {
+                        cleanup();
+                    }
                 }
-                this.logger.error(
-                    `Received unknown response in frontend for request to language model ${description.id}. Trying to continue without touching the response.`,
-                    response
-                );
-                return response;
             },
         };
     }
@@ -274,28 +286,33 @@ export class FrontendLanguageModelRegistryImpl
     protected requests = new Map<string, LanguageModelRequest>();
 
     async *getIterable(
-        state: StreamState
+        state: StreamState,
+        cleanup?: () => void
     ): AsyncIterable<LanguageModelStreamResponsePart> {
-        let current = -1;
-        while (true) {
-            if (current < state.tokens.length - 1) {
-                current++;
-                const token = state.tokens[current];
-                if (token === undefined) {
-                    // message is finished
-                    break;
+        try {
+            let current = -1;
+            while (true) {
+                if (current < state.tokens.length - 1) {
+                    current++;
+                    const token = state.tokens[current];
+                    if (token === undefined) {
+                        // message is finished
+                        break;
+                    }
+                    if (token !== undefined) {
+                        yield token;
+                    }
+                } else {
+                    await new Promise((resolve, reject) => {
+                        state.resolve = resolve;
+                        state.reject = reject;
+                    });
                 }
-                if (token !== undefined) {
-                    yield token;
-                }
-            } else {
-                await new Promise((resolve, reject) => {
-                    state.resolve = resolve;
-                    state.reject = reject;
-                });
             }
+            this.streams.delete(state.id);
+        } finally {
+            cleanup?.();
         }
-        this.streams.delete(state.id);
     }
 
     // called by backend via the "delegate client" with new tokens
