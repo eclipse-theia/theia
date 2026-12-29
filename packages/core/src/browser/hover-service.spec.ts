@@ -510,6 +510,57 @@ describe('HoverService', () => {
                 expect(hoverHost()).to.not.exist;
             });
 
+            it('renders the updated content and its visual preview away from the edge of the window', async () => {
+                const host = await showHover();
+                let renderedAt: string | undefined;
+                const visualPreview = () => {
+                    renderedAt = `${host.style.left},${host.style.top}`;
+                    return undefined;
+                };
+                hoverService.cancelHover();
+                hoverService.requestHover({ id: 'h', content: 'x', target, position: 'cursor', pointer: { clientX: 100, clientY: 400 }, visualPreview, skipHoverDelay: true });
+                await waitForHover();
+                renderedAt = undefined;
+                hoverService.requestHover({ id: 'h', content: 'y', target, position: 'cursor', pointer: { clientX: 300, clientY: 500 }, skipHoverDelay: true });
+                expect(renderedAt).to.equal('0px,0px');
+            });
+
+            it('updates a hover waiting to be shown without restarting its delay', async () => {
+                hoverService.requestHover({ id: 'h', content: 'x', target, position: 'cursor', pointer: { clientX: 100, clientY: 400 }, delay: 50 });
+                await waitFor(30);
+                hoverService.requestHover({ id: 'h', content: 'y', target, position: 'cursor', pointer: { clientX: 300, clientY: 500 }, delay: 50 });
+                await waitFor(35);
+                expect(hoverHost()?.textContent).to.equal('y');
+                expect(hoverHost()?.style.left).to.equal(`${300 + 12}px`);
+            });
+
+            it('updates a hover being rendered without rendering it again', async () => {
+                const service = hoverService as any;
+                const originalAnimationFrame = service.hostAnimationFrame.bind(service);
+                service.hostAnimationFrame = (element: HTMLElement) => {
+                    service.hostAnimationFrame = originalAnimationFrame;
+                    hoverService.requestHover({ id: 'h', content: 'y', target, position: 'cursor', pointer: { clientX: 300, clientY: 500 }, skipHoverDelay: true });
+                    return originalAnimationFrame(element);
+                };
+                const renders = service.renderSequence;
+                hoverService.requestHover({ id: 'h', content: 'x', target, position: 'cursor', pointer: { clientX: 100, clientY: 400 }, skipHoverDelay: true });
+                await waitForHover();
+                expect(hoverHost()?.textContent).to.equal('y');
+                expect(hoverHost()?.style.left).to.equal(`${300 + 12}px`);
+                expect(service.renderSequence).to.equal(renders + 1);
+            });
+
+            it('renders a hover afresh once the browser has closed the shown one', async () => {
+                const host = await showHover();
+                const renders = (hoverService as any).renderSequence;
+                host.dispatchEvent(Object.assign(new window.Event('toggle'), { newState: 'closed' }));
+                expect(hoverHost(), 'cancelled when closed').to.not.exist;
+                hoverService.requestHover({ id: 'h', content: 'y', target, position: 'cursor', pointer: { clientX: 300, clientY: 500 }, skipHoverDelay: true });
+                await waitForHover();
+                expect(hoverHost()?.textContent).to.equal('y');
+                expect((hoverService as any).renderSequence).to.equal(renders + 1);
+            });
+
             it('renders a hover with another id afresh', async () => {
                 await showHover();
                 const renders = (hoverService as any).renderSequence;
@@ -560,29 +611,22 @@ describe('HoverService', () => {
             expect(hoverHost(), 'shown after the delay').to.exist;
         });
 
-        it('returns a disposable that cancels the hover', async () => {
-            const hover = hoverService.requestHover({ content: 'x', target, position: 'right', skipHoverDelay: true });
-            await waitForHover();
-            hover.dispose();
-            expect(hoverHost()).to.not.exist;
+        it('calls onHide for a hover cancelled before it was shown', () => {
+            let hidden = 0;
+            hoverService.requestHover({ content: 'x', target, position: 'right', delay: 50, onHide: () => hidden++ });
+            hoverService.cancelHover();
+            expect(hidden).to.equal(1);
         });
 
-        it('leaves a newer hover alone when the disposable of an earlier one is disposed', async () => {
-            const earlier = hoverService.requestHover({ content: 'x', target, position: 'right', skipHoverDelay: true });
-            hoverService.requestHover({ content: 'y', target, position: 'right', skipHoverDelay: true });
-            earlier.dispose();
+        it('calls onHide once for a shown hover', async () => {
+            let hidden = 0;
+            hoverService.requestHover({ content: 'x', target, position: 'right', skipHoverDelay: true, onHide: () => hidden++ });
             await waitForHover();
-            expect(hoverHost()?.textContent).to.equal('y');
+            expect(hidden, 'not while shown').to.equal(0);
+            hoverService.cancelHover();
+            expect(hidden, 'once hidden').to.equal(1);
         });
 
-        it('cancels only a hover with the id given', async () => {
-            hoverService.requestHover({ id: 'h', content: 'x', target, position: 'right', skipHoverDelay: true });
-            await waitForHover();
-            hoverService.cancelHover('other');
-            expect(hoverHost(), 'another id leaves the hover alone').to.exist;
-            hoverService.cancelHover('h');
-            expect(hoverHost(), 'its own id cancels it').to.not.exist;
-        });
     });
 
     describe('detached targets', () => {
@@ -600,6 +644,22 @@ describe('HoverService', () => {
         it('drops a hover whose target left the document before it was shown', async () => {
             hoverService.requestHover({ content: 'x', target, position: 'right', delay: 30 });
             target.remove();
+            await waitFor(60);
+            expect(hoverHost()).to.not.exist;
+        });
+
+        it('calls onHide for a hover dropped because its target left the document', async () => {
+            let hidden = 0;
+            hoverService.requestHover({ content: 'x', target, position: 'right', delay: 30, onHide: () => hidden++ });
+            target.remove();
+            await waitFor(60);
+            expect(hidden).to.equal(1);
+        });
+
+        it('drops a hover at the cursor waiting to be shown when the pointer moves after its target has gone', async () => {
+            hoverService.requestHover({ content: 'x', target, position: 'cursor', pointer: { clientX: 300, clientY: 500 }, delay: 30 });
+            target.remove();
+            moveMouse(800, 500);
             await waitFor(60);
             expect(hoverHost()).to.not.exist;
         });

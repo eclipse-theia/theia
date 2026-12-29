@@ -17,7 +17,6 @@
 import { inject, injectable } from 'inversify';
 import { Disposable, DisposableCollection, disposableTimeout, isOSX, PreferenceService } from '../common/index.js';
 import { MarkdownString } from '../common/markdown-rendering/markdown-string.js';
-import { generateUuid } from '../common/uuid.js';
 import { animationFrame } from './browser.js';
 import { wireMarkdownLinkHandler } from './markdown-rendering/markdown-link-handler.js';
 import { CoreMarkdownRenderer, MarkdownRenderer } from './markdown-rendering/markdown-renderer.js';
@@ -105,10 +104,10 @@ export interface HoverRequest {
      */
     delay?: number;
     /**
-     * Identifies the hover across requests. While a hover at the `'cursor'` is shown, a request with its `id` for
-     * the same target updates it in place: the hover takes the request's content and moves to its `pointer`, without
-     * the flicker of rendering it again. This suits a hover that follows the pointer, requested again on every mouse
-     * move. Its other properties stay those of the request that showed it.
+     * Identifies the hover across requests. While a hover at the `'cursor'` waits to be shown or is shown, a request
+     * with its `id` for the same target updates it in place: the hover takes the request's content and moves to its
+     * `pointer`, without the flicker of rendering it again or restarting its delay. This suits a hover that follows the
+     * pointer, requested again on every mouse move. Its other properties stay those of the request that started it.
      */
     id?: string;
     /**
@@ -127,7 +126,8 @@ export interface HoverRequest {
      */
     interactive?: boolean;
     /**
-     * If implemented, this method will be called when the hover is no longer shown or no longer scheduled to be shown.
+     * If implemented, this method will be called when the hover is no longer shown or no longer scheduled to be shown,
+     * also when it is cancelled or dropped before it was shown.
      */
     onHide?(): void;
     /**
@@ -184,37 +184,45 @@ export class HoverService {
     protected readonly disposeOnHide = new DisposableCollection();
     /** What rendering the content of the current hover set up: released when the content is replaced or hidden. */
     protected readonly disposeOnContentChange = new DisposableCollection();
-    /** The request of the current hover, waiting to be shown or shown. */
+    /**
+     * The request of the current hover, waiting to be shown or shown. Requests that update the hover in place
+     * (see {@link HoverRequest.id}) replace only its {@link currentContent}.
+     */
     protected currentRequest: HoverRequest | undefined;
-    /** The id of the current hover: its request's `id`, or one generated for it. */
+    /** The id of the current hover, as its request gives it. */
     protected currentHoverId: string | undefined;
-    /** The request of the hover on screen, once its render has placed it. */
-    protected shownRequest: HoverRequest | undefined;
+    /** The content of the current hover, from the latest request that updated it. */
+    protected currentContent: HoverRequest['content'] | undefined;
+    /** The content rendered into the host for the current hover, once its render has started. */
+    protected renderedContent: HoverRequest['content'] | undefined;
+    /** Whether the current hover is on screen, its render having placed it. */
+    protected hoverShown = false;
     /** Where the pointer was last seen, for a hover at the `'cursor'`; `undefined` while that is not known. */
     protected pointerPosition: PointerLocation | undefined;
 
-    /**
-     * Requests a hover, which replaces the current one unless it updates it in place (see {@link HoverRequest.id}).
-     * @returns a disposable that cancels the hover, and does nothing once another hover has replaced it.
-     */
-    requestHover(request: HoverRequest): Disposable {
-        const id = request.id ?? generateUuid();
-        const hover = Disposable.create(() => this.cancelHover(id));
-        if (this.shownRequest && this.canUpdateInPlace(this.shownRequest, request)) {
-            this.updateInPlace(this.shownRequest, request);
-            return hover;
+    /** Requests a hover, which replaces the current one unless it updates it in place (see {@link HoverRequest.id}). */
+    requestHover(request: HoverRequest): void {
+        if (this.canUpdateInPlace(request)) {
+            this.updateInPlace(request);
+            return;
         }
         this.cancelHover();
         const targetWindow = request.target.ownerDocument.defaultView;
         if (!targetWindow || targetWindow.closed) {
             // the window hosting the target is already gone, e.g. a closed secondary window:
             // its document must not be touched anymore
-            return hover;
+            request.onHide?.();
+            return;
         }
         this.currentRequest = request;
-        this.currentHoverId = id;
+        this.currentHoverId = request.id;
+        this.currentContent = request.content;
+        if (request.onHide) {
+            // also when the hover is cancelled or dropped before it is shown
+            this.disposeOnHide.push({ dispose: request.onHide.bind(request) });
+        }
         this.pointerPosition = request.pointer && { clientX: request.pointer.clientX, clientY: request.pointer.clientY };
-        const tracking = request.position === 'cursor' ? this.trackPointer(request.target.ownerDocument) : Disposable.NULL;
+        const tracking = request.position === 'cursor' ? this.trackPointer(request.target) : Disposable.NULL;
         const delay = request.skipHoverDelay ? 0 : request.delay ?? this.getHoverDelay();
         this.pendingTimeout = new DisposableCollection(tracking, disposableTimeout(() => {
             tracking.dispose();
@@ -226,15 +234,21 @@ export class HoverService {
         this.listenForWindowClose(request.target);
         this.listenForMouseOut();
         this.listenForMouseClick(request);
-        return hover;
     }
 
     /**
      * Keeps {@link pointerPosition} up to date while a hover at the `'cursor'` waits to be shown: the pointer does not
      * wait with it, and a hover placed where the pointer was when it was requested can end up under the pointer.
+     * Once the target has left the document, the pointer moving drops the hover, which would otherwise appear
+     * wherever the pointer has gone.
      */
-    protected trackPointer(targetDocument: Document): Disposable {
+    protected trackPointer(target: HTMLElement): Disposable {
+        const targetDocument = target.ownerDocument;
         const handleMouseMove = (e: MouseEvent) => {
+            if (!target.isConnected) {
+                this.cancelHover();
+                return;
+            }
             this.pointerPosition = { clientX: e.clientX, clientY: e.clientY };
         };
         targetDocument.addEventListener('mousemove', handleMouseMove, true);
@@ -242,35 +256,48 @@ export class HoverService {
     }
 
     /**
-     * Whether the request can update the shown hover in place. Not when its target has left the document and no pointer
-     * location is known: the hover would be placed against the empty rectangle the target measures as, so it is
-     * requested afresh instead, and dropped by {@link dropIfDetached}.
+     * Whether the request can update the current hover, waiting to be shown or shown, in place. Not when its target has
+     * left the document and no pointer location is known: the hover would be placed against the empty rectangle the
+     * target measures as, so it is requested afresh instead, and dropped by {@link dropIfDetached}.
      */
-    protected canUpdateInPlace(shown: HoverRequest, request: HoverRequest): boolean {
-        return request.id !== undefined && request.id === this.currentHoverId
-            && request.position === 'cursor' && shown.position === 'cursor'
-            && request.target === shown.target
+    protected canUpdateInPlace(request: HoverRequest): boolean {
+        const current = this.currentRequest;
+        return !!current && request.id !== undefined && request.id === this.currentHoverId
+            && request.position === 'cursor' && current.position === 'cursor'
+            && request.target === current.target
             && (request.target.isConnected || !!request.pointer || !!this.pointerPosition);
     }
 
-    /** Puts the request's content into the shown hover, unless it is the content shown already, and moves the hover to the pointer. */
-    protected updateInPlace(shown: HoverRequest, request: HoverRequest): void {
+    /**
+     * Gives the current hover the request's content and pointer location. A hover waiting to be shown takes them when
+     * it is rendered; otherwise the content is put into the host, unless it is there already, and a shown hover moves
+     * to the pointer.
+     */
+    protected updateInPlace(request: HoverRequest): void {
+        const current = this.currentRequest!;
         if (request.pointer) {
             this.pointerPosition = { clientX: request.pointer.clientX, clientY: request.pointer.clientY };
         }
+        this.currentContent = request.content;
+        if (this.renderedContent === undefined) {
+            return;
+        }
         const host = this.hoverHost;
-        if (request.content !== shown.content) {
+        if (this.hoverShown) {
+            // measured where it does not touch the edge of the window, which would wrap its content, as in `renderHover`
+            host.style.left = '0px';
+            host.style.top = '0px';
+        }
+        if (request.content !== this.renderedContent) {
             this.disposeOnContentChange.dispose();
             host.replaceChildren();
-            const firstChild = this.renderContent(host, request);
-            this.renderVisualPreview(host, request, firstChild);
+            const firstChild = this.renderContent(host, request.content);
+            this.renderedContent = request.content;
+            this.renderVisualPreview(host, current, firstChild);
         }
-        // measured where it does not touch the edge of the window, which would wrap its content, as in `renderHover`
-        host.style.left = '0px';
-        host.style.top = '0px';
-        this.setHostPosition(request.target, host, 'cursor');
-        this.currentRequest = request;
-        this.shownRequest = request;
+        if (this.hoverShown) {
+            this.setHostPosition(current.target, host, 'cursor');
+        }
     }
 
     /**
@@ -295,7 +322,7 @@ export class HoverService {
     }
 
     protected async renderHover(request: HoverRequest): Promise<void> {
-        const { target, position, cssClasses, interactive, onHide } = request;
+        const { target, position, cssClasses, interactive } = request;
         const targetWindow = target.ownerDocument.defaultView;
         if (!targetWindow || targetWindow.closed) {
             // the window hosting the target is already gone, e.g. a closed secondary window:
@@ -307,13 +334,15 @@ export class HoverService {
         }
         const host = this.getOrCreateHoverHost(target.ownerDocument);
         const sequence = ++this.renderSequence;
-        if (onHide) {
-            this.disposeOnHide.push({ dispose: onHide.bind(request) });
-        }
         if (cssClasses) {
             host.classList.add(...cssClasses);
         }
-        const firstChild = this.renderContent(host, request);
+        // the content of the latest request that updated the hover in place while it waited
+        const content = this.currentRequest === request ? this.currentContent ?? request.content : request.content;
+        const firstChild = this.renderContent(host, content);
+        if (this.currentRequest === request) {
+            this.renderedContent = content;
+        }
         // browsers might insert linebreaks when the hover appears at the edge of the window
         // resetting the position prevents that
         host.style.left = '0px';
@@ -330,6 +359,7 @@ export class HoverService {
         if (!host.matches(':popover-open')) {
             host.showPopover();
         }
+        this.listenForPopoverClose(host);
 
         if (interactive) {
             // Add a click handler to the hover host to ensure clicks within the hover area work properly
@@ -359,7 +389,7 @@ export class HoverService {
         // to the stylesheet, which is where it comes from for every hover but the one being measured.
         host.style.removeProperty('visibility');
         if (this.currentRequest === request) {
-            this.shownRequest = request;
+            this.hoverShown = true;
         }
         this.listenForPointerLeavingDetachedTarget(target, host);
 
@@ -375,11 +405,25 @@ export class HoverService {
     }
 
     /**
-     * Renders the content of the request into the host.
+     * The browser closes a hover on its own, e.g. on Escape or a click outside of it: the hover is cancelled then, so
+     * that the next request shows it again rather than update the closed host. The `toggle` event of the service's own
+     * closing arrives after the cancellation has removed this listener.
+     */
+    protected listenForPopoverClose(host: HTMLElement): void {
+        const handleToggle = (e: Event) => {
+            if ((e as ToggleEvent).newState === 'closed') {
+                this.cancelHover();
+            }
+        };
+        host.addEventListener('toggle', handleToggle);
+        this.disposeOnHide.push({ dispose: () => host.removeEventListener('toggle', handleToggle) });
+    }
+
+    /**
+     * Renders the content into the host.
      * @returns the element that holds the content, or `undefined` for text.
      */
-    protected renderContent(host: HTMLElement, request: HoverRequest): HTMLElement | undefined {
-        const { content } = request;
+    protected renderContent(host: HTMLElement, content: HoverRequest['content']): HTMLElement | undefined {
         if (content instanceof HTMLElement) {
             host.appendChild(content);
             return content;
@@ -567,14 +611,7 @@ export class HoverService {
         }));
     }
 
-    /**
-     * Cancels the current hover, waiting to be shown or shown.
-     * @param id cancels the hover only if it has this id, as {@link HoverRequest.id} gives it.
-     */
-    cancelHover(id?: string): void {
-        if (id !== undefined && id !== this.currentHoverId) {
-            return;
-        }
+    cancelHover(): void {
         this.pendingTimeout?.dispose();
         this.unRenderHover();
         this.disposeOnHide.dispose();
@@ -582,7 +619,9 @@ export class HoverService {
         this.hoverTarget = undefined;
         this.currentRequest = undefined;
         this.currentHoverId = undefined;
-        this.shownRequest = undefined;
+        this.currentContent = undefined;
+        this.renderedContent = undefined;
+        this.hoverShown = false;
         this.pointerPosition = undefined;
     }
 
