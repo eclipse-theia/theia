@@ -14,10 +14,11 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { ApplicationShell, codicon, ReactWidget } from '@theia/core/lib/browser';
+import { ApplicationShell, codicon, HoverService, ReactWidget } from '@theia/core/lib/browser';
 import { ExtractableWidget } from '@theia/core/lib/browser/widgets/extractable-widget';
-import { injectable, postConstruct } from '@theia/core/shared/inversify';
+import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
 import * as React from '@theia/core/shared/react';
+import { SamplePointerHover } from './sample-pointer-hover.js';
 
 import '../../../src/browser/view/sample-extractable-view.css';
 
@@ -42,6 +43,9 @@ export class SampleExtractableView extends ReactWidget implements ExtractableWid
     isExtractable = true;
     secondaryWindow: Window | undefined;
     previousArea?: ApplicationShell.Area;
+
+    @inject(HoverService)
+    protected readonly hoverService: HoverService;
 
     private colorsToggled = false;
 
@@ -145,6 +149,7 @@ export class SampleExtractableView extends ReactWidget implements ExtractableWid
                     {this.secondaryWindow ? 'Rendered in a secondary window' : 'Rendered in the main window'}
                 </div>
                 <div className='sample-extractable-badge'>CSS-in-JS badge</div>
+                <SamplePointerHover hoverService={this.hoverService} />
             </div>
         );
     }
