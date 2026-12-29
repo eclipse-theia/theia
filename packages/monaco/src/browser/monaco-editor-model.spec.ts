@@ -50,8 +50,12 @@ describe('MonacoEditorModel save', () => {
         content = '';
         writing?: Deferred<void>;
         readonly writeStarted = new Deferred<void>();
+        reading?: Deferred<void>;
+        readStarted?: Deferred<void>;
 
         async readContents(): Promise<string> {
+            this.readStarted?.resolve();
+            await this.reading?.promise;
             return this.content;
         }
 
@@ -152,6 +156,26 @@ describe('MonacoEditorModel save', () => {
         expect(model.textEditorModel.getValue()).to.equal('a');
         expect(model.dirty).to.be.false;
         expect(saves).to.equal(0);
+        model.dispose();
+    });
+
+    it('stays dirty when edited while revert is syncing', async () => {
+        const resource = new SlowResource();
+        resource.content = 'a';
+        const model = await createModel(resource);
+        type(model, 'b');
+        expect(model.dirty).to.be.true;
+
+        resource.reading = new Deferred<void>();
+        resource.readStarted = new Deferred<void>();
+        const reverting = model.revert();
+        await resource.readStarted.promise;
+        type(model, 'c');
+        resource.reading.resolve();
+        await reverting;
+
+        expect(model.textEditorModel.getValue()).to.equal('abc');
+        expect(model.dirty).to.be.true;
         model.dispose();
     });
 });

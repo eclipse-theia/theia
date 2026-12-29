@@ -124,6 +124,7 @@ export class CollaborationInstance implements Disposable {
     }
 
     protected toDispose = new DisposableCollection();
+    protected disposed = false;
     protected _readonly = false;
 
     get readonly(): boolean {
@@ -392,6 +393,9 @@ export class CollaborationInstance implements Disposable {
                 for (const change of event.changes) {
                     const uri = this.utils.getResourceUri(change.path);
                     if (uri) {
+                        if (change.type === types.FileChangeEventType.Update) {
+                            await this.syncSavedModel(uri, change.path);
+                        }
                         changes.push({
                             type: change.type === types.FileChangeEventType.Create
                                 ? FileChangeType.ADDED
@@ -402,9 +406,33 @@ export class CollaborationInstance implements Disposable {
                         });
                     }
                 }
-                this.fileSystem.triggerEvent(changes);
+                if (!this.disposed && changes.length) {
+                    this.fileSystem.triggerEvent(changes);
+                }
             }
         });
+    }
+
+    /**
+     * Clears a dirty guest editor model when the host saves matching content to disk.
+     */
+    protected async syncSavedModel(uri: URI, path: string): Promise<void> {
+        const model = this.getModel(uri);
+        if (!model?.dirty) {
+            return;
+        }
+        try {
+            const { content } = await this.options.connection.fs.readFile(this.host.id, path);
+            if (this.disposed || !model.dirty) {
+                return;
+            }
+            const savedContent = new TextDecoder().decode(content);
+            if (savedContent === model.getText()) {
+                await model.revert();
+            }
+        } catch (err) {
+            this.logger.error(err);
+        }
     }
 
     protected rerenderPresence(...widgets: EditorWidget[]): void {
@@ -728,6 +756,7 @@ export class CollaborationInstance implements Disposable {
             });
         }, 200);
         const disposable = new DisposableCollection();
+        this.toDispose.push(disposable);
         disposable.push(model.onDidChangeContent(e => {
             if (updating) {
                 return;
@@ -770,9 +799,22 @@ export class CollaborationInstance implements Disposable {
             });
         };
 
+        if (this.isHost) {
+            disposable.push(model.onDidSaveModel(() => {
+                if (!this.disposed && !model.dirty) {
+                    this.options.connection.fs.change({
+                        changes: [{
+                            path: modelPath,
+                            type: types.FileChangeEventType.Update
+                        }]
+                    });
+                }
+            }));
+        }
+
         ytext.observe(observer);
         disposable.push(Disposable.create(() => ytext.unobserve(observer)));
-        model.onDispose(() => disposable.dispose());
+        disposable.push(model.onDispose(() => disposable.dispose()));
     }
 
     protected resetYjsText(yjsText: Y.Text, text: string): void {
@@ -901,6 +943,7 @@ export class CollaborationInstance implements Disposable {
     }
 
     dispose(): void {
+        this.disposed = true;
         for (const peer of this.peers.values()) {
             peer.dispose();
         }
