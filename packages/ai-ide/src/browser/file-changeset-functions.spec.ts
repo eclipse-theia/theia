@@ -408,6 +408,7 @@ describe('File Changeset Functions with an existing change set element', () => {
     let ctx: ChatToolContext;
     let fileContent: string;
     let editorContent: string | undefined;
+    let editorDirty: boolean;
     let existingElement: ChangeSetFileElement | undefined;
     let createdElements: ChangeSetElementArgs[];
     let written: string[];
@@ -426,6 +427,7 @@ describe('File Changeset Functions with an existing change set element', () => {
     beforeEach(() => {
         existingElement = undefined;
         editorContent = undefined;
+        editorDirty = true;
         createdElements = [];
         written = [];
         const changeSet: Partial<ChangeSet> = {
@@ -451,9 +453,9 @@ describe('File Changeset Functions with an existing change set element', () => {
             exists: async () => true,
             read: async () => ({ value: { toString: () => fileContent } })
         } as unknown as FileService);
-        // the text of the file's open editor, including unsaved changes (undefined: not open)
+        // the text of the file's open editor (undefined: not open)
         container.bind(MonacoWorkspace).toConstantValue({
-            getTextDocument: () => editorContent === undefined ? undefined : { getText: () => editorContent }
+            getTextDocument: () => editorContent === undefined ? undefined : { dirty: editorDirty, getText: () => editorContent }
         } as unknown as MonacoWorkspace);
         container.bind(ChangeSetFileElementFactory).toConstantValue((args: ChangeSetElementArgs) => {
             createdElements.push(args);
@@ -499,6 +501,16 @@ describe('File Changeset Functions with an existing change set element', () => {
         await container.get(WriteFileReplacements).getTool().handler(replaceGamma, ctx);
 
         expect(written).to.deep.equal(['alpha\nBETA\nGAMMA\n']);
+    });
+
+    it('writeFileReplacements keeps a change on disk that the open editor has not picked up yet', async () => {
+        fileContent = 'alpha\nbeta\ngamma\nadded outside\n';
+        editorContent = 'alpha\nbeta\ngamma\n';
+        editorDirty = false;
+
+        await container.get(WriteFileReplacements).getTool().handler(replaceGamma, ctx);
+
+        expect(written).to.deep.equal(['alpha\nbeta\nGAMMA\nadded outside\n']);
     });
 
     it('writeFileReplacements reads a file that is not open in an editor with its encoding', async () => {

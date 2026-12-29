@@ -475,16 +475,16 @@ export class ReplaceContentInFileFunctionHelper {
         const { path, replacements, reset } = JSON.parse(toolCallString) as { path: string, replacements: Replacement[], reset?: boolean };
         const fileUri = await this.workspaceFunctionScope.resolveAccessiblePath(path);
 
-        // Immediate writes start from the current text (the open editor's, including unsaved changes, else the file read with its encoding,
-        // as getFileContent shows it), so that changes made since an earlier write are kept.
+        // Immediate writes start from the current text, so that changes made since an earlier write are kept: the open editor's text while it has
+        // unsaved changes, else the file read with its encoding. An editor without unsaved changes can be behind the file until the watcher reports a change.
         // Suggestions build on an earlier suggestion only while it is still pending.
         const changeSet = ctx.request.session.changeSet;
         const buildsOnEarlierSuggestion = !reset && !immediateApplication && !!changeSet;
         const pendingElement = buildsOnEarlierSuggestion ? this.findPendingChangeElement(changeSet, fileUri) : undefined;
         // A suggestion the file has moved away from (neither pending nor applied) is replaced below, which the agent has to be told.
         const replacesStaleSuggestion = buildsOnEarlierSuggestion && changeSet.getElementByURI(fileUri)?.state === 'stale';
-        const currentContent = (immediateApplication ? this.monacoWorkspace.getTextDocument(fileUri.toString())?.getText() : undefined)
-            ?? (await this.fileService.read(fileUri)).value.toString();
+        const document = immediateApplication ? this.monacoWorkspace.getTextDocument(fileUri.toString()) : undefined;
+        const currentContent = document?.dirty ? document.getText() : (await this.fileService.read(fileUri)).value.toString();
         const startingContent = pendingElement?.targetState || currentContent;
 
         if (ctx.cancellationToken?.isCancellationRequested) {
