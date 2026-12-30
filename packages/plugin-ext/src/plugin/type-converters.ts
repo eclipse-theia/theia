@@ -84,14 +84,13 @@ export function toWebviewPanelShowOptions(options: theia.ViewColumn | theia.Webv
     if (typeof options === 'object') {
         const showOptions = options as theia.WebviewPanelShowOptions;
         return {
-            area: showOptions.area ? showOptions.area : types.WebviewPanelTargetArea.Main,
+            area: showOptions.area,
             viewColumn: showOptions.viewColumn ? fromViewColumn(showOptions.viewColumn) : undefined,
             preserveFocus: showOptions.preserveFocus ? showOptions.preserveFocus : false
         };
     }
 
     return {
-        area: types.WebviewPanelTargetArea.Main,
         viewColumn: fromViewColumn(options as theia.ViewColumn),
         preserveFocus: false
     };

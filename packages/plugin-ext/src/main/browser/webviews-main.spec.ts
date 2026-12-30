@@ -31,6 +31,9 @@ if (canvasProto) {
 import { expect } from 'chai';
 import { WebviewsMainImpl } from './webviews-main.js';
 import { WebviewWidget } from './webview/webview.js';
+import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
+import { Widget } from '@theia/core/lib/browser/widgets/widget';
+import { ViewColumn, WebviewPanelTargetArea } from '../../plugin/types-impl.js';
 
 after(() => disableJSDOM());
 
@@ -44,6 +47,9 @@ interface FakeWebviewWidget {
     iconUrl?: any;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     messages: any[];
+    id?: string;
+    secondaryWindow?: Window;
+    viewState?: { position: number };
 }
 
 function createWebviewWidget(): FakeWebviewWidget {
@@ -156,5 +162,84 @@ describe('WebviewsMainImpl - late calls for a disposed webview', () => {
             expect(await webviewsMain.$postMessage(handle, 'message')).to.be.true;
             expect(widget.messages).to.deep.equal(['message']);
         });
+    });
+});
+
+describe('WebviewsMainImpl - webview placement', () => {
+    let editor: Widget;
+    let webviewsMain: WebviewsMainImpl;
+    let options: ApplicationShell.WidgetOptions | undefined;
+    let activated: string | undefined;
+    let revealed: string | undefined;
+    let focus: { focusedWindow: Window | undefined };
+    const secondaryWindow = {} as Window;
+    const webview = { id: 'preview', isExtractable: true } as WebviewWidget;
+
+    beforeEach(() => {
+        editor = Object.assign(new Widget(), { isExtractable: true, secondaryWindow });
+        webviewsMain = createWebviewsMain(new Map());
+        options = activated = revealed = undefined;
+        focus = { focusedWindow: secondaryWindow };
+        Object.assign(webviewsMain, {
+            windowFocusService: focus,
+            shell: {
+                currentWidget: editor,
+                getTabBarFor: () => undefined,
+                getWidgets: () => [],
+                addWidget: (_widget: Widget, placement: ApplicationShell.WidgetOptions) => { options = placement; },
+                activateWidget: (id: string) => { activated = id; },
+                revealWidget: (id: string) => { revealed = id; }
+            },
+            viewColumnService: {
+                updateViewColumns: () => undefined,
+                getViewColumnIds: () => [],
+                viewColumnsSize: () => 0
+            }
+        });
+    });
+
+    afterEach(() => editor.dispose());
+
+    it('opens a preview beside the editor in the focused secondary window', () => {
+        webviewsMain.addOrReattachWidget(webview, { viewColumn: ViewColumn.Beside });
+        expect(options).to.deep.equal({ area: 'secondaryWindow', ref: editor, mode: 'open-to-right' });
+        expect(activated).to.equal('preview');
+    });
+
+    it('preserves focus when opening in a secondary window', () => {
+        webviewsMain.addOrReattachWidget(webview, { preserveFocus: true });
+        expect(options).to.deep.equal({ area: 'secondaryWindow', ref: editor, mode: 'tab-after' });
+        expect(revealed).to.equal('preview');
+        expect(activated).to.be.undefined;
+    });
+
+    it('honors an explicitly requested main area', () => {
+        webviewsMain.addOrReattachWidget(webview, { area: WebviewPanelTargetArea.Main, viewColumn: ViewColumn.Beside });
+        expect(options).to.deep.equal({ area: 'main' });
+    });
+
+    it('uses the main area when the secondary window is not focused', () => {
+        focus.focusedWindow = undefined;
+        webviewsMain.addOrReattachWidget(webview, { viewColumn: ViewColumn.Beside });
+        expect(options).to.deep.equal({ area: 'main' });
+    });
+
+    it('reveals an extracted panel without reattaching it to the main area', async () => {
+        const extracted = Object.assign(createWebviewWidget(), { id: 'preview', secondaryWindow, viewState: { position: 0 } });
+        const impl = createWebviewsMain(new Map([['preview', extracted]]));
+        Object.assign(impl, {
+            shell: {
+                activateWidget: (id: string) => { activated = id; }
+            }
+        });
+        await impl.$reveal('preview', { viewColumn: ViewColumn.Beside });
+        expect(activated).to.equal('preview');
+    });
+
+    it('does not re-add a panel already in a secondary window', () => {
+        const extracted = { ...webview, secondaryWindow } as WebviewWidget;
+        webviewsMain.addOrReattachWidget(extracted, { viewColumn: ViewColumn.Beside });
+        expect(options).to.be.undefined;
+        expect(activated).to.equal('preview');
     });
 });

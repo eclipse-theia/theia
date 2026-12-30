@@ -4811,7 +4811,7 @@ export module '@theia/plugin' {
      */
     export interface WebviewPanelShowOptions {
         /**
-         * Target area where webview panel will be resided. Shows in the 'WebviewPanelTargetArea.Main' area if undefined.
+         * Target area where the webview panel will reside. If undefined, opens in the focused secondary window or the main area.
          */
         area?: WebviewPanelTargetArea;
 

@@ -21,6 +21,8 @@ import { WebviewsMain, MAIN_RPC_CONTEXT, WebviewsExt, WebviewPanelViewState, The
 import { RPCProtocol } from '../../common/rpc-protocol.js';
 import { WebviewOptions, WebviewPanelOptions, WebviewPanelShowOptions } from '@theia/plugin';
 import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
+import { extractSecondaryWindow } from '@theia/core/lib/browser/secondary-window-handler';
+import { WindowFocusService } from '@theia/core/lib/browser/window/window-focus-service';
 import { WebviewWidget, WebviewWidgetIdentifier } from './webview/webview.js';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import { ViewColumnService } from '@theia/core/lib/browser/shell/view-column-service';
@@ -36,6 +38,7 @@ export class WebviewsMainImpl implements WebviewsMain, Disposable {
 
     private readonly proxy: WebviewsExt;
     protected readonly shell: ApplicationShell;
+    protected readonly windowFocusService: WindowFocusService;
     protected readonly widgetManager: WidgetManager;
     protected readonly pluginService: HostedPluginSupport;
     protected readonly viewColumnService: ViewColumnService;
@@ -44,6 +47,7 @@ export class WebviewsMainImpl implements WebviewsMain, Disposable {
     constructor(rpc: RPCProtocol, container: interfaces.Container) {
         this.proxy = rpc.getProxy(MAIN_RPC_CONTEXT.WEBVIEWS_EXT);
         this.shell = container.get(ApplicationShell);
+        this.windowFocusService = container.get(WindowFocusService);
         this.viewColumnService = container.get(ViewColumnService);
         this.widgetManager = container.get(WidgetManager);
         this.pluginService = container.get(HostedPluginSupport);
@@ -91,7 +95,25 @@ export class WebviewsMainImpl implements WebviewsMain, Disposable {
     }
 
     addOrReattachWidget(widget: WebviewWidget, showOptions: WebviewPanelShowOptions): void {
-        const area = showOptions.area ? showOptions.area : WebviewPanelTargetArea.Main;
+        const current = this.shell.currentWidget;
+        const secondaryWindow = current && extractSecondaryWindow(current);
+        if (showOptions.area === undefined && widget.isExtractable && secondaryWindow && secondaryWindow === this.windowFocusService.focusedWindow) {
+            // A panel already extracted to a secondary window must not be added to it again.
+            if (!widget.secondaryWindow) {
+                this.shell.addWidget(widget, {
+                    area: 'secondaryWindow',
+                    ref: current,
+                    mode: showOptions.viewColumn === ViewColumn.Beside ? 'open-to-right' : 'tab-after'
+                });
+            }
+            if (showOptions.preserveFocus) {
+                this.shell.revealWidget(widget.id);
+            } else {
+                this.shell.activateWidget(widget.id);
+            }
+            return;
+        }
+        const area = showOptions.area ?? WebviewPanelTargetArea.Main;
         const widgetOptions: ApplicationShell.WidgetOptions = { area };
         let mode = 'open-to-right';
         const canOpenBeside = showOptions.viewColumn === ViewColumn.Beside && (area === WebviewPanelTargetArea.Main || area === WebviewPanelTargetArea.Bottom);
@@ -139,7 +161,7 @@ export class WebviewsMainImpl implements WebviewsMain, Disposable {
         if (!widget || widget.isDisposed) {
             return;
         }
-        if ((showOptions.viewColumn !== undefined && showOptions.viewColumn !== widget.viewState.position) || showOptions.area !== undefined) {
+        if ((showOptions.viewColumn !== undefined && showOptions.viewColumn !== widget.viewState.position && !widget.secondaryWindow) || showOptions.area !== undefined) {
             this.viewColumnService.updateViewColumns();
             const columnIds = showOptions.viewColumn ? this.viewColumnService.getViewColumnIds(showOptions.viewColumn) : [];
             const area = this.shell.getAreaFor(widget);
