@@ -26,8 +26,13 @@ if (!(global as any).DragEvent) {
 }
 
 import { expect } from 'chai';
+import * as sinon from 'sinon';
 import { getColorRegistry } from '@theia/monaco-editor-core/esm/vs/platform/theme/common/colorRegistry.js';
-import { MonacoQuickInputImplementation } from './monaco-quick-input-service.js';
+import { ItemActivation } from '@theia/monaco-editor-core/esm/vs/platform/quickinput/common/quickInput.js';
+import { QuickPick as MonacoQuickPickController } from '@theia/monaco-editor-core/esm/vs/platform/quickinput/browser/quickInput.js';
+import { KeySequence } from '@theia/core/lib/common/keys';
+import { MonacoQuickInputImplementation, MonacoQuickInputService } from './monaco-quick-input-service.js';
+import { MonacoResolvedKeybinding } from './monaco-resolved-keybinding.js';
 
 disableJSDOM();
 
@@ -70,5 +75,80 @@ describe('MonacoQuickInputImplementation styles', () => {
 
         const unregistered = [...referencedIds].filter(id => !registeredIds.has(id)).sort();
         expect(unregistered, `Unregistered color ids referenced by computeStyles: ${unregistered.join(', ')}`).to.be.empty;
+    });
+});
+
+describe('MonacoQuickInputImplementation quick navigation', () => {
+    interface QuickNavigationTestContext {
+        instance: MonacoQuickInputImplementation;
+        navigate: sinon.SinonStub;
+        show: sinon.SinonStub;
+    }
+
+    function createImplementation(visible: boolean, value: string): QuickNavigationTestContext {
+        const instance = Object.create(MonacoQuickInputImplementation.prototype) as MonacoQuickInputImplementation;
+        const currentQuickInput = Object.create(MonacoQuickPickController.prototype) as { value: string };
+        Object.defineProperty(currentQuickInput, 'value', { value });
+        const navigate = sinon.stub();
+        const show = sinon.stub();
+        Object.assign(instance, {
+            controller: { currentQuickInput, isVisible: () => visible, navigate },
+            quickAccess: { show }
+        });
+        return { instance, navigate, show };
+    }
+
+    it('navigates a visible picker with the same prefix', () => {
+        const { instance, navigate, show } = createImplementation(true, 'edt active ');
+        const quickNavigateConfiguration = { keybindings: [] };
+
+        instance.open('edt active ', { quickNavigateConfiguration, navigateNext: false });
+
+        expect(navigate.calledOnceWithExactly(false, quickNavigateConfiguration)).to.be.true;
+        expect(show.called).to.be.false;
+    });
+
+    it('shows the provider when the visible picker has another prefix', () => {
+        const { instance, navigate, show } = createImplementation(true, 'edt other ');
+
+        instance.open('edt active ', { quickNavigateConfiguration: { keybindings: [] } });
+
+        expect(show.calledOnce).to.be.true;
+        expect(navigate.called).to.be.false;
+    });
+
+    it('shows the provider when no picker is visible', () => {
+        const { instance, navigate, show } = createImplementation(false, 'edt active ');
+
+        instance.open('edt active ', { quickNavigateConfiguration: { keybindings: [] } });
+
+        expect(show.calledOnce).to.be.true;
+        expect(navigate.called).to.be.false;
+    });
+});
+
+describe('MonacoQuickInputService quick navigation options', () => {
+    it('converts key sequences and item activation options', () => {
+        const instance = Object.create(MonacoQuickInputService.prototype) as MonacoQuickInputService;
+        const open = sinon.stub();
+        Object.assign(instance, {
+            monacoService: { open },
+            keybindingRegistry: {
+                componentsForKeyCode: () => ['Tab'],
+                displaysShift: () => false
+            }
+        });
+
+        instance.open('edt active ', {
+            quickNavigate: { keybindings: [KeySequence.parse('ctrl+tab')] },
+            itemActivation: 'last',
+            navigateNext: false
+        });
+
+        const options = open.firstCall.args[1];
+        expect(options.navigateNext).to.be.false;
+        expect(options.itemActivation).to.equal(ItemActivation.LAST);
+        expect(options.quickNavigateConfiguration.keybindings[0]).to.be.instanceOf(MonacoResolvedKeybinding);
+        expect(options.quickNavigateConfiguration.keybindings[0].getChords()[0].ctrlKey).to.be.true;
     });
 });

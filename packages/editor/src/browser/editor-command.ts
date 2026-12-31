@@ -163,6 +163,26 @@ export namespace EditorCommands {
         category: CommonCommands.VIEW_CATEGORY,
         label: 'Reopen Closed Editor'
     });
+    export const OPEN_NEXT_RECENTLY_USED_EDITOR_IN_GROUP = Command.toDefaultLocalizedCommand({
+        id: 'workbench.action.openNextRecentlyUsedEditorInGroup',
+        category: CommonCommands.VIEW_CATEGORY,
+        label: 'Open Next Recently Used Editor In Group'
+    });
+    export const OPEN_PREVIOUS_RECENTLY_USED_EDITOR_IN_GROUP = Command.toDefaultLocalizedCommand({
+        id: 'workbench.action.openPreviousRecentlyUsedEditorInGroup',
+        category: CommonCommands.VIEW_CATEGORY,
+        label: 'Open Previous Recently Used Editor In Group'
+    });
+    export const QUICK_OPEN_PREVIOUS_RECENTLY_USED_EDITOR_IN_GROUP = Command.toDefaultLocalizedCommand({
+        id: 'workbench.action.quickOpenPreviousRecentlyUsedEditorInGroup',
+        category: CommonCommands.VIEW_CATEGORY,
+        label: 'Quick Open Previous Recently Used Editor in Group'
+    });
+    export const QUICK_OPEN_LEAST_RECENTLY_USED_EDITOR_IN_GROUP = Command.toDefaultLocalizedCommand({
+        id: 'workbench.action.quickOpenLeastRecentlyUsedEditorInGroup',
+        category: CommonCommands.VIEW_CATEGORY,
+        label: 'Quick Open Least Recently Used Editor in Group'
+    });
     /**
      * Opens a second instance of the current editor, splitting the view in the direction specified.
      */
@@ -287,6 +307,14 @@ export class EditorCommandContribution implements CommandContribution {
         registry.registerCommand(EditorCommands.TOGGLE_WORD_WRAP);
         registry.registerCommand(EditorCommands.TOGGLE_STICKY_SCROLL);
         registry.registerCommand(EditorCommands.REOPEN_CLOSED_EDITOR);
+        registry.registerCommand(EditorCommands.OPEN_NEXT_RECENTLY_USED_EDITOR_IN_GROUP, {
+            execute: () => this.editorManager.openNextRecentlyUsedEditorInGroup(),
+            isEnabled: () => this.editorManager.canOpenRecentlyUsedEditorInGroup()
+        });
+        registry.registerCommand(EditorCommands.OPEN_PREVIOUS_RECENTLY_USED_EDITOR_IN_GROUP, {
+            execute: () => this.editorManager.openPreviousRecentlyUsedEditorInGroup(),
+            isEnabled: () => this.editorManager.canOpenRecentlyUsedEditorInGroup()
+        });
 
         registry.registerCommand(CommonCommands.AUTO_SAVE, {
             isToggled: () => this.isAutoSaveOn(),
