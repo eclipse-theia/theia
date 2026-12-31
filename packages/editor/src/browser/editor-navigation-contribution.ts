@@ -133,6 +133,12 @@ export class EditorNavigationContribution implements Disposable, FrontendApplica
             mouseNavigationSupport.dispose();
             if (this.shouldNavigateWithMouse()) {
                 mouseNavigationSupport.push(addEventListener(document.body, 'mousedown', event => this.onMouseDown(event), true));
+                mouseNavigationSupport.push(addEventListener(document.body, 'mouseup', event => {
+                    // Chromium performs default history navigation on mouseup.
+                    if (event.button === 3 || event.button === 4) {
+                        event.preventDefault();
+                    }
+                }, true));
             }
         };
         this.toDispose.push(this.preferenceService.onPreferenceChanged(change => {
@@ -141,7 +147,8 @@ export class EditorNavigationContribution implements Disposable, FrontendApplica
             }
         }));
         updateMouseNavigationListener();
-        this.toDispose.push(mouseNavigationSupport);
+        // Keep the reusable listener collection registered after preference changes.
+        this.toDispose.push(Disposable.create(() => mouseNavigationSupport.dispose()));
     }
 
     protected async onMouseDown(event: MouseEvent): Promise<void> {
