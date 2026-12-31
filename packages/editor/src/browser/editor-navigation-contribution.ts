@@ -147,7 +147,8 @@ export class EditorNavigationContribution implements Disposable, FrontendApplica
             }
         }));
         updateMouseNavigationListener();
-        this.toDispose.push(mouseNavigationSupport);
+        // Keep the reusable listener collection registered after preference changes.
+        this.toDispose.push(Disposable.create(() => mouseNavigationSupport.dispose()));
     }
 
     protected async onMouseDown(event: MouseEvent): Promise<void> {
