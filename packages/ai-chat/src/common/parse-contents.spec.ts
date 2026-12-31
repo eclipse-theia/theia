@@ -139,6 +139,18 @@ describe('parseContents', () => {
         expect(result).to.deep.equal([new CodeChatResponseContentImpl('some code', '')]);
     });
 
+    it('should parse code content with attributes after the language identifier', () => {
+        const text = '```python title="main.py"\nprint("Hello World")\n```';
+        const result = parseContents(text, fakeRequest, [CodeContentMatcher]);
+        expect(result).to.deep.equal([new CodeChatResponseContentImpl('print("Hello World")', 'python')]);
+    });
+
+    it('should not keep the opening fence in the code when the language identifier is not a single word', () => {
+        const text = '```c++\nint main() {}\n```';
+        const result = parseContents(text, fakeRequest, [CodeContentMatcher]);
+        expect((result[0] as CodeChatResponseContentImpl).code).to.equal('int main() {}');
+    });
+
     it('should parse with matches of multiple different matchers and default', () => {
         const text = '<command>\nMY_SPECIAL_COMMAND\n</command>\nHello **World**\n```python\nprint("Hello World")\n```\n<command>\nMY_SPECIAL_COMMAND2\n</command>';
         const result = parseContents(text, fakeRequest, [CodeContentMatcher, CommandContentMatcher]);
