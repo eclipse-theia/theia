@@ -410,7 +410,6 @@ describe('Type converters:', () => {
             const viewColumn = types.ViewColumn.Five;
 
             const showOptions: theia.WebviewPanelShowOptions = {
-                area: types.WebviewPanelTargetArea.Main,
                 viewColumn: types.ViewColumn.Four,
                 preserveFocus: false
             };
@@ -444,14 +443,14 @@ describe('Type converters:', () => {
             assert.deepStrictEqual(result, showOptions);
         });
 
-        it('should set default "main" area', () => {
+        it('should leave the area unspecified when not provided', () => {
             const incomingObject: theia.WebviewPanelShowOptions = {
                 viewColumn: types.ViewColumn.Five,
                 preserveFocus: false
             };
 
             const showOptions: theia.WebviewPanelShowOptions = {
-                area: types.WebviewPanelTargetArea.Main,
+                area: undefined,
                 viewColumn: types.ViewColumn.Four,
                 preserveFocus: false
             };
