@@ -524,7 +524,9 @@ function convertToModeComment(thread: ExtHostCommentThread, commentController: C
         commentsMap.set(theiaComment, commentUniqueId);
     }
 
-    const iconPath = theiaComment.author && theiaComment.author.iconPath ? theiaComment.author.iconPath.toString() : undefined;
+    // Pass skipEncoding=true: the default encoding corrupts URIs whose payload must stay verbatim,
+    // e.g. data: URIs (base64) and query strings such as gravatar's ?d=robohash or Forgejo's ?size=64.
+    const iconPath = theiaComment.author && theiaComment.author.iconPath ? theiaComment.author.iconPath.toString(true) : undefined;
     const date = theiaComment.timestamp ? theiaComment.timestamp.toISOString() : undefined;
 
     return {
