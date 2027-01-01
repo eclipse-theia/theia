@@ -365,13 +365,15 @@ export class WorkspaceService implements FrontendApplicationContribution, Worksp
 
             const workspaceData = await this.getWorkspaceDataFromFile();
             if (workspaceData) {
-                for (const { path, name } of workspaceData.folders) {
-                    const valid = await this.toValidRoot(path);
-                    if (valid) {
-                        roots.push(valid);
-                    } else {
-                        roots.push(FileStat.dir(path));
+                // Share the iterator to bound file system requests and keep the workspace order even when requests finish out of order.
+                const folders = workspaceData.folders.entries();
+                const concurrency = Math.min(8, workspaceData.folders.length);
+                await Promise.all(Array.from({ length: concurrency }, async () => {
+                    for (const [index, { path }] of folders) {
+                        roots[index] = await this.toValidRoot(path) ?? FileStat.dir(path);
                     }
+                }));
+                for (const { path, name } of workspaceData.folders) {
                     // `getWorkspaceDataFromFile` already drops invalid names, but an override of it may not
                     if (typeof name === 'string' && name) {
                         rootNames.set(WorkspaceData.normalizeFolderUri(path), name);

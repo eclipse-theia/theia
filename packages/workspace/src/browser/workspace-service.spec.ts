@@ -168,6 +168,41 @@ describe('WorkspaceService', () => {
         service.onWorkspaceChanged(() => changeEvents++);
     });
 
+    it('resolves roots concurrently while preserving folder order, names and missing roots', async () => {
+        const paths = Array.from({ length: 12 }, (_, i) => `${backend}/${i}`);
+        const completed: string[] = [];
+        let active = 0;
+        let peak = 0;
+        const workspace = new class extends WorkspaceService {
+            async load(): Promise<void> {
+                this._workspace = FileStat.file('file:///home/user/project/project.theia-workspace');
+                await this.updateRoots();
+            }
+            protected override async getWorkspaceDataFromFile(): Promise<WorkspaceData> {
+                return { folders: paths.map(path => ({ path, name: path === paths[0] ? 'API Server' : undefined })) };
+            }
+            protected override async toValidRoot(path: string): Promise<FileStat | undefined> {
+                active++;
+                peak = Math.max(peak, active);
+                if (path === paths[0]) {
+                    await Promise.resolve();
+                }
+                await Promise.resolve();
+                active--;
+                completed.push(path);
+                return path === paths[1] ? undefined : FileStat.dir(path);
+            }
+        }();
+
+        await workspace.load();
+
+        expect(peak).to.be.within(2, 8);
+        expect(completed[0]).to.equal(paths[1]);
+        expect(workspace.tryGetRoots().map(root => root.resource.toString())).to.deep.equal(paths);
+        expect(workspace.tryGetRoots()[1].isDirectory).to.be.true;
+        expect(workspace.getConfiguredRootName(new URI(paths[0]))).to.equal('API Server');
+    });
+
     describe('getConfiguredRootName()', () => {
 
         it('should return the name of a root', async () => {
