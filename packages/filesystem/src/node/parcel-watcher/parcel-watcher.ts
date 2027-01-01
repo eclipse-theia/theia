@@ -18,7 +18,7 @@ import * as path from 'path';
 import { promises as fsp } from 'fs';
 import { Minimatch } from 'minimatch';
 import { FileUri } from '@theia/core/lib/common/file-uri';
-import { FileChangeType, FileSystemWatcherServiceClient } from '../../common/filesystem-watcher-protocol.js';
+import { FileChangeType, FileSystemWatcherServiceClient, FileWatchErrorType } from '../../common/filesystem-watcher-protocol.js';
 import { FileChangeCollection } from '../file-change-collection.js';
 import { timeout } from '@theia/core/lib/common/promise-util';
 import parcelWatcher, { Options, AsyncSubscription, Event } from '@theia/core/shared/@parcel/watcher';
@@ -140,7 +140,7 @@ export class ParcelWatcher extends AbstractFileSystemWatcher {
             }
             console.error(`Watcher failed to start at "${this.fsPath}":`, error);
             this._dispose();
-            this.fireError();
+            this.fireError(error);
             throw error;
         });
         this.debug('NEW', `initialClientId=${initialClientId}`);
@@ -227,6 +227,15 @@ export class ParcelWatcher extends AbstractFileSystemWatcher {
         if (this.isDisposed) {
             throw WatcherDisposal;
         }
+    }
+
+    /**
+     * Whether the system ran out of file watches or handles.
+     * Parcel reports the description of a system error without its code, so that is what we have to look for.
+     * The last one is how musl, e.g. on Alpine Linux, describes `EMFILE`.
+     */
+    protected isWatchLimitError(error: unknown): boolean {
+        return /no space left on device|too many open files|no file descriptors available/i.test(String(error));
     }
 
     /**
@@ -369,7 +378,7 @@ export class ParcelWatcher extends AbstractFileSystemWatcher {
                 } else {
                     console.error(`Watcher service error on "${fsPath}":`, err);
                     this._dispose();
-                    this.fireError();
+                    this.fireError(err);
                     return;
                 }
             }
@@ -430,11 +439,15 @@ export class ParcelWatcher extends AbstractFileSystemWatcher {
         }
     }
 
-    protected fireError(): void {
-        this.fileSystemWatcherClient.onError({
-            clients: this.getClientIds(),
-            uri: this.fsPath,
-        });
+    protected fireError(error?: unknown): void {
+        // Without any client this would be routed to all of them, see `FileSystemWatcherServiceDispatcher`.
+        if (this.isInUse()) {
+            this.fileSystemWatcherClient.onError({
+                clients: this.getClientIds(),
+                uri: FileUri.create(this.fsPath).toString(),
+                type: this.isWatchLimitError(error) ? FileWatchErrorType.WatchLimitReached : FileWatchErrorType.Unknown
+            });
+        }
     }
 
     /**

@@ -42,7 +42,7 @@ export class FileSystemWatcherServiceDispatcher implements FileSystemWatcherServ
 
     onError(event: FileSystemWatcherErrorParams): void {
         for (const client of this.iterRegisteredClients(event.clients)) {
-            client.onError();
+            client.onError(event);
         }
     }
 

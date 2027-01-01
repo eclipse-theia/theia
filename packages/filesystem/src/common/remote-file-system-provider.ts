@@ -24,7 +24,7 @@ import {
     FileSystemProviderCapabilities, FileChange, Stat, FileOverwriteOptions, WatchOptions, FileType, FileSystemProvider, FileDeleteOptions,
     hasOpenReadWriteCloseCapability, hasFileFolderCopyCapability, hasReadWriteCapability, hasAccessCapability,
     FileSystemProviderError, FileSystemProviderErrorCode, FileUpdateOptions, hasUpdateCapability, FileUpdateResult, FileReadStreamOptions, hasFileReadStreamCapability,
-    ReadOnlyMessageFileSystemProvider
+    ReadOnlyMessageFileSystemProvider, FileWatchError, FileWatchErrorType
 } from './files.js';
 import { RpcServer, RpcProxy, RpcProxyFactory } from '@theia/core/lib/common/messaging/proxy-factory';
 import { ApplicationError } from '@theia/core/lib/common/application-error';
@@ -70,6 +70,11 @@ export interface RemoteFileChange {
     readonly resource: string;
 }
 
+export interface RemoteFileWatchError {
+    readonly type: FileWatchErrorType;
+    readonly resource: string;
+}
+
 export interface RemoteFileStreamError extends Error {
     code?: FileSystemProviderErrorCode
 }
@@ -82,7 +87,7 @@ interface ActiveFileStream {
 
 export interface RemoteFileSystemClient {
     notifyDidChangeFile(event: { changes: RemoteFileChange[] }): void;
-    notifyFileWatchError(): void;
+    notifyFileWatchError(error?: RemoteFileWatchError): void;
     notifyDidChangeCapabilities(capabilities: FileSystemProviderCapabilities): void;
     notifyDidChangeReadOnlyMessage(readOnlyMessage: MarkdownString | undefined): void;
     onFileStreamData(handle: number, data: Uint8Array): void;
@@ -129,7 +134,7 @@ export class RemoteFileSystemProvider implements Required<FileSystemProvider>, D
     private readonly onDidChangeFileEmitter = new Emitter<readonly FileChange[]>();
     readonly onDidChangeFile = this.onDidChangeFileEmitter.event;
 
-    private readonly onFileWatchErrorEmitter = new Emitter<void>();
+    private readonly onFileWatchErrorEmitter = new Emitter<FileWatchError | void>();
     readonly onFileWatchError = this.onFileWatchErrorEmitter.event;
 
     private readonly onDidChangeCapabilitiesEmitter = new Emitter<void>();
@@ -194,8 +199,8 @@ export class RemoteFileSystemProvider implements Required<FileSystemProvider>, D
             notifyDidChangeFile: ({ changes }) => {
                 this.onDidChangeFileEmitter.fire(changes.map(event => ({ resource: new URI(event.resource), type: event.type })));
             },
-            notifyFileWatchError: () => {
-                this.onFileWatchErrorEmitter.fire();
+            notifyFileWatchError: error => {
+                this.onFileWatchErrorEmitter.fire(error && { resource: new URI(error.resource), type: error.type });
             },
             notifyDidChangeCapabilities: capabilities => this.setCapabilities(capabilities),
             notifyDidChangeReadOnlyMessage: readOnlyMessage => this.setReadOnlyMessage(readOnlyMessage),
@@ -422,9 +427,9 @@ export class FileSystemProviderServer implements RemoteFileSystemServer {
                 });
             }
         }));
-        this.toDispose.push(this.provider.onFileWatchError(() => {
+        this.toDispose.push(this.provider.onFileWatchError(error => {
             if (this.client) {
-                this.client.notifyFileWatchError();
+                this.client.notifyFileWatchError(error ? { resource: error.resource.toString(), type: error.type } : undefined);
             }
         }));
     }

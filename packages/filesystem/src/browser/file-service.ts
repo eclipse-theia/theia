@@ -51,7 +51,8 @@ import {
     toFileOperationResult, toFileSystemProviderErrorCode,
     ResolveFileResult, ResolveFileResultWithMetadata,
     MoveFileOptions, CopyFileOptions, BaseStatWithMetadata, FileDeleteOptions, FileOperationOptions, hasAccessCapability, hasUpdateCapability,
-    hasFileReadStreamCapability, FileSystemProviderWithFileReadStreamCapability, ReadOnlyMessageFileSystemProvider
+    hasFileReadStreamCapability, FileSystemProviderWithFileReadStreamCapability, ReadOnlyMessageFileSystemProvider,
+    FileWatchError
 } from '../common/files.js';
 import { BinaryBuffer, BinaryBufferReadable, BinaryBufferReadableStream, BinaryBufferReadableBufferedStream, BinaryBufferWriteableStream } from '@theia/core/lib/common/buffer';
 import { ReadableStream, isReadableStream, isReadableBufferedStream, transform, consumeStream, peekStream, peekReadable, Readable } from '@theia/core/lib/common/stream';
@@ -379,7 +380,7 @@ export class FileService {
 
         const providerDisposables = new DisposableCollection();
         providerDisposables.push(provider.onDidChangeFile(changes => this.onDidFilesChangeEmitter.fire(new FileChangesEvent(changes))));
-        providerDisposables.push(provider.onFileWatchError(() => this.handleFileWatchError()));
+        providerDisposables.push(provider.onFileWatchError(error => this.handleFileWatchError(error)));
         providerDisposables.push(provider.onDidChangeCapabilities(() => this.onDidChangeFileSystemProviderCapabilitiesEmitter.fire({ provider, scheme })));
         if (ReadOnlyMessageFileSystemProvider.is(provider)) {
             providerDisposables.push(provider.onDidChangeReadOnlyMessage(message => this.onDidChangeFileSystemProviderReadOnlyMessageEmitter.fire({ provider, scheme, message })));
@@ -2145,8 +2146,15 @@ export class FileService {
 
     // #endregion
 
-    protected handleFileWatchError(): void {
-        this.watcherErrorHandler.handleError();
+    protected handleFileWatchError(error?: FileWatchError | void): void {
+        if (!error) {
+            this.watcherErrorHandler.handleError();
+            return;
+        }
+        // A delegating provider reports the error of its delegate once more under its own scheme.
+        // Name the same resource for both, so that they are handled as the one failure they are.
+        this.toUnderlyingResource(error.resource).catch(() => error.resource)
+            .then(resource => this.watcherErrorHandler.handleError({ ...error, resource }));
     }
 }
 

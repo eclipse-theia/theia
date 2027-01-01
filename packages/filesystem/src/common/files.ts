@@ -576,6 +576,20 @@ export function ensureFileSystemProviderError(error?: Error): Error {
     return error;
 }
 
+/** Why a resource can no longer be watched. */
+export enum FileWatchErrorType {
+    /** The system ran out of file watches or file handles (`ENOSPC`, `EMFILE`). */
+    WatchLimitReached = 'WatchLimitReached',
+    /** Any other failure, e.g. a missing permission. */
+    Unknown = 'Unknown'
+}
+
+export interface FileWatchError {
+    /** The resource that is no longer watched. */
+    readonly resource: URI;
+    readonly type: FileWatchErrorType;
+}
+
 export const FileSystemProvider = Symbol('FileSystemProvider');
 /**
  * A {@link FileSystemProvider} provides the capabilities to read, write, discover, and to manage files and folders
@@ -594,8 +608,11 @@ export interface FileSystemProvider {
     /** Event that is fired if a (watched) file in the filesystem of this provider has changed. */
     readonly onDidChangeFile: Event<readonly FileChange[]>;
 
-    /** Event that is fired if an error occurred when watching files in the filesystem of this provider. */
-    readonly onFileWatchError: Event<void>;
+    /**
+     * Event that is fired if an error occurred when watching files in the filesystem of this provider.
+     * Providers that cannot tell what failed fire it without a value.
+     */
+    readonly onFileWatchError: Event<FileWatchError | void>;
 
     /**
      * Watch the given resource and react to changes by firing the {@link FileSystemProvider#onDidChangeFile} event.
