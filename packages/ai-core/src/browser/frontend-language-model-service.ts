@@ -20,6 +20,7 @@ import { Prioritizeable } from '@theia/core/lib/common/prioritizeable';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
 import { AiConfigurationService, LanguageModel, LanguageModelResponse, ReasoningSettings, UserRequest } from '../common/index.js';
 import { LanguageModelServiceImpl } from '../common/language-model-service.js';
+import { splitLanguageModelId } from '../common/language-model-util.js';
 import {
     PREFERENCE_NAME_REQUEST_SETTINGS,
     PREFERENCE_NAME_REASONING,
@@ -48,8 +49,8 @@ export class FrontendLanguageModelServiceImpl extends LanguageModelServiceImpl {
             throw new Error(nls.localize('theia/ai-core/aiDisabledInRestrictedMode', 'AI features are not available in untrusted workspaces.'));
         }
 
-        const ids = languageModel.id.split('/');
-        const matchingSetting = mergeRequestSettings(requestSettings, ids[1], ids[0], languageModelRequest.agentId);
+        const { providerId, modelId } = splitLanguageModelId(languageModel.id);
+        const matchingSetting = mergeRequestSettings(requestSettings, modelId, providerId, languageModelRequest.agentId);
         if (matchingSetting?.requestSettings) {
             // Merge the settings, with user request taking precedence
             languageModelRequest.settings = {
@@ -69,7 +70,7 @@ export class FrontendLanguageModelServiceImpl extends LanguageModelServiceImpl {
         // matching this scope → model's declared `defaultLevel`. The selector displays the same
         // fallback chain, so what the user sees is what gets sent.
         if (!languageModelRequest.reasoning) {
-            const matchingReasoning = mergeReasoningSettings(reasoningEntries, ids[1], ids[0], languageModelRequest.agentId);
+            const matchingReasoning = mergeReasoningSettings(reasoningEntries, modelId, providerId, languageModelRequest.agentId);
             if (matchingReasoning?.reasoning) {
                 languageModelRequest.reasoning = matchingReasoning.reasoning;
             } else if (languageModel.reasoningSupport?.defaultLevel) {
