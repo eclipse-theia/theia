@@ -120,7 +120,13 @@ export class CommentsContribution {
             // the editor was disposed while waiting for the comments
             return;
         }
-        this.rangeDecorator.update(sideEditor, comments.filter((info): info is CommentInfoMain => !!info));
+        const infos = comments.filter((info): info is CommentInfoMain => !!info);
+        this.rangeDecorator.update(sideEditor, infos);
+        for (const info of infos) {
+            for (const thread of info.threads) {
+                this.displayThread(state, side, info.owner, thread);
+            }
+        }
     }
 
     protected onDidUpdateCommentThreads(e: CommentThreadChangedEventMain): void {

@@ -158,11 +158,13 @@ export class CommentThreadWidget extends BaseWidget {
     }
 
     display(options: MonacoEditorZoneWidget.Options): void {
-        this.isExpanded = true;
-        if (this._commentThread.collapsibleState && this._commentThread.collapsibleState !== CommentThreadCollapsibleState.Expanded) {
+        this.commentGlyphWidget.setLineNumber(options.afterLineNumber);
+        if (this._commentThread.collapsibleState === CommentThreadCollapsibleState.Collapsed) {
+            // collapsed threads only show their glyph until the user expands them
+            this.isExpanded = false;
             return;
         }
-        this.commentGlyphWidget.setLineNumber(options.afterLineNumber);
+        this.isExpanded = true;
         this._commentThread.collapsibleState = CommentThreadCollapsibleState.Expanded;
         this.zoneWidget.show(options);
         this.update();
