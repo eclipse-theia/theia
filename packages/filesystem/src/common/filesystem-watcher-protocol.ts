@@ -41,7 +41,7 @@ export interface FileSystemWatcherService extends RpcServer<FileSystemWatcherSer
 export interface FileSystemWatcherServiceClient {
     /** Listen for change events emitted by the watcher. */
     onDidFilesChanged(event: DidFilesChangedParams): void;
-    /** A watcher failed for good. */
+    /** A watcher failed for good. Failures it recovers from are not reported. */
     onError(event: FileSystemWatcherErrorParams): void;
 }
 
