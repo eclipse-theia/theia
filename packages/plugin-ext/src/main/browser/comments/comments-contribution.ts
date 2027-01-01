@@ -87,6 +87,7 @@ export class CommentsContribution {
             disposables: new DisposableCollection(widget.onDispose(() => this.unregisterEditor(widget)))
         };
         this.states.set(widget, state);
+        state.disposables.push(editor.diffEditor.getOriginalEditor().onMouseDown(e => this.onEditorMouseDown(state, DiffSide.Original, e)));
         state.disposables.push(editor.diffEditor.getModifiedEditor().onMouseDown(e => this.onEditorMouseDown(state, DiffSide.Modified, e)));
         this.initializeSide(state, DiffSide.Original).catch(e => this.logger.error(e));
         this.initializeSide(state, DiffSide.Modified).catch(e => this.logger.error(e));
