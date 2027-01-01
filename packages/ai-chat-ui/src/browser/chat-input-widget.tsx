@@ -30,7 +30,7 @@ import { reasoningLevelDescription, reasoningLevelLabel } from '@theia/ai-core/l
 import { ChangeSetDecoratorService } from '@theia/ai-chat/lib/browser/change-set-decorator-service';
 import { ImageContextVariable } from '@theia/ai-chat/lib/common/image-context-variable';
 import { AI_SHOW_SETTINGS_COMMAND, AIActivationService, FavoriteModelsService, FrontendVariableService } from '@theia/ai-core/lib/browser';
-import { AISettingsService, groupModelsByProvider, LanguageModelAliasRegistry, PromptService } from '@theia/ai-core/lib/common';
+import { AISettingsService, groupModelsByProvider, LanguageModelAliasRegistry, PromptService, splitLanguageModelId } from '@theia/ai-core/lib/common';
 import { CommandService, DisposableCollection, Emitter, InMemoryResources, MessageService, URI, nls, Disposable, ILogger } from '@theia/core';
 import { ContextMenuRenderer, HoverService, LabelProvider, Message, OpenerService, ReactWidget } from '@theia/core/lib/browser';
 import { MarkdownString } from '@theia/core/lib/common/markdown-rendering';
@@ -348,7 +348,7 @@ export class AIChatInputWidget extends ReactWidget {
             return undefined;
         }
         const entries = this.preferenceService.get<ReasoningPreferenceEntry[]>(PREFERENCE_NAME_REASONING, []);
-        const [providerId, modelId] = this.currentLanguageModelId.split('/');
+        const { providerId, modelId } = splitLanguageModelId(this.currentLanguageModelId);
         return mergeReasoningSettings(entries, modelId, providerId, this.receivingAgent?.agentId)?.reasoning?.level;
     }
 

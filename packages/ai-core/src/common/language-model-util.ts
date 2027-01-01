@@ -148,6 +148,18 @@ export const compareModelsByRecency = (left: LanguageModelMetaData, right: Langu
 };
 
 /**
+ * Splits a language model id into the provider id before its first `/` and the model id after it,
+ * which may contain `/` itself, as Hugging Face ids such as `huggingface/meta-llama/Llama-3.2-3B-Instruct` do.
+ * An id without a provider prefix, as a custom model can have, is taken as a model id, as {@link providerOf} does.
+ */
+export const splitLanguageModelId = (id: string): { providerId: string, modelId: string } => {
+    const separator = id.indexOf('/');
+    return separator > 0
+        ? { providerId: id.substring(0, separator), modelId: id.substring(separator + 1) }
+        : { providerId: '', modelId: id };
+};
+
+/**
  * The provider a model belongs to: its declared vendor, falling back to the `<provider>/` prefix of
  * its id. Used to group the model lists so that a provider's models stay together.
  */

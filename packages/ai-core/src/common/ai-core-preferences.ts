@@ -254,7 +254,7 @@ export const aiCorePreferenceSchema: PreferenceSchema = {
                 + '```json\n'
                 + '[\n'
                 + '  { "scope": { "providerId": "anthropic" }, "reasoning": { "level": "medium" } },\n'
-                + '  { "scope": { "modelId": "openai/gpt-5" }, "reasoning": { "level": "high" } },\n'
+                + '  { "scope": { "providerId": "openai", "modelId": "gpt-5" }, "reasoning": { "level": "high" } },\n'
                 + '  { "scope": { "agentId": "Coder" }, "reasoning": { "level": "off" } }\n'
                 + ']\n'
                 + '```'),

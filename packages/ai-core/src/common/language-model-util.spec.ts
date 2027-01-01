@@ -15,7 +15,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { extractErrorMessageWithCause } from './language-model-util.js';
+import { extractErrorMessageWithCause, splitLanguageModelId } from './language-model-util.js';
 
 describe('extractErrorMessageWithCause', () => {
 
@@ -59,5 +59,21 @@ describe('extractErrorMessageWithCause', () => {
         a.cause = b;
         const result = extractErrorMessageWithCause(a);
         expect(result).to.equal('a | b');
+    });
+});
+
+describe('splitLanguageModelId', () => {
+
+    it('should split the provider id from the model id', () => {
+        expect(splitLanguageModelId('openai/gpt-5')).to.deep.equal({ providerId: 'openai', modelId: 'gpt-5' });
+    });
+
+    it('should keep a slash in the model id', () => {
+        expect(splitLanguageModelId('huggingface/meta-llama/Llama-3.2-3B-Instruct'))
+            .to.deep.equal({ providerId: 'huggingface', modelId: 'meta-llama/Llama-3.2-3B-Instruct' });
+    });
+
+    it('should take an id without a provider prefix as a model id', () => {
+        expect(splitLanguageModelId('my-model')).to.deep.equal({ providerId: '', modelId: 'my-model' });
     });
 });

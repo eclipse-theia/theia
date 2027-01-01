@@ -24,7 +24,8 @@ import {
     PREFERENCE_NAME_REASONING,
     ReasoningLevel,
     ReasoningPreferenceEntry,
-    ReasoningSupport
+    ReasoningSupport,
+    splitLanguageModelId
 } from '@theia/ai-core/lib/common';
 import { mergeReasoningSettings } from '@theia/ai-core/lib/browser/frontend-language-model-service';
 import { reasoningLevelDescription, reasoningLevelLabel } from '@theia/ai-core/lib/browser/reasoning-labels';
@@ -198,7 +199,7 @@ export const LanguageModelRenderer: React.FC<LanguageModelSettingsProps> = (
             return 'off';
         }
         const entries = settingsRowService.inspect(PREFERENCE_NAME_REASONING, 'user').value as ReasoningPreferenceEntry[] | undefined;
-        const [providerId, modelId] = (reasoningModel?.id ?? '').split('/');
+        const { providerId, modelId } = splitLanguageModelId(reasoningModel?.id ?? '');
         const fromPreference = entries?.length
             ? mergeReasoningSettings(entries, modelId, providerId, agent.id)?.reasoning?.level
             : undefined;
