@@ -22,7 +22,7 @@ import {
     CommentThreadCollapsibleState
 } from '../../../common/plugin-api-rpc-model.js';
 import { CommentGlyphWidget } from './comment-glyph-widget.js';
-import { BaseWidget, DISABLED_CLASS } from '@theia/core/lib/browser';
+import { BaseWidget, DISABLED_CLASS, Markdown, MarkdownRenderer } from '@theia/core/lib/browser';
 import * as React from '@theia/core/shared/react';
 import { MouseTargetType } from '@theia/editor/lib/browser';
 import { CommentsService } from './comments-service.js';
@@ -69,7 +69,8 @@ export class CommentThreadWidget extends BaseWidget {
         protected readonly menus: MenuModelRegistry,
         protected readonly commentsContext: CommentsContext,
         protected readonly contextKeyService: ContextKeyService,
-        protected readonly commands: CommandRegistry
+        protected readonly commands: CommandRegistry,
+        protected readonly markdownRenderer: MarkdownRenderer
     ) {
         super();
         this.toDispose.push(this.zoneWidget = new MonacoEditorZoneWidget(editor));
@@ -158,11 +159,13 @@ export class CommentThreadWidget extends BaseWidget {
     }
 
     display(options: MonacoEditorZoneWidget.Options): void {
-        this.isExpanded = true;
-        if (this._commentThread.collapsibleState && this._commentThread.collapsibleState !== CommentThreadCollapsibleState.Expanded) {
+        this.commentGlyphWidget.setLineNumber(options.afterLineNumber);
+        if (this._commentThread.collapsibleState === CommentThreadCollapsibleState.Collapsed) {
+            // collapsed threads only show their glyph until the user expands them
+            this.isExpanded = false;
             return;
         }
-        this.commentGlyphWidget.setLineNumber(options.afterLineNumber);
+        this.isExpanded = true;
         this._commentThread.collapsibleState = CommentThreadCollapsibleState.Expanded;
         this.zoneWidget.show(options);
         this.update();
@@ -298,6 +301,7 @@ export class CommentThreadWidget extends BaseWidget {
                         commentForm={this.commentFormRef}
                         commands={this.commands}
                         commentThread={this._commentThread}
+                        markdownRenderer={this.markdownRenderer}
                     />)}
                 </div>
                 <CommentForm contextKeyService={this.contextKeyService}
@@ -505,6 +509,7 @@ namespace ReviewComment {
         commentsContext: CommentsContext;
         commands: CommandRegistry;
         commentForm: RefObject<CommentForm | null>;
+        markdownRenderer: MarkdownRenderer;
     }
 
     export interface State {
@@ -568,7 +573,8 @@ export class ReviewComment<P extends ReviewComment.Props = ReviewComment.Props> 
                     </div>
                 </div>
                 <CommentBody value={comment.body.value}
-                    isVisible={comment.mode === undefined || comment.mode === CommentMode.Preview} />
+                    isVisible={comment.mode === undefined || comment.mode === CommentMode.Preview}
+                    markdownRenderer={this.props.markdownRenderer} />
                 <CommentEditContainer contextKeyService={contextKeyService}
                     commentsContext={commentsContext}
                     menus={menus}
@@ -595,19 +601,18 @@ namespace CommentBody {
     export interface Props {
         value: string
         isVisible: boolean
+        markdownRenderer: MarkdownRenderer
     }
 }
 
 export class CommentBody extends React.Component<CommentBody.Props> {
     override render(): React.ReactNode {
-        const { value, isVisible } = this.props;
+        const { value, isVisible, markdownRenderer } = this.props;
         if (!isVisible) {
             return false;
         }
         return <div className={'comment-body monaco-mouse-cursor-text'}>
-            <div>
-                <p>{value}</p>
-            </div>
+            <Markdown markdown={value} markdownRenderer={markdownRenderer} />
         </div>;
     }
 }
