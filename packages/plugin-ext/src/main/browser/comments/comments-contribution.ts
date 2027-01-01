@@ -27,6 +27,7 @@ import { URI } from '@theia/core/shared/vscode-uri';
 import { ContextKeyService } from '@theia/core/lib/browser/context-key-service';
 import { Uri } from '@theia/plugin';
 import { ILogger } from '@theia/core';
+import { MarkdownRenderer } from '@theia/core/lib/browser';
 import { CommentsContext } from './comments-context.js';
 
 /*---------------------------------------------------------------------------------------------
@@ -65,6 +66,7 @@ export class CommentsContribution {
     @inject(ContextKeyService) protected readonly contextKeyService: ContextKeyService;
     @inject(CommandRegistry) protected readonly commands: CommandRegistry;
     @inject(ILogger) @named('plugin-ext:CommentsContribution') protected readonly logger: ILogger;
+    @inject(MarkdownRenderer) protected readonly markdownRenderer: MarkdownRenderer;
 
     constructor(
         @inject(CommentingRangeDecorator) protected readonly rangeDecorator: CommentingRangeDecorator,
@@ -165,7 +167,7 @@ export class CommentsContribution {
             this.commentsContext.commentController.set(provider.id);
         }
         const widget = new CommentThreadWidget(this.getSideEditor(state, side), owner, thread, this.commentService,
-            this.menus, this.commentsContext, this.contextKeyService, this.commands);
+            this.menus, this.commentsContext, this.contextKeyService, this.commands, this.markdownRenderer);
         widget.display({ afterLineNumber: thread.range?.startLineNumber ?? 0, heightInLines: 5 });
         state.threadWidgets.set(key, { side, widget });
     }
