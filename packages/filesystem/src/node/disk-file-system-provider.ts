@@ -55,7 +55,8 @@ import {
     FileSystemProviderError,
     FileChange,
     WatchOptions,
-    FileUpdateOptions, FileUpdateResult, FileReadStreamOptions, FilePermission
+    FileUpdateOptions, FileUpdateResult, FileReadStreamOptions, FilePermission,
+    FileWatchError, FileWatchErrorType
 } from '../common/files.js';
 import { FileSystemWatcherServer } from '../common/filesystem-watcher-protocol.js';
 import trash from 'trash';
@@ -98,7 +99,7 @@ export class DiskFileSystemProvider implements Disposable,
     private readonly onDidChangeFileEmitter = new Emitter<readonly FileChange[]>();
     readonly onDidChangeFile = this.onDidChangeFileEmitter.event;
 
-    private readonly onFileWatchErrorEmitter = new Emitter<void>();
+    private readonly onFileWatchErrorEmitter = new Emitter<FileWatchError>();
     readonly onFileWatchError = this.onFileWatchErrorEmitter.event;
 
     protected readonly toDispose = new DisposableCollection(
@@ -122,7 +123,10 @@ export class DiskFileSystemProvider implements Disposable,
                 resource: new URI(uri),
                 type
             }))),
-            onError: () => this.onFileWatchErrorEmitter.fire()
+            onError: ({ uri, type }) => this.onFileWatchErrorEmitter.fire({
+                resource: new URI(uri),
+                type: type ?? FileWatchErrorType.Unknown
+            })
         });
     }
 

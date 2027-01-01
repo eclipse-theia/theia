@@ -18,7 +18,7 @@ import * as path from 'path';
 import { promises as fsp } from 'fs';
 import { Minimatch } from 'minimatch';
 import { FileUri } from '@theia/core/lib/common/file-uri';
-import { FileChangeType, FileSystemWatcherServiceClient } from '../../common/filesystem-watcher-protocol.js';
+import { FileChangeType, FileSystemWatcherServiceClient, FileWatchErrorType } from '../../common/filesystem-watcher-protocol.js';
 import { FileChangeCollection } from '../file-change-collection.js';
 import { timeout } from '@theia/core/lib/common/promise-util';
 import parcelWatcher, { Options, AsyncSubscription, Event } from '@theia/core/shared/@parcel/watcher';
@@ -47,6 +47,23 @@ export const ParcelFileSystemWatcherServerOptions = Symbol('ParcelFileSystemWatc
 export interface ParcelFileSystemWatcherServerOptions extends WatcherLogger {
     parcelOptions: Options;
 }
+
+/** Bounds how a {@link ParcelWatcher} recovers from failures that may be temporary. */
+export interface ParcelWatcherRestartOptions {
+    /** Consecutive restarts before giving up. */
+    readonly maxRestarts: number;
+    /** Time in ms to wait before each restart. */
+    readonly restartDelay: number;
+    /** Time in ms after which a running watcher counts as recovered, so that a later failure gets all restarts again. */
+    readonly recoveryTime: number;
+}
+
+/** The first two values are the ones of VS Code. */
+export const DEFAULT_PARCEL_RESTART_OPTIONS: ParcelWatcherRestartOptions = {
+    maxRestarts: 5,
+    restartDelay: 800,
+    recoveryTime: 60_000
+};
 
 /**
  * This is a flag value passed around upon disposal.
@@ -78,6 +95,15 @@ export class ParcelWatcher extends AbstractFileSystemWatcher {
      */
     protected resolvedFsPath: string | undefined;
 
+    /** Whether {@link fsPath} came into existence while we were waiting for it, and that was not reported yet. */
+    protected createdWhileWaiting = false;
+
+    /** When {@link watcher} was subscribed, in ms since the epoch. */
+    protected subscribedAt = 0;
+
+    /** Restarts since this watcher last ran for {@link ParcelWatcherRestartOptions.recoveryTime}. */
+    protected restarts = 0;
+
     /**
      * When the ref count hits zero, we schedule this watch handle to be disposed.
      */
@@ -104,7 +130,7 @@ export class ParcelWatcher extends AbstractFileSystemWatcher {
     /**
      * Promise that resolves when the watcher is fully started, or got disposed.
      *
-     * Will reject if an error occurred while starting.
+     * Will reject if an error occurred while starting, and restarting did not help.
      *
      * @returns `true` if successfully started, `false` if disposed early.
      */
@@ -129,20 +155,14 @@ export class ParcelWatcher extends AbstractFileSystemWatcher {
         protected readonly fileSystemWatcherClient: FileSystemWatcherServiceClient,
         /** Amount of time in ms to wait once this handle is not referenced anymore. */
         protected readonly deferredDisposalTimeout = 10_000,
+        /** How often and when to restart after a failure. */
+        protected readonly restartOptions: ParcelWatcherRestartOptions = DEFAULT_PARCEL_RESTART_OPTIONS,
     ) {
         super(fsPath, parcelFileSystemWatchServerOptions);
         if (initialClientId !== undefined) {
             this.refsPerClient.set(initialClientId, { value: 1 });
         }
-        this.whenStarted = this.start().then(() => true, error => {
-            if (error === WatcherDisposal) {
-                return false;
-            }
-            console.error(`Watcher failed to start at "${this.fsPath}":`, error);
-            this._dispose();
-            this.fireError();
-            throw error;
-        });
+        this.whenStarted = this.startOrRecover();
         this.debug('NEW', `initialClientId=${initialClientId}`);
     }
 
@@ -230,6 +250,70 @@ export class ParcelWatcher extends AbstractFileSystemWatcher {
     }
 
     /**
+     * @returns `true` if successfully started, `false` if disposed early.
+     * @throws the last error if this watcher gave up.
+     */
+    protected async startOrRecover(): Promise<boolean> {
+        try {
+            await this.start();
+            return true;
+        } catch (error) {
+            return this.recover(error);
+        }
+    }
+
+    /**
+     * Restart after a failure, or give up if that is pointless or was tried too often. Giving up disposes
+     * this watcher and tells its clients, so that the next request for the same path gets a new one.
+     *
+     * @returns `true` if successfully restarted, `false` if disposed early.
+     * @throws the last error if this watcher gave up.
+     */
+    protected async recover(error: unknown): Promise<boolean> {
+        if (error === WatcherDisposal || this.isDisposed) {
+            return false;
+        }
+        const { maxRestarts, restartDelay } = this.restartOptions;
+        if (this.isWatchLimitError(error) || this.restarts >= maxRestarts) {
+            this.error(`Watcher failed at "${this.fsPath}", giving up after ${this.restarts} restarts:`, error);
+            this._dispose();
+            this.fireError(error);
+            throw error;
+        }
+        this.restarts++;
+        this.error(`Watcher failed at "${this.fsPath}", restarting in ${restartDelay}ms (${this.restarts}/${maxRestarts}):`, error);
+        await timeout(restartDelay);
+        return this.startOrRecover();
+    }
+
+    /**
+     * Handle the failure of the running subscription.
+     */
+    protected async onSubscriptionFailed(error: Error): Promise<void> {
+        const watcher = this.watcher;
+        if (!watcher) {
+            // Either disposed, or still starting. `createWatcher` throws the error in the latter case.
+            return;
+        }
+        this.watcher = undefined;
+        if (Date.now() - this.subscribedAt >= this.restartOptions.recoveryTime) {
+            this.restarts = 0;
+        }
+        await this.stopWatcher(watcher);
+        // Giving up was already logged and reported, and nobody waits for this restart.
+        await this.recover(error).catch(() => undefined);
+    }
+
+    /**
+     * Whether the system ran out of file watches or handles. Restarting would only add to the shortage.
+     * Parcel reports the description of a system error without its code, so that is what we have to look for.
+     * The last one is how musl, e.g. on Alpine Linux, describes `EMFILE`.
+     */
+    protected isWatchLimitError(error: unknown): boolean {
+        return /no space left on device|too many open files|no file descriptors available/i.test(String(error));
+    }
+
+    /**
      * When starting a watcher, we'll first check and wait for the path to exists
      * before running a parcel watcher. If the path only came into existence while we
      * were waiting, its creation is reported synthetically once we are subscribed.
@@ -237,11 +321,10 @@ export class ParcelWatcher extends AbstractFileSystemWatcher {
      * underneath it within the same interval.
      */
     protected async start(): Promise<void> {
-        let createdWhileWaiting = false;
         let watcher: AsyncSubscription | undefined;
         while (!watcher) {
             if (await this.waitUntilPathExists()) {
-                createdWhileWaiting = true;
+                this.createdWhileWaiting = true;
             }
             // The path can vanish again while we are subscribing, in which case we have
             // to wait for it to come back instead of failing the watcher for good.
@@ -254,7 +337,8 @@ export class ParcelWatcher extends AbstractFileSystemWatcher {
             throw WatcherDisposal;
         }
         this.watcher = watcher;
-        if (createdWhileWaiting && this.resolvedFsPath) {
+        this.subscribedAt = Date.now();
+        if (this.createdWhileWaiting && this.resolvedFsPath) {
             // The path did not exist when we were asked to watch it, so its creation happened
             // before parcel was subscribed and the event is lost. Report it synthetically under
             // the path parcel resolved, so that it matches all subsequent events of this watcher.
@@ -262,6 +346,7 @@ export class ParcelWatcher extends AbstractFileSystemWatcher {
             // VS Code does the same when it resumes a watch request suspended for a missing path.
             this.handleWatcherEvents([{ type: 'create', path: this.resolvedFsPath }]);
         }
+        this.createdWhileWaiting = false;
     }
 
     /**
@@ -361,15 +446,19 @@ export class ParcelWatcher extends AbstractFileSystemWatcher {
         if ((await fsp.stat(fsPath)).isFile()) {
             fsPath = path.dirname(fsPath);
         }
+        let failure: Error | undefined;
         // Called through the module object, so that tests can stub `subscribe`.
-        return parcelWatcher.subscribe(fsPath, (err, events) => {
+        const watcher = await parcelWatcher.subscribe(fsPath, (err, events) => {
+            if (failure) {
+                // We already gave up on this subscription, and another one may be running by now.
+                return;
+            }
             if (err) {
                 if (err.message && err.message.includes('File system must be re-scanned')) {
                     console.log(`FS Events were dropped on watcher ${fsPath}`);
                 } else {
-                    console.error(`Watcher service error on "${fsPath}":`, err);
-                    this._dispose();
-                    this.fireError();
+                    failure = err;
+                    this.onSubscriptionFailed(err);
                     return;
                 }
             }
@@ -387,6 +476,12 @@ export class ParcelWatcher extends AbstractFileSystemWatcher {
                 ...this.watcherOptions.ignorePatterns
             ]
         });
+        if (failure) {
+            // It failed before we got hold of it, which is a failure to start.
+            await this.stopWatcher(watcher);
+            throw failure;
+        }
+        return watcher;
     }
 
     protected handleWatcherEvents(events: Event[]): void {
@@ -430,11 +525,15 @@ export class ParcelWatcher extends AbstractFileSystemWatcher {
         }
     }
 
-    protected fireError(): void {
-        this.fileSystemWatcherClient.onError({
-            clients: this.getClientIds(),
-            uri: this.fsPath,
-        });
+    protected fireError(error?: unknown): void {
+        // Without any client this would be routed to all of them, see `FileSystemWatcherServiceDispatcher`.
+        if (this.isInUse()) {
+            this.fileSystemWatcherClient.onError({
+                clients: this.getClientIds(),
+                uri: FileUri.create(this.fsPath).toString(),
+                type: this.isWatchLimitError(error) ? FileWatchErrorType.WatchLimitReached : FileWatchErrorType.Unknown
+            });
+        }
     }
 
     /**
@@ -484,7 +583,8 @@ export class RecursiveWatcherProvider extends AbstractWatcherProvider {
     constructor(
         protected readonly options: ParcelFileSystemWatcherServerOptions,
         protected readonly client: FileSystemWatcherServiceClient,
-        protected readonly deferredDisposalTimeout?: number
+        protected readonly deferredDisposalTimeout?: number,
+        protected readonly restartOptions?: ParcelWatcherRestartOptions
     ) {
         super();
     }
@@ -507,6 +607,6 @@ export class RecursiveWatcherProvider extends AbstractWatcherProvider {
             ignored: request.ignored.map(pattern => new Minimatch(pattern, { dot: true })),
             ignorePatterns: [...request.ignored]
         };
-        return new ParcelWatcher(undefined, request.path, watcherOptions, this.options, this.client, this.deferredDisposalTimeout);
+        return new ParcelWatcher(undefined, request.path, watcherOptions, this.options, this.client, this.deferredDisposalTimeout, this.restartOptions);
     }
 }

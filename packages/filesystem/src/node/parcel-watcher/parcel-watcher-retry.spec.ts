@@ -20,7 +20,9 @@ import * as temp from 'temp';
 import * as fs from '@theia/core/shared/fs-extra';
 import URI from '@theia/core/lib/common/uri';
 import { FileUri } from '@theia/core/lib/node';
+import { WatcherProvider } from '../filesystem-watcher.js';
 import { FileSystemWatcherServiceImpl } from '../filesystem-watcher-service-impl.js';
+import { DEFAULT_PARCEL_RESTART_OPTIONS, ParcelFileSystemWatcherServerOptions, RecursiveWatcherProvider } from './parcel-watcher.js';
 
 // The default export is the same module object that the production code calls `subscribe` on,
 // so that stubbing its `subscribe` export is observed by `ParcelWatcher`.
@@ -28,6 +30,13 @@ import parcel from '@theia/core/shared/@parcel/watcher';
 
 const expect = chai.expect;
 const track = temp.track();
+
+/** Covers a single start, the restarts on top of it have their own spec. */
+class NoRestartService extends FileSystemWatcherServiceImpl {
+    protected override createProviders(options: ParcelFileSystemWatcherServerOptions): WatcherProvider[] {
+        return [new RecursiveWatcherProvider(options, this.maybeClient, undefined, { ...DEFAULT_PARCEL_RESTART_OPTIONS, maxRestarts: 0 })];
+    }
+}
 
 /**
  * Covers the inotify-tree-race fix in `ParcelWatcher.start()`:
@@ -55,7 +64,7 @@ describe('parcel-filesystem-watcher transient ENOENT handling', function (): voi
         // start() now logs the underlying error to stderr on failure; silence it
         // so the test output stays readable.
         consoleErrorStub = sinon.stub(console, 'error');
-        service = new FileSystemWatcherServiceImpl({ verbose: false });
+        service = new NoRestartService({ verbose: false });
         onError = sinon.stub();
         service.setClient({
             onDidFilesChanged: () => undefined,

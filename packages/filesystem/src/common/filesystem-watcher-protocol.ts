@@ -15,8 +15,8 @@
 // *****************************************************************************
 
 import { RpcServer } from '@theia/core';
-import { FileChangeType } from './files.js';
-export { FileChangeType };
+import { FileChangeType, FileWatchErrorType } from './files.js';
+export { FileChangeType, FileWatchErrorType };
 
 export const FileSystemWatcherService = Symbol('FileSystemWatcherServer2');
 /**
@@ -41,7 +41,7 @@ export interface FileSystemWatcherService extends RpcServer<FileSystemWatcherSer
 export interface FileSystemWatcherServiceClient {
     /** Listen for change events emitted by the watcher. */
     onDidFilesChanged(event: DidFilesChangedParams): void;
-    /** The watcher can crash in certain conditions. */
+    /** A watcher failed for good. Failures it recovers from are not reported. */
     onError(event: FileSystemWatcherErrorParams): void;
 }
 
@@ -57,6 +57,8 @@ export interface FileSystemWatcherErrorParams {
     clients: number[];
     /** The uri that originated the error. */
     uri: string;
+    /** Why watching failed. Defaults to `FileWatchErrorType.Unknown`. */
+    type?: FileWatchErrorType;
 }
 
 export const FileSystemWatcherServer = Symbol('FileSystemWatcherServer');
@@ -82,9 +84,9 @@ export interface FileSystemWatcherClient {
     onDidFilesChanged(event: DidFilesChangedParams): void;
 
     /**
-     * Notify when unable to watch files because of Linux handle limit.
+     * Notify when a watched uri is no longer watched because of an error.
      */
-    onError(): void;
+    onError(event: FileSystemWatcherErrorParams): void;
 }
 
 export interface WatchOptions {

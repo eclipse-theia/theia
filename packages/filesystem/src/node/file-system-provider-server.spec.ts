@@ -26,10 +26,11 @@ import { expect } from 'chai';
 import { promises as fs } from 'fs';
 import { join } from 'path';
 import * as temp from 'temp';
-import { FileSystemProvider } from '../common/files.js';
-import { FileSystemProviderServer, RemoteFileStreamError, RemoteFileSystemClient } from '../common/remote-file-system-provider.js';
+import { FileSystemProvider, FileWatchErrorType } from '../common/files.js';
+import { FileSystemProviderServer, RemoteFileStreamError, RemoteFileSystemClient, RemoteFileWatchError } from '../common/remote-file-system-provider.js';
 import { DiskFileSystemProvider } from './disk-file-system-provider.js';
 import { bindFileSystemWatcherServer } from './filesystem-backend-module.js';
+import { FileSystemWatcherServiceDispatcher } from './filesystem-watcher-dispatcher.js';
 
 const tracked = temp.track();
 
@@ -69,6 +70,7 @@ class TestClient implements RemoteFileSystemClient {
     acknowledged = 0;
     autoAcknowledge = false;
     readonly ended = new Deferred<RemoteFileStreamError | undefined>();
+    readonly watchErrors: (RemoteFileWatchError | undefined)[] = [];
 
     constructor(protected readonly server: FileSystemProviderServer) { }
 
@@ -89,7 +91,9 @@ class TestClient implements RemoteFileSystemClient {
         this.ended.resolve(error);
     }
     notifyDidChangeFile(): void { }
-    notifyFileWatchError(): void { }
+    notifyFileWatchError(error?: RemoteFileWatchError): void {
+        this.watchErrors.push(error);
+    }
     notifyDidChangeCapabilities(): void { }
     notifyDidChangeReadOnlyMessage(): void { }
 }
@@ -98,6 +102,7 @@ describe('FileSystemProviderServer', () => {
     let provider: CountingDiskFileSystemProvider;
     let server: TestFileSystemProviderServer;
     let client: TestClient;
+    let dispatcher: FileSystemWatcherServiceDispatcher;
     let file: string;
 
     before(async () => {
@@ -121,11 +126,24 @@ describe('FileSystemProviderServer', () => {
         }));
         provider = container.get(CountingDiskFileSystemProvider);
         server = container.get(TestFileSystemProviderServer);
+        dispatcher = container.get(FileSystemWatcherServiceDispatcher);
         client = new TestClient(server);
         server.setClient(client);
     });
 
     afterEach(() => server.dispose());
+
+    it('tells the client which resource is no longer watched, and why', () => {
+        const uri = FileUri.create(file).toString();
+
+        dispatcher.onError({ clients: [], uri, type: FileWatchErrorType.WatchLimitReached });
+        dispatcher.onError({ clients: [], uri });
+
+        expect(client.watchErrors).to.deep.equal([
+            { resource: uri, type: FileWatchErrorType.WatchLimitReached },
+            { resource: uri, type: FileWatchErrorType.Unknown }
+        ]);
+    });
 
     describe('readFileStream', () => {
         it('sends the whole file to a client that acknowledges the data', async () => {

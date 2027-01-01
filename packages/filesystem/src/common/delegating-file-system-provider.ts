@@ -21,7 +21,8 @@ import {
     FileSystemProvider, FileSystemProviderCapabilities, WatchOptions, FileDeleteOptions, FileOverwriteOptions, FileWriteOptions, FileOpenOptions, FileChange, Stat, FileType,
     hasReadWriteCapability, hasFileFolderCopyCapability, hasOpenReadWriteCloseCapability, hasAccessCapability, FileUpdateOptions, hasUpdateCapability, FileUpdateResult,
     FileReadStreamOptions,
-    hasFileReadStreamCapability
+    hasFileReadStreamCapability,
+    FileWatchError
 } from './files.js';
 import type { TextDocumentContentChangeEvent } from '@theia/core/shared/vscode-languageserver-protocol';
 import { ReadableStreamEvents } from '@theia/core/lib/common/stream';
@@ -31,7 +32,7 @@ export class DelegatingFileSystemProvider implements Required<FileSystemProvider
     private readonly onDidChangeFileEmitter = new Emitter<readonly FileChange[]>();
     readonly onDidChangeFile = this.onDidChangeFileEmitter.event;
 
-    private readonly onFileWatchErrorEmitter = new Emitter<void>();
+    private readonly onFileWatchErrorEmitter = new Emitter<FileWatchError | void>();
     readonly onFileWatchError = this.onFileWatchErrorEmitter.event;
 
     constructor(
@@ -42,7 +43,7 @@ export class DelegatingFileSystemProvider implements Required<FileSystemProvider
         this.toDispose.push(this.onDidChangeFileEmitter);
         this.toDispose.push(delegate.onDidChangeFile(changes => this.handleFileChanges(changes)));
         this.toDispose.push(this.onFileWatchErrorEmitter);
-        this.toDispose.push(delegate.onFileWatchError(changes => this.onFileWatchErrorEmitter.fire()));
+        this.toDispose.push(delegate.onFileWatchError(error => this.handleFileWatchError(error)));
     }
 
     dispose(): void {
@@ -171,6 +172,18 @@ export class DelegatingFileSystemProvider implements Required<FileSystemProvider
         }
         if (delegatingChanges.length) {
             this.onDidChangeFileEmitter.fire(delegatingChanges);
+        }
+    }
+
+    protected handleFileWatchError(error: FileWatchError | void): void {
+        if (!error) {
+            this.onFileWatchErrorEmitter.fire();
+            return;
+        }
+        // Like changes, errors of resources that this provider does not expose are not forwarded.
+        const resource = this.fromUnderlyingResource(error.resource);
+        if (resource) {
+            this.onFileWatchErrorEmitter.fire({ ...error, resource });
         }
     }
 
