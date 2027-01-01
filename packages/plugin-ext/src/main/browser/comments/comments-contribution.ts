@@ -14,18 +14,19 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, named } from '@theia/core/shared/inversify';
 import * as monaco from '@theia/monaco-editor-core';
 import { CommentingRangeDecorator } from './comments-decorator.js';
-import { EditorManager, EditorMouseEvent, EditorWidget } from '@theia/editor/lib/browser';
+import { EditorManager, EditorWidget } from '@theia/editor/lib/browser';
 import { MonacoDiffEditor } from '@theia/monaco/lib/browser/monaco-diff-editor';
 import { CommentThreadWidget } from './comment-thread-widget.js';
 import { CommentsService, CommentInfoMain } from './comments-service.js';
-import { CommentThread } from '../../../common/plugin-api-rpc-model.js';
+import { CommentThread, CommentThreadChangedEventMain } from '../../../common/plugin-api-rpc-model.js';
 import { CommandRegistry, DisposableCollection, MenuModelRegistry } from '@theia/core/lib/common';
 import { URI } from '@theia/core/shared/vscode-uri';
 import { ContextKeyService } from '@theia/core/lib/browser/context-key-service';
 import { Uri } from '@theia/plugin';
+import { ILogger } from '@theia/core';
 import { CommentsContext } from './comments-context.js';
 
 /*---------------------------------------------------------------------------------------------
@@ -34,235 +35,220 @@ import { CommentsContext } from './comments-context.js';
  *--------------------------------------------------------------------------------------------*/
 // some code copied and modified from https://github.com/microsoft/vscode/blob/1.49.3/src/vs/workbench/contrib/comments/browser/comments.contribution.ts
 
+/** The side of a diff editor a comment thread is displayed on. */
+enum DiffSide {
+    Original = 'original',
+    Modified = 'modified'
+}
+
+interface CommentThreadRegistration {
+    readonly side: DiffSide;
+    readonly widget: CommentThreadWidget;
+}
+
+interface DiffEditorCommentState {
+    readonly widget: EditorWidget;
+    readonly editor: MonacoDiffEditor;
+    readonly threadWidgets: Map<string, CommentThreadRegistration>;
+    readonly disposables: DisposableCollection;
+}
+
 @injectable()
 export class CommentsContribution {
 
-    private addInProgress!: boolean;
-    private commentWidgets: CommentThreadWidget[];
-    private commentInfos: CommentInfoMain[];
-    private emptyThreadsToAddQueue: [number, EditorMouseEvent | undefined][] = [];
+    protected readonly states = new Map<EditorWidget, DiffEditorCommentState>();
+    protected addInProgress = false;
+    protected readonly emptyThreadsToAddQueue: [DiffEditorCommentState, DiffSide, number][] = [];
 
     @inject(MenuModelRegistry) protected readonly menus: MenuModelRegistry;
     @inject(CommentsContext) protected readonly commentsContext: CommentsContext;
     @inject(ContextKeyService) protected readonly contextKeyService: ContextKeyService;
     @inject(CommandRegistry) protected readonly commands: CommandRegistry;
+    @inject(ILogger) @named('plugin-ext:CommentsContribution') protected readonly logger: ILogger;
 
-    constructor(@inject(CommentingRangeDecorator) protected readonly rangeDecorator: CommentingRangeDecorator,
+    constructor(
+        @inject(CommentingRangeDecorator) protected readonly rangeDecorator: CommentingRangeDecorator,
         @inject(CommentsService) protected readonly commentService: CommentsService,
-        @inject(EditorManager) protected readonly editorManager: EditorManager) {
-        this.commentWidgets = [];
-        this.commentInfos = [];
-        this.commentService.onDidSetResourceCommentInfos(e => {
-            const editor = this.getCurrentEditor();
-            const editorURI = editor && editor.editor instanceof MonacoDiffEditor && editor.editor.diffEditor.getModifiedEditor().getModel();
-            if (editorURI && editorURI.toString() === e.resource.toString()) {
-                this.setComments(e.commentInfos.filter(commentInfo => commentInfo !== null));
-            }
-        });
-        this.editorManager.onCreated(async widget => {
-            const disposables = new DisposableCollection();
-            const editor = widget.editor;
-            if (editor instanceof MonacoDiffEditor) {
-                const originalEditorModel = editor.diffEditor.getOriginalEditor().getModel();
-                if (originalEditorModel) {
-                    // need to cast because of vscode issue https://github.com/microsoft/vscode/issues/190584
-                    const originalComments = await this.commentService.getComments(originalEditorModel.uri as Uri);
-                    if (originalComments) {
-                        this.rangeDecorator.update(editor.diffEditor.getOriginalEditor(), <CommentInfoMain[]>originalComments.filter(c => !!c));
-                    }
-                }
-                const modifiedEditorModel = editor.diffEditor.getModifiedEditor().getModel();
-                if (modifiedEditorModel) {
-                    // need to cast because of vscode issue https://github.com/microsoft/vscode/issues/190584
-                    const modifiedComments = await this.commentService.getComments(modifiedEditorModel.uri as Uri);
-                    if (modifiedComments) {
-                        this.rangeDecorator.update(editor.diffEditor.getModifiedEditor(), <CommentInfoMain[]>modifiedComments.filter(c => !!c));
-                    }
-                }
-                disposables.push(editor.onMouseDown(e => this.onEditorMouseDown(e)));
-                disposables.push(this.commentService.onDidUpdateCommentThreads(async e => {
-                    const editorURI = editor.document.uri;
-                    const commentInfo = this.commentInfos.filter(info => info.owner === e.owner);
-                    if (!commentInfo || !commentInfo.length) {
-                        return;
-                    }
-
-                    const added = e.added.filter(thread => thread.resource && thread.resource.toString() === editorURI.toString());
-                    const removed = e.removed.filter(thread => thread.resource && thread.resource.toString() === editorURI.toString());
-                    const changed = e.changed.filter(thread => thread.resource && thread.resource.toString() === editorURI.toString());
-
-                    removed.forEach(thread => {
-                        const matchedZones = this.commentWidgets.filter(zoneWidget => zoneWidget.owner === e.owner
-                            && zoneWidget.commentThread.threadId === thread.threadId && zoneWidget.commentThread.threadId !== '');
-                        if (matchedZones.length) {
-                            const matchedZone = matchedZones[0];
-                            const index = this.commentWidgets.indexOf(matchedZone);
-                            this.commentWidgets.splice(index, 1);
-                            matchedZone.dispose();
-                        }
-                    });
-
-                    changed.forEach(thread => {
-                        const matchedZones = this.commentWidgets.filter(zoneWidget => zoneWidget.owner === e.owner
-                            && zoneWidget.commentThread.threadId === thread.threadId);
-                        if (matchedZones.length) {
-                            const matchedZone = matchedZones[0];
-                            matchedZone.update();
-                        }
-                    });
-                    added.forEach(thread => {
-                        this.displayCommentThread(e.owner, thread);
-                        this.commentInfos.filter(info => info.owner === e.owner)[0].threads.push(thread);
-                    });
-                })
-                );
-                editor.onDispose(() => {
-                    disposables.dispose();
-                });
-                this.beginCompute();
-            }
-        });
+        @inject(EditorManager) protected readonly editorManager: EditorManager
+    ) {
+        this.editorManager.onCreated(widget => this.registerEditor(widget));
+        this.commentService.onDidUpdateCommentThreads(e => this.onDidUpdateCommentThreads(e));
     }
 
-    private onEditorMouseDown(e: EditorMouseEvent): void {
-        let mouseDownInfo = null;
+    protected registerEditor(widget: EditorWidget): void {
+        const editor = widget.editor;
+        if (!(editor instanceof MonacoDiffEditor)) {
+            return;
+        }
+        const state: DiffEditorCommentState = {
+            widget,
+            editor,
+            threadWidgets: new Map(),
+            disposables: new DisposableCollection(widget.onDispose(() => this.unregisterEditor(widget)))
+        };
+        this.states.set(widget, state);
+        state.disposables.push(editor.diffEditor.getModifiedEditor().onMouseDown(e => this.onEditorMouseDown(state, DiffSide.Modified, e)));
+        this.initializeSide(state, DiffSide.Original).catch(e => this.logger.error(e));
+        this.initializeSide(state, DiffSide.Modified).catch(e => this.logger.error(e));
+    }
 
+    protected unregisterEditor(widget: EditorWidget): void {
+        const state = this.states.get(widget);
+        if (!state) {
+            return;
+        }
+        this.states.delete(widget);
+        state.disposables.dispose();
+        for (const side of [DiffSide.Original, DiffSide.Modified]) {
+            this.rangeDecorator.remove(this.getSideEditor(state, side));
+        }
+        for (const registration of state.threadWidgets.values()) {
+            registration.widget.dispose();
+        }
+        state.threadWidgets.clear();
+    }
+
+    protected async initializeSide(state: DiffEditorCommentState, side: DiffSide): Promise<void> {
+        const sideEditor = this.getSideEditor(state, side);
+        const model = sideEditor.getModel();
+        if (!model) {
+            return;
+        }
+        // need to cast because of vscode issue https://github.com/microsoft/vscode/issues/190584
+        const comments = await this.commentService.getComments(model.uri as Uri);
+        if (this.states.get(state.widget) !== state) {
+            // the editor was disposed while waiting for the comments
+            return;
+        }
+        this.rangeDecorator.update(sideEditor, comments.filter((info): info is CommentInfoMain => !!info));
+    }
+
+    protected onDidUpdateCommentThreads(e: CommentThreadChangedEventMain): void {
+        for (const state of this.states.values()) {
+            for (const thread of e.removed) {
+                this.removeThread(state, e.owner, thread);
+            }
+            for (const thread of e.changed) {
+                this.updateThread(state, e.owner, thread);
+            }
+            for (const thread of e.added) {
+                for (const side of [DiffSide.Original, DiffSide.Modified]) {
+                    if (this.matchesSide(state, side, thread)) {
+                        this.displayThread(state, side, e.owner, thread);
+                    }
+                }
+            }
+        }
+    }
+
+    protected matchesSide(state: DiffEditorCommentState, side: DiffSide, thread: CommentThread): boolean {
+        if (!thread.resource) {
+            return false;
+        }
+        return thread.resource === this.getSideModelUri(state, side);
+    }
+
+    protected displayThread(state: DiffEditorCommentState, side: DiffSide, owner: string, thread: CommentThread): void {
+        const key = this.threadKey(owner, thread);
+        if (state.threadWidgets.has(key)) {
+            return;
+        }
+        const provider = this.commentService.getCommentController(owner);
+        if (provider) {
+            this.commentsContext.commentController.set(provider.id);
+        }
+        const widget = new CommentThreadWidget(this.getSideEditor(state, side), owner, thread, this.commentService,
+            this.menus, this.commentsContext, this.contextKeyService, this.commands);
+        widget.display({ afterLineNumber: thread.range?.startLineNumber ?? 0, heightInLines: 5 });
+        state.threadWidgets.set(key, { side, widget });
+    }
+
+    protected updateThread(state: DiffEditorCommentState, owner: string, thread: CommentThread): void {
+        state.threadWidgets.get(this.threadKey(owner, thread))?.widget.update();
+    }
+
+    protected removeThread(state: DiffEditorCommentState, owner: string, thread: CommentThread): void {
+        const key = this.threadKey(owner, thread);
+        const registration = state.threadWidgets.get(key);
+        if (registration) {
+            state.threadWidgets.delete(key);
+            registration.widget.dispose();
+        }
+    }
+
+    protected threadKey(owner: string, thread: CommentThread): string {
+        return `${owner}:${thread.threadId}`;
+    }
+
+    protected getSideEditor(state: DiffEditorCommentState, side: DiffSide): monaco.editor.IStandaloneCodeEditor {
+        return side === DiffSide.Original ? state.editor.diffEditor.getOriginalEditor() : state.editor.diffEditor.getModifiedEditor();
+    }
+
+    protected getSideModelUri(state: DiffEditorCommentState, side: DiffSide): string | undefined {
+        return this.getSideEditor(state, side).getModel()?.uri.toString();
+    }
+
+    protected onEditorMouseDown(state: DiffEditorCommentState, side: DiffSide, e: monaco.editor.IEditorMouseEvent): void {
         const range = e.target.range;
-
         if (!range) {
             return;
         }
-
         if (e.target.type !== monaco.editor.MouseTargetType.GUTTER_LINE_DECORATIONS) {
             return;
         }
-
         const data = e.target.detail;
         const gutterOffsetX = data.offsetX - data.glyphMarginWidth - data.lineNumbersWidth - data.glyphMarginLeft;
-
         // don't collide with folding and git decorations
         if (gutterOffsetX > 14) {
             return;
         }
-
-        mouseDownInfo = { lineNumber: range.start };
-
-        const { lineNumber } = mouseDownInfo;
-        mouseDownInfo = null;
-
-        if (!range || range.start !== lineNumber) {
+        const element = e.target.element;
+        if (!element || !element.className.includes('comment-diff-added')) {
             return;
         }
+        this.addOrToggleCommentAtLine(state, side, e.target.position?.lineNumber ?? range.startLineNumber);
+    }
 
-        if (!e.target.element) {
+    public addOrToggleCommentAtLine(state: DiffEditorCommentState, side: DiffSide, lineNumber: number): void {
+        if (this.addInProgress) {
+            // queue the next add and process it after the current one finishes to
+            // prevent empty comment threads from being added to the same line
+            this.emptyThreadsToAddQueue.push([state, side, lineNumber]);
             return;
         }
-
-        if (e.target.element.className.indexOf('comment-diff-added') >= 0) {
-            this.addOrToggleCommentAtLine(e.target.position!.line + 1, e);
-        }
-    }
-
-    private async beginCompute(): Promise<void> {
-        const editorModel = this.editor && this.editor.getModel();
-        const editorURI = this.editor && editorModel && editorModel.uri;
-        if (editorURI) {
-            // need to cast because of vscode issue https://github.com/microsoft/vscode/issues/190584
-            const comments = await this.commentService.getComments(editorURI as Uri);
-            this.setComments(<CommentInfoMain[]>comments.filter(c => !!c));
-        }
-    }
-
-    private setComments(commentInfos: CommentInfoMain[]): void {
-        if (!this.editor) {
-            return;
-        }
-
-        this.commentInfos = commentInfos;
-    }
-
-    get editor(): monaco.editor.IStandaloneCodeEditor | undefined {
-        const editor = this.getCurrentEditor();
-        if (editor && editor.editor instanceof MonacoDiffEditor) {
-            return editor.editor.diffEditor.getModifiedEditor();
-        }
-    }
-
-    private displayCommentThread(owner: string, thread: CommentThread): void {
-        const editor = this.editor;
-        if (editor) {
-            const provider = this.commentService.getCommentController(owner);
-            if (provider) {
-                this.commentsContext.commentController.set(provider.id);
-            }
-            const zoneWidget = new CommentThreadWidget(editor, owner, thread, this.commentService, this.menus, this.commentsContext, this.contextKeyService, this.commands);
-            zoneWidget.display({ afterLineNumber: thread.range?.startLineNumber || 0, heightInLines: 5 });
-            const currentEditor = this.getCurrentEditor();
-            if (currentEditor) {
-                currentEditor.onDispose(() => zoneWidget.dispose());
-            }
-            this.commentWidgets.push(zoneWidget);
-        }
-    }
-
-    public async addOrToggleCommentAtLine(lineNumber: number, e: EditorMouseEvent | undefined): Promise<void> {
-        // If an add is already in progress, queue the next add and process it after the current one finishes to
-        // prevent empty comment threads from being added to the same line.
-        if (!this.addInProgress) {
-            this.addInProgress = true;
-            // The widget's position is undefined until the widget has been displayed, so rely on the glyph position instead
-            const existingCommentsAtLine = this.commentWidgets.filter(widget => widget.getGlyphPosition() === lineNumber);
-            if (existingCommentsAtLine.length) {
-                existingCommentsAtLine.forEach(widget => widget.toggleExpand(lineNumber));
-                this.processNextThreadToAdd();
-                return;
-            } else {
-                this.addCommentAtLine(lineNumber, e);
-            }
+        this.addInProgress = true;
+        // The widget's position is undefined until the widget has been displayed, so rely on the glyph position instead
+        const existingRegistrations = [...state.threadWidgets.values()]
+            .filter(registration => registration.side === side && registration.widget.getGlyphPosition() === lineNumber);
+        if (existingRegistrations.length) {
+            existingRegistrations.forEach(registration => registration.widget.toggleExpand(lineNumber));
         } else {
-            this.emptyThreadsToAddQueue.push([lineNumber, e]);
+            this.addCommentAtLine(state, side, lineNumber);
         }
+        this.processNextThreadToAdd();
     }
 
-    private processNextThreadToAdd(): void {
+    protected processNextThreadToAdd(): void {
         this.addInProgress = false;
-        const info = this.emptyThreadsToAddQueue.shift();
-        if (info) {
-            this.addOrToggleCommentAtLine(info[0], info[1]);
+        const next = this.emptyThreadsToAddQueue.shift();
+        if (next) {
+            this.addOrToggleCommentAtLine(next[0], next[1], next[2]);
         }
     }
 
-    private getCurrentEditor(): EditorWidget | undefined {
-        return this.editorManager.currentEditor;
-    }
-
-    public addCommentAtLine(lineNumber: number, e: EditorMouseEvent | undefined): Promise<void> {
-        const newCommentInfos = this.rangeDecorator.getMatchedCommentAction(lineNumber);
-        const editor = this.getCurrentEditor();
-        if (!editor) {
-            return Promise.resolve();
+    protected addCommentAtLine(state: DiffEditorCommentState, side: DiffSide, lineNumber: number): void {
+        const sideEditor = this.getSideEditor(state, side);
+        const newCommentInfos = this.rangeDecorator.getMatchedCommentAction(sideEditor, lineNumber);
+        const model = sideEditor.getModel();
+        if (!newCommentInfos.length || !model) {
+            return;
         }
-        if (!newCommentInfos.length) {
-            return Promise.resolve();
-        }
-
-        const { ownerId } = newCommentInfos[0]!;
-        this.addCommentAtLine2(lineNumber, ownerId);
-
-        return Promise.resolve();
-    }
-
-    public addCommentAtLine2(lineNumber: number, ownerId: string): void {
-        const editorModel = this.editor && this.editor.getModel();
-        const editorURI = this.editor && editorModel && editorModel.uri;
-        if (editorURI) {
-            this.commentService.createCommentThreadTemplate(ownerId, URI.parse(editorURI.toString()), {
-                startLineNumber: lineNumber,
-                endLineNumber: lineNumber,
-                startColumn: 1,
-                endColumn: 1
-            });
-            this.processNextThreadToAdd();
-        }
+        const { ownerId } = newCommentInfos[0];
+        this.commentService.createCommentThreadTemplate(ownerId, URI.parse(model.uri.toString()), {
+            startLineNumber: lineNumber,
+            endLineNumber: lineNumber,
+            startColumn: 1,
+            endColumn: 1
+        });
     }
 }

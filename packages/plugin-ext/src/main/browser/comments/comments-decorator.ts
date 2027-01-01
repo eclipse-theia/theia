@@ -22,8 +22,8 @@ import * as monaco from '@theia/monaco-editor-core';
 @injectable()
 export class CommentingRangeDecorator {
 
-    private decorationOptions: monaco.editor.IModelDecorationOptions;
-    private commentingRangeDecorations: CommentingRangeDecoration[] = [];
+    protected readonly decorationOptions: monaco.editor.IModelDecorationOptions;
+    protected readonly commentingRangeDecorations = new Map<monaco.editor.ICodeEditor, CommentingRangeDecoration[]>();
 
     constructor() {
         this.decorationOptions = {
@@ -33,48 +33,54 @@ export class CommentingRangeDecorator {
     }
 
     public update(editor: monaco.editor.ICodeEditor, commentInfos: CommentInfoMain[]): void {
-        const model = editor.getModel();
-        if (!model) {
+        if (!editor.getModel()) {
             return;
         }
-
-        const commentingRangeDecorations: CommentingRangeDecoration[] = [];
+        this.remove(editor);
+        const decorations: CommentingRangeDecoration[] = [];
         for (const info of commentInfos) {
             info.commentingRanges.ranges.forEach(range => {
-                commentingRangeDecorations.push(new CommentingRangeDecoration(editor, info.owner, info.extensionId, info.label,
+                decorations.push(new CommentingRangeDecoration(editor, info.owner, info.extensionId, info.label,
                     range, this.decorationOptions, info.commentingRanges));
             });
         }
-
-        const oldDecorations = this.commentingRangeDecorations.map(decoration => decoration.id);
-        editor.deltaDecorations(oldDecorations, []);
-
-        this.commentingRangeDecorations = commentingRangeDecorations;
+        this.commentingRangeDecorations.set(editor, decorations);
     }
 
-    public getMatchedCommentAction(line: number): { ownerId: string, extensionId: string | undefined, label: string | undefined, commentingRangesInfo: CommentingRanges }[] {
-        const result = [];
-        for (const decoration of this.commentingRangeDecorations) {
+    public remove(editor: monaco.editor.ICodeEditor): void {
+        const decorations = this.commentingRangeDecorations.get(editor);
+        if (!decorations) {
+            return;
+        }
+        this.commentingRangeDecorations.delete(editor);
+        if (editor.getModel()) {
+            editor.deltaDecorations(decorations.map(decoration => decoration.id), []);
+        }
+    }
+
+    public getMatchedCommentAction(editor: monaco.editor.ICodeEditor, line: number): { ownerId: string, extensionId: string | undefined, label: string | undefined, commentingRangesInfo: CommentingRanges }[] {
+        const result: { ownerId: string, extensionId: string | undefined, label: string | undefined, commentingRangesInfo: CommentingRanges }[] = [];
+        for (const decoration of this.commentingRangeDecorations.get(editor) ?? []) {
             const range = decoration.getActiveRange();
             if (range && range.startLineNumber <= line && line <= range.endLineNumber) {
                 result.push(decoration.getCommentAction());
             }
         }
-
         return result;
     }
 }
 
 class CommentingRangeDecoration {
-    private decorationId: string;
+
+    private readonly decorationId: string;
 
     public get id(): string {
         return this.decorationId;
     }
 
-    constructor(private _editor: monaco.editor.ICodeEditor, private _ownerId: string, private _extensionId: string | undefined,
-        private _label: string | undefined, private _range: Range, commentingOptions: monaco.editor.IModelDecorationOptions,
-        private commentingRangesInfo: CommentingRanges) {
+    constructor(private readonly _editor: monaco.editor.ICodeEditor, private readonly _ownerId: string, private readonly _extensionId: string | undefined,
+        private readonly _label: string | undefined, private readonly _range: Range, commentingOptions: monaco.editor.IModelDecorationOptions,
+        private readonly commentingRangesInfo: CommentingRanges) {
         const startLineNumber = _range.startLineNumber;
         const endLineNumber = _range.endLineNumber;
         const commentingRangeDecorations = [{
@@ -102,9 +108,10 @@ class CommentingRangeDecoration {
     }
 
     public getActiveRange(): Range | undefined {
-        const range = this._editor.getModel()!.getDecorationRange(this.decorationId);
-        if (range) {
-            return range;
+        const model = this._editor.getModel();
+        if (!model) {
+            return undefined;
         }
+        return model.getDecorationRange(this.decorationId) ?? undefined;
     }
 }
